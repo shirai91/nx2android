@@ -1046,9 +1046,11 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
         if (vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) == VK_SUCCESS && rc.refreshDuration > 1000000) g_refresh_ns = rc.refreshDuration;
         // A new period restarts the cadence (a resync: one frame a vsync late). The Legion Y700 (2025) reports its 120 Hz period a few ns differently at each read, so
         // the cadence restarted every 120 presents: one frame shown for three vsyncs every 2 s in every game (Fire Emblem: Three Houses' idle title, 2.4 ms of GPU, dropped
-        // 2-4 frames of 300). Under 1% the period is taken without a restart; a real mode change (60 / 90 / 120 Hz) still restarts it
+        // 2-4 frames of 300). Under 2% the period is taken without a restart; a real mode change (60 / 90 / 120 / 144 Hz, 20% apart or more) still restarts it.
+        // 2%, not 1%: the AYN Thor's 120 Hz panel reads 8.333 ms and ~8.44 ms at alternate reads (1.25% apart; it shows 60 fps frames for 16.9 ms, so ~8.44 is real),
+        // and at 1% Z-A restarted 39 times in 6,300 frames; the anchor is the last actual present time, so taking either period is off ~0.1 ms a vsync at most
         uint64_t dif = g_refresh_ns > was ? g_refresh_ns - was : was - g_refresh_ns;
-        if (g_refresh_ns && g_refresh_ns != was && (!was || dif * 100 >= was)) { VKLOG("[perf] display timing: refresh %.3f ms", g_refresh_ns / 1e6); g_pace_target = 0; }
+        if (g_refresh_ns && g_refresh_ns != was && (!was || dif * 50 >= was)) { VKLOG("[perf] display timing: refresh %.3f ms", g_refresh_ns / 1e6); g_pace_target = 0; }
     }
     // DM_VK_PACE_LOG=1 (live): per 600 frames, the measured lead (each frame's earliest possible present time after its present call) and the driver's present margin,
     // and each resync with the predicted shortfall
