@@ -145,52 +145,94 @@ static void *pipe_record_thread(void *arg) {
     }
     return NULL;
 }
+// The keys the record already holds (read at start, or recorded since). A pipeline the game met before the prewarm reached it was recorded again at every start:
+// the Thor's Pokopia record had grown to 33,935 records of 1,158 distinct pipelines (one 435 times), all read, rewritten and walked at each boot (23 Nov)
+static nvn_hmap g_rec_seen = {.klen = sizeof(pkey)};   // (under g_precq_mu once the record thread runs)
 static void pipe_record(const pkey *k) {   // (under g_pipe_mu: only queued here)
     if (!g_prec || k->alt) return;   // DM_VK_SPV_ALT's pipelines are a debugging run's own
     pthread_mutex_lock(&g_precq_mu);
+    if (nvn_hm_get(&g_rec_seen, k)) { pthread_mutex_unlock(&g_precq_mu); return; }
+    nvn_hm_put(&g_rec_seen, k, (void *)1);
     if (!g_precw_on) { g_precw_on = 1; pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, pipe_record_thread, NULL); pthread_attr_destroy(&a); }
     if (g_precq_n < PREC_Q) g_precq[g_precq_n++] = *k;   // (a full queue drops the record: that pipeline is only not prewarmed next time)
     pthread_cond_signal(&g_precq_cv); pthread_mutex_unlock(&g_precq_mu);
 }
-static pkey *g_pw; static size_t g_pw_n; static volatile size_t g_pw_next, g_pw_done;
+// Records of earlier hosts, converted on load so a host update keeps what a device met (23 Nov). PPE2 (992-byte keys): no gs_split, so um/im sat at 944;
+// PPE1 (992 bytes too): no debug_mode either, so the fields after bias_en sat 4 bytes earlier (b925ca9). Both checked against the trees that wrote them.
+#define PIPE_MAGIC_PPE1 0x31455050u
+#define PIPE_MAGIC_PPE2 0x32455050u
+_Static_assert(__builtin_offsetof(pkey, debug_mode) == 56 && __builtin_offsetof(pkey, gs_split) == 944 && __builtin_offsetof(pkey, um) == 952 && sizeof(pkey) == 1000,
+               "pkey changed: update pipe_upgrade's PPE1 / PPE2 offsets and PIPE_MAGIC");
+static void pipe_upgrade(uint32_t magic, const uint8_t *o, pkey *k) {   // a 992-byte record of an earlier host as this host's key (new fields 0)
+    uint8_t *n = (uint8_t *)k; memset(n, 0, sizeof *k);
+    if (magic == PIPE_MAGIC_PPE2) { memcpy(n, o, 944); memcpy(n + 952, o + 944, 48); }
+    else { memcpy(n, o, 56); memcpy(n + 60, o + 56, 884); memcpy(n + 952, o + 944, 48); }   // PPE1
+}
+// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there)
+static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, uint32_t *magic) {
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    uint32_t fh[2] = {0}; size_t got = 0, ks = 0; uint8_t buf[sizeof(pkey)];
+    if (fread(fh, sizeof fh, 1, f) == 1) ks = fh[0] == PIPE_MAGIC && fh[1] == sizeof(pkey) ? sizeof(pkey) : (fh[0] == PIPE_MAGIC_PPE1 || fh[0] == PIPE_MAGIC_PPE2) && fh[1] == 992 ? 992 : 0;
+    if (magic) *magic = fh[0];
+    while (ks && fread(buf, ks, 1, f) == 1) {
+        pkey k; if (ks == sizeof(pkey)) memcpy(&k, buf, sizeof k); else pipe_upgrade(fh[0], buf, &k);
+        got++;
+        if (nvn_hm_get(&g_rec_seen, &k)) continue;
+        nvn_hm_put(&g_rec_seen, &k, (void *)1);
+        if (*n == *cap) { size_t c = *cap ? *cap * 2 : 1024; pkey *a = realloc(*arr, c * sizeof(pkey)); if (!a) break; *arr = a; *cap = c; }
+        (*arr)[(*n)++] = k;
+    }
+    fclose(f); return got;
+}
+static pkey *g_pw; static size_t g_pw_n; static volatile size_t g_pw_next, g_pw_done, g_pw_had, g_pw_skip, g_pw_left; static int g_pw_wait; static uint64_t g_pw_t0;
 static void *prewarm_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk prewarm");
-    setpriority(PRIO_PROCESS, 0, 10);   // below the game's threads: prewarm uses idle cores
+    if (!g_pw_wait) setpriority(PRIO_PROCESS, 0, 10);   // below the game's threads: prewarm uses idle cores (DM_VK_PREWARM_WAIT: the game waits for it, so it takes them all)
     for (;;) {
         size_t i = __atomic_fetch_add(&g_pw_next, 1, __ATOMIC_RELAXED); if (i >= g_pw_n) break;
         const pkey *k = &g_pw[i];
         pthread_mutex_lock(&g_pipe_mu); int have = nvn_hm_get(&g_pipes, k) != NULL; pthread_mutex_unlock(&g_pipe_mu);
-        if (have) continue;
+        if (have) { __atomic_add_fetch(&g_pw_had, 1, __ATOMIC_RELAXED); goto next; }
         vkshader_t *stg[3] = {0}; int ok = 1;
         for (int s = 0; s < 3; s++) if (k->key[s] && !(s == 1 && k->raster_discard)) { stg[s] = vk_shader(k->key[s], s); if (!stg[s]) ok = 0; }
-        if (!ok || !stg[0]) continue;
+        if (!ok || !stg[0]) { __atomic_add_fetch(&g_pw_skip, 1, __ATOMIC_RELAXED); goto next; }   // a shader no longer in the bundle (an older port's key)
         VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
         for (int s = 0; s < 3; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
         VkPipeline p = build_pipeline(k, vk_pipeline_layout(dsl, nsets), stg);
         pthread_mutex_lock(&g_pipe_mu);
         if (!nvn_hm_get(&g_pipes, k)) nvn_hm_put(&g_pipes, k, p); else if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL);
         pthread_mutex_unlock(&g_pipe_mu);
-        size_t d = __atomic_add_fetch(&g_pw_done, 1, __ATOMIC_RELAXED);
-        if (d == g_pw_n || d % 500 == 0) VKLOG("prewarm: %zu of %zu pipelines", d, g_pw_n);
+        { size_t d = __atomic_add_fetch(&g_pw_done, 1, __ATOMIC_RELAXED); if (d % 500 == 0) VKLOG("prewarm: %zu of %zu pipelines built", d, g_pw_n); }
+    next:   // the last record looked at says how the prewarm went: every record counted once, as built, already there (the game met it first) or skipped
+        if (__atomic_sub_fetch(&g_pw_left, 1, __ATOMIC_ACQ_REL) == 0)
+            VKLOG("prewarm: done in %.1f s: %zu built, %zu already there, %zu skipped (a shader not in the bundle)", (tick() - g_pw_t0) / 1e9, g_pw_done, g_pw_had, g_pw_skip);
     }
     return NULL;
 }
 static void prewarm_start(void) {
     const char *root = getenv("DM_ROOT"); if (!root) return;
-    char path[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root);
-    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, fh[2] = {0};
-    FILE *f = fopen(path, "rb");
-    if (f && fread(fh, sizeof fh, 1, f) == 1 && fh[0] == hdr[0] && fh[1] == hdr[1]) {
-        fseek(f, 0, SEEK_END); long n = (ftell(f) - (long)sizeof fh) / (long)sizeof(pkey); fseek(f, sizeof fh, SEEK_SET);
-        if (n > 0) { g_pw = malloc((size_t)n * sizeof(pkey)); g_pw_n = fread(g_pw, sizeof(pkey), (size_t)n, f); }
-    }
-    if (f) fclose(f);
-    // rewrite the file with the records read (dropping a torn last record), then append to it
+    char path[1024], seed[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root); snprintf(seed, sizeof seed, "%s/vk_pipelines.seed.bin", root);
+    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, magic = 0; size_t cap = 0;
+    // the device's own record, then a starter list a port can carry (vk_pipelines.seed.bin: the distinct records of other devices' runs, porter --pipelines), each key once
+    size_t rd = pipe_load(path, &g_pw, &g_pw_n, &cap, &magic), own = g_pw_n, sd = pipe_load(seed, &g_pw, &g_pw_n, &cap, NULL);
+    if (rd && (rd != own || magic != PIPE_MAGIC)) VKLOG("prewarm: the record held %zu records, %zu distinct%s", rd, own, magic == PIPE_MAGIC ? "" : magic == PIPE_MAGIC_PPE2 ? " (PPE2, converted)" : " (PPE1, converted)");
+    if (sd) VKLOG("prewarm: starter list %s: %zu records, %zu not met on this device yet", seed, sd, g_pw_n - own);
+    // rewrite the file with the distinct records (dropping a torn last record and duplicates), then append to it
     g_prec = fopen(path, "wb"); if (g_prec) { fwrite(hdr, sizeof hdr, 1, g_prec); if (g_pw_n) fwrite(g_pw, sizeof(pkey), g_pw_n, g_prec); fflush(g_prec); }
     if (!g_pw_n || getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: %zu pipelines recorded%s", g_pw_n, g_pw_n ? ", off (DM_VK_NOPREWARM)" : ""); return; }
-    long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = nc >= 8 ? 3 : nc >= 4 ? 2 : 1;
-    VKLOG("prewarm: %zu recorded pipelines on %d threads", g_pw_n, nt);
+    // DM_VK_PREWARM_WAIT=<s>: the first frame waits up to s seconds while every core builds the records (a few seconds once the driver's pipeline cache holds them:
+    // Pokemon Sword's 139 took 42 ms), so places met before draw whole from the start; past s the rest goes on in the background as without it
+    const char *w = getenv("DM_VK_PREWARM_WAIT"); double wait_s = w ? atof(w) : 0; g_pw_wait = wait_s > 0;
+    long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = g_pw_wait ? (nc > 1 ? (int)nc : 1) : nc >= 8 ? 3 : nc >= 4 ? 2 : 1;
+    g_pw_left = g_pw_n; g_pw_t0 = tick();
+    VKLOG("prewarm: %zu recorded pipelines on %d threads%s", g_pw_n, nt, g_pw_wait ? " (the first frame waits for them)" : "");
     for (int i = 0; i < nt; i++) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, prewarm_thread, NULL); pthread_attr_destroy(&a); }
+    if (g_pw_wait) {
+        uint64_t limit = (uint64_t)(wait_s * 1e9);
+        while (__atomic_load_n(&g_pw_left, __ATOMIC_ACQUIRE) && tick() - g_pw_t0 < limit) usleep(5000);
+        size_t left = __atomic_load_n(&g_pw_left, __ATOMIC_ACQUIRE);
+        VKLOG("prewarm: the first frame waited %.1f s%s", (tick() - g_pw_t0) / 1e9, left ? "; the rest goes on in the background (at the game's priority)" : "");
+    }
 }
 // ---- what each thread is building, for the crash dump. Issue #64: Super Mario Bros. Wonder crashed in the Adreno 750's shader compiler (libllvm-qgl.so, driver 512.762)
 // at its title scene, with no log line to say which pipeline or which thread; and a pipeline that crashes is never recorded for the prewarm, so every run met it again.
