@@ -38,6 +38,7 @@ const uint8_t *dm_overlay_font(void) { return font; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_assignment_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
 int dm_menu_btn_autohide(void) { return 0; }
@@ -116,6 +117,7 @@ float dm_overlay_scale(void) { return 1; }
 int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_assignment_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 static int menu_btn_available = 1;
 int dm_menu_btn_available(void) { return menu_btn_available; }
