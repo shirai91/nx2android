@@ -214,10 +214,13 @@ static void au_open(aout *a) {
 static void *null_sink(void *p) {
     aout *a = p; uint8_t scratch[RATE / 200 * 2 * 8]; dm_host_helper_qos(QOS_CLASS_USER_INTERACTIVE);   // paces the game's audio in real time
     uint64_t bytes = (uint64_t)RATE / 200 * 2 * a->ch, t = now_ns();
+    // In the Android app's background (hle_thread.c dm_thread_background) it wakes every 50 ms and takes ten 5 ms blocks: the same pace, a tenth of the wake-ups
+    //   (behind Pokopia on the Thor the 5 ms loop was about 1% of a core, where Android ends a cached app over 2%)
     while (atomic_load_explicit(&a->null_run, memory_order_acquire)) {
-        t += 5000000; uint64_t now = now_ns();
+        int k = dm_thread_in_background() ? 10 : 1;
+        t += 5000000ull * (uint64_t)k; uint64_t now = now_ns();
         if (t > now) usleep((useconds_t)((t - now) / 1000)); else if (now - t > 100000000) t = now;
-        if (pull_begin(a)) { pull(a, scratch, bytes); pull_end(a); }
+        for (int i = 0; i < k; i++) if (pull_begin(a)) { pull(a, scratch, bytes); pull_end(a); }
     }
     return NULL;
 }
