@@ -11,6 +11,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'dm/android/tools'))   # a profile's patches.py may import spv_post for its SPIR-V patch (patch_nso.py puts the folder on the path the same way)
 import game   # noqa: E402
 
 FILES = [REPO / 'dm/tools/sdk_patches.py'] + sorted((REPO / 'dm/games').glob('*/patches.py'))
@@ -48,7 +49,10 @@ class Registry(unittest.TestCase):
                     self.assertTrue(isinstance(off, int) and isinstance(oid, int) and HEX.match(word) and len(word) == 8 and why, f'{p} {bid} {off:#x}')
             for bid, fn in getattr(m, 'FRAME_STEP', {}).items():
                 self.assertTrue(callable(fn), f'{p} {bid}')
-            self.assertFalse({k for k in vars(m) if k.isupper() and k not in ('CUTS', 'OBS', 'FRAME_STEP')} - set(dir(__import__('nso_asm'))),
+            for key, fn in getattr(m, 'SPIRV', {}).items():   # a profile's SPIR-V patch: read by the Android shader build (shader_vk.py spirv_patches), not by patch_nso.py
+                self.assertRegex(key, r'^[0-9a-f]{16}$'); self.assertTrue(callable(fn), f'{p} {key}')
+            self.assertFalse({k for k, v in vars(m).items() if k.isupper() and isinstance(v, dict)
+                              and k not in ('CUTS', 'OBS', 'FRAME_STEP', 'SPIRV')} - set(dir(__import__('nso_asm'))),
                              f'{p}: a table patch_nso.py does not read')
 
     def test_game_files_name_their_own_builds(self):
