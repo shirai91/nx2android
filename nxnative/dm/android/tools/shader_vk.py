@@ -3,7 +3,7 @@
 # The same translator as the Apple chain (dm/gfx/tools/dmsh_xlate_bin, Ryujinx's translator with TargetApi.Vulkan) and the same jobs as dmsh_build.py
 # (control section / code area / c1 split, the VertexA + VertexB merge, the profile's answer table), but no MSL: Vulkan receives SPIR-V with the existing parity offset and numeric passes.
 # Geometry shaders are translated as Vulkan geometry shaders (the Apple chain emulates them in compute kernels).
-#   DM_GAME=<id> shader_vk.py <package dir> <out bundle> [--jobs N] [--keys k1,k2] [--xlate <dmsh_xlate.dll>] [--capture <dir>] [--zstd <level>]
+#   DM_GAME=<id> shader_vk.py <package dir> <out bundle> [--jobs N] [--keys k1,k2] [--xlate <dmsh_xlate.dll>] [--capture <dir>] [--zstd <level>] [--spirv-tools <dir>]
 # --capture: shaders whose code no game file holds, saved on the device by the Vulkan backend (gfx_vk_shader.c vk_shader_missing: <key>.bin = "DMSC", u32 control length, u32 code length,
 #   control section, code area), translated beside the package's; a file whose content does not hash to its name, or whose key the package has, is left out
 # Bundle (read by the Vulkan backend, dm/android/gfx_vk_shader.c): dmsv.py has the format and writes it. Each shader's SPIR-V and its binary reflection (refl_bin, below);
@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path[:0] = [str(TOOLS), str(HERE)]
-import dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
+import dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets, spv_post   # noqa: E402  (DM_GAME picks the profile)
 from forkpool import fork_map   # noqa: E402  (the pool without /dev/shm's semaphores, as on Android)
 from shader_split import glslc_stage   # the package reader also recognizes headerless compute code
 
@@ -26,6 +26,7 @@ ap.add_argument('--dotnet', default=os.environ.get('DOTNET', 'dotnet'))
 ap.add_argument('--report', help='write the expected and omitted shader inventory as JSON')
 ap.add_argument('--capture', help='a folder of shaders captured at run time on the device (<key>.bin)')
 ap.add_argument('--zstd', type=int, default=dmsv.LEVEL, help=f'zstd level of the SPIR-V in the bundle (default {dmsv.LEVEL}); 0: version 1, uncompressed')
+ap.add_argument('--spirv-tools', help="the folder of spirv-dis, spirv-as and spirv-val (the NDK's shader-tools/<host>), for the profile's SPIR-V patches")
 ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
 a = ap.parse_args()
 
@@ -46,6 +47,19 @@ SUBGROUP = int(GAME.get("android_subgroup_size", "128"))
 # Tears of the Kingdom on the Adreno 830 drew dark boxes of whole 16x16 tiles in its tiled lighting (607 shaders gather, 38 of them compute): in 2 of 12 camera
 # steps at the Great Sky Island pond and every frame at the Temple of Time's stone circle; with the bias, 0 in 24
 GATHER_BIAS = 8
+# game.tsv "android_discard demote": every pixel shader's discards become demotions to a helper invocation (spv_post.py demote_discards has the reason). Not the default:
+# only Trails in the Sky 1st Chapter was checked with it, and a device without the feature cannot load such a module
+DEMOTE = GAME.get('android_discard', 'kill') == 'demote'
+
+def spirv_patches():
+    """SPIRV of the profile's patches.py: {shader key: function(the lines of the shader's spirv-dis text) -> lines}, a fix of one translated shader that no general rule
+    covers yet. The function raises ValueError for a text that is not the one it was written for; the shader then stays as translated, with a [RED] line."""
+    p = GAME.table('patches.py')
+    if not p.exists(): return {}
+    import importlib.util
+    sys.path.append(str(HERE.parent.parent / 'tools'))   # nso_asm, which a patches.py imports for its code patches
+    spec = importlib.util.spec_from_file_location('profile_patches', p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return {str(k).lower(): fn for k, fn in getattr(m, 'SPIRV', {}).items()}
 
 def records(d):
     r = [m.start() for m in re.finditer(b'BTCDBTCD', d)]
@@ -399,13 +413,23 @@ def _final_one(item):
     translator's own <w>/<key>.spv (not through the pool's pipe: the shaders are gigabytes together); the entry's small
     parts come back. A shader that fails comes back with its reason, not as an exception: the parent lists it, as the
     serial loop did"""
-    k, st, c1, key16, remap, local_hint, fail, berr = item
+    k, st, c1, key16, remap, local_hint, fail, berr, patch = item
     try:
         if fail: raise ValueError(fail)
         product = shader_products.output(_FINAL_W, k, STAGES[st])
         if product is None: raise ValueError(berr or 'no output')
         translated, res = product
         spv = spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(translated)))
+        if patch is not None:   # the profile's own fix of this one translated shader (patches.py SPIRV); a text that is not the one it was written for leaves the shader as translated
+            try:
+                spv = spv_post.text_patch(spv, patch, a.spirv_tools, _FINAL_W, k)
+                print(f'{k}: patched by the profile (patches.py SPIRV)', flush=True)
+            except ValueError as e:
+                print(f"[RED] {k}: the profile's SPIR-V patch was not applied, the shader is as translated: {e}", flush=True)
+        d0 = dn = dl = 0
+        if DEMOTE and st == 'ps':
+            d, dn, dl = spv_post.demote_discards(spv)
+            if d: spv = d; d0 = 1
         binds, local, io = spirv_bindings(spv)
         shader_products.validate_bindings(binds, res)
         if remap: spv = remap_handles(spv, *remap)
@@ -417,7 +441,7 @@ def _final_one(item):
             path = os.path.join(_FINAL_W, k + '.bundle.spv')
             with open(path + '.partial', 'wb') as f: f.write(spv)
             os.replace(path + '.partial', path)
-        return key16, (st, k, cl, refl_bin(cl, c1, hdr3), path), None
+        return key16, (st, k, cl, refl_bin(cl, c1, hdr3), path, d0, dn, dl), None
     except Exception as e:
         return key16, None, str(e)
 
@@ -433,7 +457,7 @@ def final_map(items, J, w):
 def main():
     # The progress lines are at most this many seconds apart: a translation of minutes is not a silence, a log of thousands of lines is no help either. The last one of a pass always goes out.
     BEAT = 3.0
-    handle_remaps = {}
+    handle_remaps = {}; patches = spirv_patches(); demoted = [0, 0, 0]
     table = GAME.table('android_shader_handles.tsv')
     if table.exists():
         for line in table.read_text().splitlines():
@@ -572,16 +596,18 @@ def main():
     # <w>/<key>.bundle.spv beside the translator's own <w>/<key>.spv (not through the pool's pipe: the shaders are
     # gigabytes together), and the entry's small parts come back.
     items = [(k, stages[k], c1s[k], gs_var[k] if k in gs_var else int(k, 16), handle_remaps.get(k), jobs[k].get('local'),
-              failures.get(k), batch_errors.get(k)) for k in keys]
+              failures.get(k), batch_errors.get(k), patches.get(k)) for k in keys]
     for key16, got, err in final_map(items, min(a.jobs, len(items)), w):
         if err is not None:
             failed.append([f'{key16:016x}', err])
             fails[err] += 1
             print(f'[RED] {failed[-1][0]}: {err}', flush=True)
             continue
-        st, k, cl, refl, spv_path = got
+        st, k, cl, refl, spv_path, d0, dn, dl = got
+        demoted[0] += d0; demoted[1] += dn; demoted[2] += dl
         for e in cl: kinds_all[e['kind']] += 1
         entries.append((key16, STAGES.get(st, 0), Path(spv_path), refl))
+    if DEMOTE: print(f'discards as demotions: {demoted[1]} in {demoted[0]} pixel shaders, {demoted[2]} left as they were', flush=True)
     # The validated modules are already on disk. Do not retain their aggregate
     # SPIR-V or the source packs/jobs while dmsv compresses bounded batches.
     packs.clear(); jobs.clear(); c1s.clear(); cap.clear()
