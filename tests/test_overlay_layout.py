@@ -25,6 +25,8 @@ static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, m
 int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
+static int auto_external = -1;
+int dm_auto_external(void) { return auto_external; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_mode_available(void) { return mode_available; }
 int dm_menu_rate_available(void) { return rate_available; }
@@ -121,6 +123,12 @@ int main(void) {
     assert(ov_menu_item(0, 9) == -1);
     audio_available = 1;
     assert(ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(0, 8) == OVM_PAD && ov_menu_item(0, OVM_ROWS - 2) == -1);
+    auto_external = 0;
+    assert(ov_menu_item(1, 10) == OVM_AUTO_EXTERNAL);
+    rate_available = 1;
+    assert(ov_menu_item(1, 9) == OVM_RATE && ov_menu_item(1, 10) == OVM_AUTO_EXTERNAL && ov_menu_body_count(1) == 9);
+    rate_available = 0;
+    auto_external = -1;
     ui_zh = 0;
     assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
     assert(!strcmp(FPSO_POS_NAMES[0], "Top left") && !strcmp(FPSO_SIZE_NAMES[3], "Extra large"));
