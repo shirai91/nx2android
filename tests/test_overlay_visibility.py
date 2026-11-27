@@ -48,6 +48,7 @@ static int g_menu_reveal_ptr = -1;
 static _Atomic int g_cust[2][2][OV_N][4];
 static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_stick_at[2][2], g_menu;
 static int layout, saves;
+int dm_auto_external(void) { return -1; }
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_overlay_layout(void) { return layout; }
@@ -69,7 +70,7 @@ static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}
 static void sp_open(void) {}
 static void save_export(void) {}
-static void *g_audio_menu_method, *g_external_size_menu_method;
+static void *g_audio_menu_method, *g_external_size_menu_method, *g_toggle_external_method;
 static void menu_java(void *method, const char *name) { (void)method; (void)name; }
 static void menu_close(void) {}
 static void dm_overlay_redraw(void) {}
