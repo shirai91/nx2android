@@ -31,6 +31,11 @@ static const struct {
     // 0 of 300 frames with patches and 0-1 of 1,800 dropped (the replay 3.5 ms slower where it reads such pools)
     {VQ_ZC_UNCACHED, "zc_uncached", "DM_VK_QUIRK_ZC_UNCACHED", powervr,
      "the GPU does not see CPU-cached writes to hardware buffers: zero-copy buffers are allocated for rare CPU access, which this gralloc maps uncached"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) with Animal Crossing: New Horizons: on the island every world draw of the depth pre-pass, shadow map
+    // and G-buffer drew nothing (depth stayed 1.0); binding the vertex buffers at every draw (DM_VK_X_NOBC_MASK=8) drew them, while binding them again at each
+    // pipeline change or stride change did not
+    {VQ_VB_REBIND, "vb_rebind", "DM_VK_QUIRK_VB_REBIND", powervr,
+     "vertex buffer bindings lost between draws the bind cache sees as unchanged: every draw binds them again"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
