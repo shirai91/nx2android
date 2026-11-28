@@ -1329,7 +1329,8 @@ def ard_shaders(path, rel, ents, out):
 UE_LEGACY = 'UE legacy pak'
 def ue_legacy_jobs(files, parts=64):
     """Legacy Unreal paks (version 4, DRAGON QUEST XI S: pakchunk0-Switch.pak and pakchunk1-Switch.pak, 13.8 GB, and the update's *_0_P.pak): the engine mounts them all as one view, and a patch pak
-    (name ending in _P.pak) wins over the others for the same path. Version 8 reads only shader archives (Unreal 4.22, Minecraft Dungeons) and orders patches by the numeric suffix before _P.
+    (name ending in _P.pak) wins over the others for the same path. Version 8 reads shader archives (Unreal 4.22, Minecraft Dungeons) and the shaders a game keeps inline instead
+    (Trials of Mana: .uexp and GlobalShaderCache-*.bin), and orders patches by the numeric suffix before _P.
     → ([(pak path, rel, (UE_LEGACY, names)), …] in about equal raw sizes, the pak paths taken)"""
     inline = uepak.inline_set(p for p, _ in files if p.endswith('.pak'))   # inline version 11 paks, decided for the whole RomFS (uepak.inline_set: ASTRONEER)
     def pak_priority(p, rel):
@@ -1374,7 +1375,7 @@ def ue_legacy_shaders(path, rel, names, out):
         # Android device (dec) keep forward slashes when the porter runs on Windows
         normpath = os.path.normpath if pk.version == 4 and dec is None else posixpath.normpath   # (version 11 paths are always forward slashes)
         label = re.sub(r"^(\.\./)+", "", normpath(pk.mount + name))
-        if pk.version == 8: out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
+        if pk.version == 8 and name.endswith('.ushaderbytecode'): out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
         else: ue_inline_shaders(d, f'/{rel}#{label}', out)
 
 _UEL_DEC = {}
