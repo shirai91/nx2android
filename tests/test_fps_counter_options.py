@@ -29,6 +29,7 @@ class FpsCounterOptions(unittest.TestCase):
 static _Atomic int g_fps_opts = FPSO_DEFAULT, g_fps_ver;
 int dm_ui_zh(void) { return 0; }
 int dm_menu_audio_available(void) { return 1; }
+int dm_menu_folder_state(void) { return 0; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_off(int l, int c) { (void)l; (void)c; return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s = 1; return 0; }
@@ -36,14 +37,15 @@ int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (vo
 static int parse(const char *line) { return fps_opt_parse(line); }
 int main(int argc, char **argv) {
     assert(argc == 2);   // a scratch file in the test's own folder (tmpfile() on MinGW with msvcrt makes it in the drive's root)
-    // five tabs showing five rows each (the Save tab scrolls when it has more); the Counter tab: the five rows (FPS, SOC, BAT, driver, graph); the Style tab: the four choices
-    // (ov_menu_item takes the tab, the row's number and the tab's row count: ov_menu_count)
-    assert(OVM_TAB_N == 5 && OVM_TABS == 8 && OVM_PER_TAB == 5 && OVM_ROWS == 7);
-    assert(ov_menu_count(3, 0) == 5 && ov_menu_count(4, 0) == 4 && ov_menu_count(1, 0) == 3);   // (the Game tab: Show FPS, Mode and the audio output's chooser, which this build has)
-    assert(ov_menu_item(0, 0, 5) == OVM_TAB && ov_menu_item(4, OVM_HI_RESUME, 4) == OVM_RESUME);
-    assert(ov_menu_item(1, 1, 3) == OVM_FPS && ov_menu_item(1, 2, 3) == OVM_MODE && ov_menu_item(1, 3, 3) == OVM_AUDIO);
+    // five tabs, eight rows each at most (the panel shows five and scrolls the rest); the Counter tab: the five rows (FPS, SOC, BAT, driver, graph) then blanks;
+    // the Style tab: the four choices then blanks; the Save tab without the Java save bridge: export, import, erase
+    assert(OVM_TAB_N == 5 && OVM_TABS == 8 && OVM_PER_TAB == 8 && OVM_ROWS == 10 && OVM_ROWS <= 14);   // (the highlighted row + 1 in four bits of dm_menu_state)
+    assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(4, OVM_ROWS - 1) == OVM_RESUME);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 4) == OVM_MODE && ov_menu_item(1, 5) == -1 && ov_menu_item(0, 7) == OVM_AUDIO && ov_menu_item(0, 4) == OVM_ZONE);
+    assert(ov_menu_item(2, 1) == OVM_EXPORT && ov_menu_item(2, 2) == OVM_IMPORT && ov_menu_item(2, 3) == OVM_ERASE && ov_menu_item(2, 4) == -1);
     const int counter[5] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
-    for (int r = 0; r < 5; r++) { assert(ov_menu_item(3, r + 1, 5) == counter[r]); assert(ov_menu_item(4, r + 1, 4) == style[r]); }
+    for (int r = 0; r < 5; r++) { assert(ov_menu_item(3, r + 1) == counter[r]); assert(ov_menu_item(4, r + 1) == style[r]); }
+    for (int r = 6; r < OVM_ROWS - 1; r++) assert(ov_menu_item(3, r) == -1 && ov_menu_item(4, r) == -1);
     assert(!strcmp(OVM_TAB_NAMES[2], "Save") && !strcmp(OVM_TAB_NAMES[3], "Counter") && !strcmp(OVM_TAB_NAMES[4], "Style"));
     float p[4] = {0, 0, 1000, 700};
     for (int t = 0; t < OVM_TAB_N; t++) { float r[4]; ov_menu_rowrect(p, 0, r); assert(ov_menu_tab_at(r[0] + (t + 0.5f) * r[2] / OVM_TAB_N, p) == t); }
