@@ -212,12 +212,21 @@ CUTS = {
     (0x336b50, 'e9230b32', '097ca052', 'AddressRegionManager constructor: node area limit orr w9,wzr,#0x3fe00000 → mov w9,#0x3e00000'),
     (0x336bf0, 'e9230b32', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region orr w9,wzr,#0x3fe00000 → mov w9,#0x3e00000'),
   ],
-  # Xenoblade Chronicles X: Definitive Edition 1.0.1 (v65536) sdk (SDK 19.3.2): the same node area cut. Monolith's allocator asks for its (patched) 4 GB outer region at boot; with the
+# Xenoblade Chronicles X: Definitive Edition 1.0.1 (v65536) sdk (SDK 19.3.2): the same node area cut. Monolith's allocator asks for its (patched) 4 GB outer region at boot; with the
   # 1 GB node area ahead of it in the 4.375 GB alias region, VammManager::AllocateAddressRegion's 2 MB-aligned placement put it at +1.00 GB and its end at +5.00 GB, refused (0x1803);
   # main's caller then memsets the absent region (CRASH sig=11 at sdk+0x56e25c, memset from main+0xbabfdc). At sdk+0x1423ec the constructor carves the node area (the limit at
   # +0x1423fc, the occupied length at +0x142468, both mov wN,#0x3fe00000)
   'cff74470477c5fc65bb2538fd4a72441': [
     (0x1423fc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
     (0x142468, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
+  ],
+
+  # DRAGON QUEST III HD-2D Remake 1.1.2 (v262144) sdk (SDK 16.2.6, Unreal Engine 4.27.2), the same sdk as 1.0.0 (v0) and as Romancing SaGa 2: Revenge of the Seven 1.1.0 (010045301B86C000): the same node area cut as Brain Memory Training Academy's build (the same offsets; the SDK 16
+  # AddressRegionManager carves a 1 GB node area out of the alias region before AllocateAddressRegion hands out regions). Without it nninitStartup's 62 GB engine region (capped at
+  # 2 GB by game_args) and its allocator pools leave too little of the alias region (DQ III's is 0xC8000000, 3.125 GB; Romancing SaGa 2 brings its own 64 GB reservation). The
+  # constructor is at sdk+0x134768 (the limit at +0x134778 and the occupied length at +0x13480c, both mov wN,#0x3fe00000)
+  'a5cb2175cad2ca2afdd4c13577dbd079': [
+    (0x134778, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
+    (0x13480c, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
   ],
 }
