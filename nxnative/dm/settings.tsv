@@ -7,6 +7,7 @@
 DM_ADAPTIVE_FPS	bool	1	profile	start	perf_android.c	the adaptive frame-rate governor (perf_android.c); 0 = off, the game runs at its own rate
 DM_ADAPT_OPMODE_RESET	bool	0	profile	start	perf_android.c	an operation mode change (handheld / docked) starts the governor again from the top step, as at launch
 DM_ADAPT_UP_PCT	int	90	profile	?	perf_android.c	the governor steps up a rate when frames fit in this percent of the faster rate's budget (1..99)
+DM_ADPF_BUSY	float	15	debug	start	perf_android.c	the share of a core (percent) that puts a thread in the ADPF session at the scan every 300 frames
 DM_ALIAS_WINDOWS	bool		debug	?	hle_svc.c	
 DM_AOC_DIR	str		porter	?	hle_fs.c hle_misc.c	the folder of the add-on content (DLC) the porter installed
 DM_AOC_OWNED	int		debug	?	hle_misc.c	
