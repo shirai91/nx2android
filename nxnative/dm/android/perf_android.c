@@ -40,7 +40,7 @@ static struct {
     // Android 16: a load that rises now, for the clocks to follow at once rather than over the next frames
     int (*increase)(APerformanceHintSession *, bool cpu, bool gpu, const char *name);
 } H;
-static APerformanceHintManager *g_hint_mgr; static APerformanceHintSession *g_hint; static int64_t g_hint_target; static int32_t g_hint_tids[8]; static int g_hint_n;
+static APerformanceHintManager *g_hint_mgr; static APerformanceHintSession *g_hint; static int64_t g_hint_target; static int32_t g_hint_tids[10]; static int g_hint_n;
 static AWorkDuration *g_wd;   // made once, its fields set for each frame's report
 
 static int64_t perf_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec; }
@@ -144,7 +144,7 @@ static void hint_init(int64_t target) {
 }
 // The other threads that do frame work: the presenting thread is the game's render thread, and its main thread (the simulation) and job workers set
 // the pace as much. Every 300 frames the threads that used at least 15% of a core since the last look join the session (up to 5 besides the
-// presenting one), the ones that went idle leave it. Without them NEO's main thread ran on mid cores at 1.9 of 3.5 GHz and its bursts made
+// presenting ones), the ones that went idle leave it. Without them NEO's main thread ran on mid cores at 1.9 of 3.5 GHz and its bursts made
 // 45 to 80 ms frames. Android 14 changes the session's threads (APerformanceHint_setThreads). Android 13 has no such call, and the session held the presenting
 // thread alone (AYN Thor: every port's log said "ADPF session open" and never listed threads): there a session with the new threads replaces the old one (made
 // first, so a refusal keeps the old), only when a busy thread is missing from it or one of its threads ended. A new session starts the hint's history again,
@@ -165,7 +165,12 @@ static void hint_threads_scan(int32_t self) {
     struct { int tid; uint64_t used; } cur[512]; int nc = 0; struct dirent *e;
     while ((e = readdir(d)) && nc < 512) { int tid = atoi(e->d_name); if (tid <= 0) continue; cur[nc].tid = tid; cur[nc].used = task_ticks(tid); nc++; }
     closedir(d);
-    int32_t pick[8]; int npick = 0; pick[npick++] = self;
+    // The other threads seen presenting (the last 3) stay in while they live: Pokémon Sword / Shield present from three threads in turn, and with only the one
+    // presenting at the scan the set changed every 10-60 s (Android 13 made the session again each time, and one of them at a time had the hint)
+    static int32_t pres[4]; int seen = 0; for (int j = 0; j < 4; j++) seen |= pres[j] == self;
+    if (!seen) { memmove(pres + 1, pres, sizeof pres - sizeof pres[0]); pres[0] = self; }
+    int32_t pick[10]; int npick = 0; pick[npick++] = self;
+    for (int j = 0; j < 4; j++) { if (!pres[j] || pres[j] == self) continue; for (int i = 0; i < nc; i++) if (cur[i].tid == pres[j]) { pick[npick++] = pres[j]; break; } }
     if (secs > 0) {
         static double busy = -1; if (busy < 0) { const char *e = getenv("DM_ADPF_BUSY"); double v = e ? atof(e) : 0; busy = v > 0 && v <= 100 ? v / 100 : 0.15; }
         long hz = sysconf(_SC_CLK_TCK); double need = busy * secs * (double)(hz > 0 ? hz : 100);
