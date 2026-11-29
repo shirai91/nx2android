@@ -31,6 +31,11 @@ static const struct {
     // 0 of 300 frames with patches and 0-1 of 1,800 dropped (the replay 3.5 ms slower where it reads such pools)
     {VQ_ZC_UNCACHED, "zc_uncached", "DM_VK_QUIRK_ZC_UNCACHED", powervr,
      "the GPU does not see CPU-cached writes to hardware buffers: zero-copy buffers are allocated for rare CPU access, which this gralloc maps uncached"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024): float(b ? -1 : 0) gives +1.0 for true (the integer itself is -1; -(b ? 1 : 0) and (b ? ~0u : 0u)
+    // convert to +1.0 too). The translator reads Maxwell's front-facing input that way, so in Animal Crossing: New Horizons every two-sided material (338
+    // fragment shaders: tree canopies, plants) took its front faces for back faces and turned their normals away: canopies lost the moonlight and its self-shadow
+    {VQ_S2F_MASK, "s2f_mask", "DM_VK_QUIRK_S2F_MASK", powervr,
+     "the shader compiler converts a select of -1 and 0 to float as +1 and 0: such conversions become float selects of -1.0 and 0.0"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
