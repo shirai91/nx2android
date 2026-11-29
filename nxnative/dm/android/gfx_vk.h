@@ -146,6 +146,7 @@ struct vkimg {
     uint64_t fb_gen; int fb_dirty;    // the pass (g_cmd_gen) the twin was copied in, and whether the pass wrote the attachment since
     uint64_t fb_wgen;                 // the pass (g_cmd_gen) that last wrote it as an attachment (a draw or a clear)
     int fb_on;                        // while that draw's sets are made: its views are the twin's (vk_tex_view_as)
+    int fb_no_twin;                   // making its twin failed: sampled in place from then on, not an image and memory tried again at every such draw
 };
 vkimg_t *vk_img_twin(const vkimg_t *im);                         // a new image made as im was (format list, usage, size), not filled; NULL on failure
 vkimg_t *vk_tex(const tex_t *t);                                 // the image of a texture object (created, uploaded or refreshed as needed)

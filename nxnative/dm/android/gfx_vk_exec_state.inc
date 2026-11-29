@@ -143,6 +143,8 @@ static stimg_t g_stimg[3][32]; static int g_stn[3], g_coll_st = -1;
 enum { FB_MAX = 32 };
 typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
 static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3];
+static int fb_copy_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_FEEDBACK_COPY"); v = e ? atoi(e) != 0 : 1; } return v; }   // (gfx_vk_exec_draws.inc fb_mark)
+static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }   // the entries of a list (fbn) that are kept: FB_MAX + 1 keeps FB_MAX
 static int g_fb_redirect;   // a draw's sets made again with its sampled attachments' twins (fb_copy): the view and set memos are not used or filled
 // Order-only barriers inside a pass (profile key order_keep; DM_VK_ORDER_KEEP=0/1, live, overrides it). Every barrier ends the pass (OP_BARRIER), and on a tiled GPU each
 // pass begun again on the same attachments stores and loads all of them: Monster Hunter Rise orders its fragments (NVN barrier 0x2, sometimes 0x1) between almost every

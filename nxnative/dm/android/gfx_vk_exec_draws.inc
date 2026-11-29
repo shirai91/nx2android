@@ -96,7 +96,6 @@ static int order_feedback(int nst) {   // a stage of the draw samples one of the
 // the pass begins again (loading it) and the draw's sets are made again with the twin's views. The twin holds while nothing of the pass wrote the attachment since
 // (fb_dirty: a draw with its colour or depth writes, a clear), so a run of draws that sample a target they do not write (depth read by soft particles) copies once.
 // Only the same image: an alias of another description over the memory is another image. DM_VK_FEEDBACK_COPY=0 (start-up): sampled in place, as before
-static int fb_copy_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_FEEDBACK_COPY"); v = e ? atoi(e) != 0 : 1; } return v; }
 uint64_t g_fb_draws, g_fb_copies;   // (gfx_vk_present.c reports them)
 extern uint64_t g_cmd_gen;
 static vkimg_t *g_fbm[9]; static int g_nfbm;   // the images fb_mark marked (P_att may be emptied before they are unmarked: a pass that cannot begin again)
@@ -121,7 +120,9 @@ static int fb_mark(int nst, unsigned wm, int rd) {
             if (im->vtype != VK_IMAGE_VIEW_TYPE_3D && (P_att[a].ly >= s->ly0 + s->nly || s->ly0 >= P_att[a].ly + P_att[a].layers)) continue;
             if (!(wm >> a & 1) && im->fb_wgen != g_cmd_gen && !P_cleared) continue;
             if (fb_stored(im, nst, rd)) continue;
-            if (!im->fb_twin && !(im->fb_twin = vk_img_twin(im))) { VKRED_ONCE(178, "feedback copy: no twin for a %ux%u image of format %d: sampled in place", im->w, im->h, im->fmt); continue; }
+            if (!im->fb_twin && (im->fb_no_twin || !(im->fb_twin = vk_img_twin(im)))) {
+                if (!im->fb_no_twin) { im->fb_no_twin = 1; VKRED_ONCE(178, "feedback copy: no twin for a %ux%u image of format %d: sampled in place", im->w, im->h, im->fmt); }
+                continue; }
             im->fb_on = 1; g_fbm[g_nfbm++] = im; }
     }
     return g_nfbm;

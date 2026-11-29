@@ -121,7 +121,7 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int nearest
 enum { TVC = 4096 };
 static struct { uint64_t epoch, gen; int tid, dim, arr, num, sc; VkImageView v; vkimg_t *im; uint32_t lv0, nlv, ly0, nly; } g_tvc[TVC];
 static void fb_note(vkimg_t *im, uint32_t lv0, uint32_t nlv, uint32_t ly0, uint32_t nly, int storage) {   // (g_fbimg) while a stage's set is collected
-    if (g_coll_st < 0 || !im) return;
+    if (g_coll_st < 0 || !im || !fb_copy_on()) return;
     int *n = &g_fbn[g_coll_st]; if (*n < FB_MAX) g_fbimg[g_coll_st][(*n)++] = (fbimg_t){im, lv0, nlv, ly0, nly, storage}; else *n = FB_MAX + 1;
 }
 uint64_t g_tvc_hit, g_tvc_miss, g_tvc_cold;   // lookups the cache answered, ones it did not, and of those the ones only an older submission's entry would have answered
@@ -516,7 +516,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
     if (!got && memo) { if (!have_cbd) { cbd_fill(st, s, cbd); have_cbd = 1; }
         cbs = cb_sig(s, cbd); have_cbs = 1; if (rmemo_take(st, s, dofs, cbs, cbd)) { got = 1; g_rmemo_hit++; } }
     if (got) { static unsigned nv; if (!g_x_setverify || ++nv % 64) { g_set_memo++;
-            if (g_coll_st == st) { g_fbn[st] = g_smemo[st]->fbn; memcpy(g_fbimg[st], g_smemo[st]->fb, sizeof g_fbimg[st]); }
+            if (g_coll_st == st) { g_fbn[st] = g_smemo[st]->fbn; memcpy(g_fbimg[st], g_smemo[st]->fb, sizeof *g_fbimg[st] * (size_t)fb_list_len(g_fbn[st])); }   // (a hit per draw and stage: only the entries used)
             return g_smemo[st]->set; }
         verify = 1; memcpy(vd, dofs, sizeof *dofs * (size_t)s->ndyn); vum = g_num_um; vim = g_num_im; }
     uint64_t gtex = g_tex_gen, gsamp = __atomic_load_n(&g_samp_gen, __ATOMIC_ACQUIRE); uint32_t gpool = vk_pool_gen();   // before collecting: a change racing it (game thread) leaves the memo outdated
@@ -727,7 +727,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
     if (memo) { if (!have_cbs) { if (!have_cbd) { cbd_fill(st, s, cbd); have_cbd = 1; } cbs = cb_sig(s, cbd); } set_memo_t *m = g_smemo[st] = g_tbuf_copies != tc0 ? &g_smemo_own[st] : rmemo_entry(st, s, cbs);   // (set_memo_ok: at most MEMO_CB constant buffers)
         m->s = s; m->epoch = g_set_epoch; m->bind = g_bind_gen[st]; m->ubo = g_ubo_gen[st]; m->ubd = g_ubd_gen; m->tex = gtex; m->samp = gsamp; m->pool = gpool; m->binst = g_draw_binst;
         { memo_slots_t *ms = memo_slots(m, g_x_setverify); if (ms) ms->nwh = g_x_setverify ? slot_desc_list(w, nw, ms->wbind, ms->wtype, ms->wh, ms->wa) : 0; }   // (verify only)
-        if (g_coll_st == st) { m->fbn = g_fbn[st]; memcpy(m->fb, g_fbimg[st], sizeof m->fb); } else m->fbn = FB_MAX + 1;
+        if (g_coll_st == st) { m->fbn = g_fbn[st]; memcpy(m->fb, g_fbimg[st], sizeof *m->fb * (size_t)fb_list_len(m->fbn)); } else m->fbn = FB_MAX + 1;
         m->h = h; m->h2 = h2; m->um = g_num_um; m->im = g_num_im; m->set = set; memcpy(m->dofs, dofs, sizeof *dofs * (size_t)s->ndyn); m->ncb = ncb; memcpy(m->ci, mci, (size_t)ncb); memcpy(m->cd, mcd, sizeof *mcd * (size_t)ncb);
         for (int c = 0; c < ncb; c++) { m->cpos[c] = 0xff; for (int j = 0; j < nd; j++) if (dp[j].i == mci[c]) m->cpos[c] = (uint8_t)j; } }
     return set;
