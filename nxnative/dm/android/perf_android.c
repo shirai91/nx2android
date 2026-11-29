@@ -353,6 +353,7 @@ __attribute__((weak)) double vk_refresh_ms(void) { return 0; }
 // that ran long (its own controller, main+0xcfd24) and 1 again: 133 times in 50 s of its first level, and those 33.3 ms frames counted as late (29-36 of 64) stepped
 // the rate down to 40 fps, where the paced frames ran longer still in the game's own measure and it asked for interval 2 more often
 __attribute__((weak)) double dm_nvn_present_hold_ms(void) { return 0; }
+__attribute__((weak)) int dm_opmode(void) { return 0; }   // hle_oe.c: 0 handheld, 1 docked (DM_ADAPT_OPMODE_RESET)
 void dm_perf_present(double iv_ms) {
     if (iv_ms == 0) return;
     double r = vk_refresh_ms(), hold = dm_nvn_present_hold_ms(), per = STEPS[g_step] / 1e6, lim = (hold > per ? hold : per) * 1.5 + r / 4;
@@ -373,6 +374,12 @@ static void adapt_frame(int64_t work, int64_t now) {
     g_work_hist[g_nwork++ % 64] = work;
     { static unsigned k; if (++k % 600 == 0) LOG("[perf] adaptive frame rate: %.0f fps, frame work p50 %.1f / p90 %.1f / p95 %.1f ms (last %.1f ms); late on screen %d of 64, step-downs held back %u", 1e9 / STEPS[g_step], work_pct(50) / 1e6, work_pct(90) / 1e6, work_p95() / 1e6, work / 1e6, shown_late(), g_held_back); }
     int pin = fps_pin(); if (pin >= 0) { if (g_step != pin) { g_step = pin; g_last_change = now; g_nshown = 0; } return; }
+    // DM_ADAPT_OPMODE_RESET (profile, default off): an operation mode change starts the governor again from the top step, as at launch. Fire Emblem: Three Houses
+    // rebuilds its render targets on the switch (frames p90 29.7 ms, 7 of 64 late on the AYN Odin 2) and stepped down to 40 fps; at 40 the clocks dropped and its
+    // work stayed over the 60 fps budget (p90 17.8 ms handheld, 19.7 docked), so it never stepped back up, even after going back to handheld where it had held 60
+    { static int on = -1, last = -1; if (on < 0) { const char *e = getenv("DM_ADAPT_OPMODE_RESET"); on = e && atoi(e) > 0; }
+      if (on) { int op = dm_opmode(); if (last >= 0 && op != last && g_step != fps_cap_step()) { g_step = fps_cap_step(); g_last_change = now; g_last_up = 0; g_up_hold = 2000000000; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
+          LOG("[perf] adaptive frame rate: %.0f fps (operation mode %d → %d: DM_ADAPT_OPMODE_RESET)", 1e9 / STEPS[g_step], last, op); } last = op; } }
     // Judged on the 90th percentile of the last 64 frames' work, from 4 s after a change: the GPU and CPU clocks take a few seconds to rise for a shorter
     // period, and with the 95th percentile against 95% of the period NEO's crowd fell back from 40 to 30 fps within 2 s every time, though pinned at
     // 40 it held 24.4 ms frames (p90 work 24.9 ms, p95 frame time 34-36 ms: no worse than its 30 fps p95 of 35-37 ms)
