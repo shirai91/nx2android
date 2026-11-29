@@ -11,6 +11,7 @@ unsigned char g_vk_quirks[VQ_COUNT];
 vk_gpu g_vk_gpu;
 
 static int adreno(const vk_gpu *g) { return g->vendor == VENDOR_QUALCOMM; }   // both drivers: Qualcomm's own and Mesa's Turnip
+static int powervr(const vk_gpu *g) { return g->vendor == VENDOR_IMG; }
 
 static const struct {
     enum vk_quirk q; const char *name, *setting; int (*match)(const vk_gpu *); const char *why;
@@ -21,6 +22,11 @@ static const struct {
     // written for NieR:Automata
     {VQ_GS_SPLIT, "gs_split", "DM_VK_QUIRK_GS_SPLIT", adreno,
      "geometry-shader draws split into vertex and fragment passes: written and checked on Adreno only"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) with Animal Crossing: New Horizons: the passport ends its UI pass with a full-screen colour grade
+    // that samples the UI target it draws into, with no barrier before it. Inside one pass that sample read the target as it was before the pass, so the
+    // grade wrote the scene back over the 73 passport draws (and the first-time dialogs' buttons); ending the pass before it showed them
+    {VQ_FEEDBACK_SPLIT, "feedback_split", "DM_VK_QUIRK_FEEDBACK_SPLIT", powervr,
+     "a draw that samples an attachment its render pass already wrote reads memory from before the pass: the pass ends before such a draw"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 

@@ -297,6 +297,13 @@ static int prepare_draw(int prim, int indexed) {
             cb = vk_cmd();
         } else g_order_kept++;
     }
+    if (vk_quirk(VQ_FEEDBACK_SPLIT) && S.pass_open == 1 && (g_pass_draws || P_cleared) && order_feedback(3)) {
+        static int said; if (!said++) VKLOG("pass %d ended before draw %llu: it samples an attachment the pass wrote (quirk feedback_split; shaders %016llx %016llx)",
+                                            g_sub_pass - 1, (unsigned long long)g_pass_draws, (unsigned long long)k.key[0], (unsigned long long)k.key[1]);
+        vk_end_pass(); vk_img_barrier_all(vk_cmd());
+        if (!begin_pass() || !pass_commit()) { g_vkst.skip_rt++; return 0; }
+        cb = vk_cmd();
+    }
     g_pass_wmem |= shader_wmem(S.sh[0]) | shader_wmem(k.raster_discard ? NULL : S.sh[1]) | shader_wmem(S.sh[2]);
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc; if (g_prof_on) g_prof_ns[5] += tdesc;
     if (g_tracing) {

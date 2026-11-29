@@ -9,6 +9,7 @@
 enum vk_quirk {
     VQ_LRZ_TOUCH,    // Adreno LRZ: one-texel depth reads around passes that load depth (gfx_vk_exec_passes.inc lrz_touch); default of DM_VK_LRZ_TOUCH
     VQ_GS_SPLIT,     // geometry-shader split draws (gfx_vk_gs_split.c) run on this GPU when a profile asks (DM_VK_GS_SPLIT=1)
+    VQ_FEEDBACK_SPLIT,   // a draw that samples an attachment its pass already wrote ends the pass first (gfx_vk_exec_draws.inc): the sample reads memory, not the tile
     VQ_COUNT
 };
 
