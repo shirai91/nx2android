@@ -123,6 +123,9 @@ typedef struct { int sType; const void *pNext; uint64_t memory, offset, size; } 
 #define VK_WHOLE_SIZE UINT64_MAX
 #define VKCHK(x) do { if ((x)<0) _exit(88); } while (0)
 static struct { int dev; struct { struct { uint64_t nonCoherentAtomSize; } limits; uint32_t vendorID; } props; } V;
+enum { VQ_ZC_FLUSH };
+static int t_zc_flush;
+static int vk_quirk(int q) { (void)q; return t_zc_flush; }
 static uint8_t *device_data;
 static int flushes, invalidates, cache_failure;
 static uint64_t last_flush_offset, last_flush_size, last_invalidate_offset, last_invalidate_size;
@@ -197,14 +200,14 @@ int main(int argc, char **argv) {
         g_npool = 1; g_pool[0] = (vkpool_t){.lo=(uintptr_t)mem, .hi=(uintptr_t)(mem + size), .shadow=shadow, .synced=1, .baseline=baseline};
         int mode = atoi(argv[1]);
         if (mode == 20) {
-            // A zero-copy pool on a Mali device (vendor 0x13b5): its dirty bytes are cleaned in place, with no
-            // shadow and no baseline copy; on a coherent GPU (Adreno, 0x5143) nothing is flushed at all.
+            // A zero-copy pool with the zc_flush quirk (Mali): its dirty bytes are cleaned in place, with no
+            // shadow and no baseline copy; without it (a coherent GPU) nothing is flushed at all.
             // `dc cvac` is a no-op on a host that is not aarch64, so the accounting is what this case observes.
             g_pool[0] = (vkpool_t){.lo=(uintptr_t)mem, .hi=(uintptr_t)(mem + size), .shadow=NULL, .baseline=NULL, .zero_copy=1};
-            V.props.vendorID = 0x5143; g_sync_bytes = 0;
+            t_zc_flush = 0; g_sync_bytes = 0;
             vk_pools_sync_(NULL);
             assert(g_sync_bytes == 0);            // a coherent GPU needs no cache maintenance
-            V.props.vendorID = 0x13b5; g_sync_bytes = 0;
+            t_zc_flush = 1; g_sync_bytes = 0;
             vk_pools_sync_(NULL);
             assert(g_sync_bytes == size);         // untracked pool: the whole of it, once
             assert(g_pool[0].baseline == NULL);   // a zero-copy pool never allocates a baseline
