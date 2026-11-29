@@ -95,7 +95,7 @@ static int order_feedback(int nst) {   // a stage of the draw samples one of the
 // black 8x8 blocks flashed over it in 37 of 450 frames. So such a draw samples a copy (the attachment's twin): the pass ends, the attachment is copied into the twin,
 // the pass begins again (loading it) and the draw's sets are made again with the twin's views. The twin holds while nothing of the pass wrote the attachment since
 // (fb_dirty: a draw with its colour or depth writes, a clear), so a run of draws that sample a target they do not write (depth read by soft particles) copies once.
-// Only the same image: an alias of another description over the memory is another image. DM_VK_FEEDBACK_COPY=0 (start-up): sampled in place, as before
+// Only the same image: an alias of another description over the memory is another image. On by the feedback_copy quirk row (PowerVR); elsewhere sampled in place, as before. DM_VK_FEEDBACK_COPY=0/1 (start-up) overrides it
 uint64_t g_fb_draws, g_fb_copies;   // (gfx_vk_present.c reports them)
 extern uint64_t g_cmd_gen;
 static vkimg_t *g_fbm[9]; static int g_nfbm;   // the images fb_mark marked (P_att may be emptied before they are unmarked: a pass that cannot begin again)

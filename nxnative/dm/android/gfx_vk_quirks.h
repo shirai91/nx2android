@@ -11,6 +11,7 @@ enum vk_quirk {
     VQ_GS_SPLIT,     // geometry-shader split draws (gfx_vk_gs_split.c) run on this GPU when a profile asks (DM_VK_GS_SPLIT=1)
     VQ_ZC_FLUSH,     // zero-copy pools' CPU writes cleaned to memory before each submission (gfx_vk_core.c vk_pools_sync_): CPU-cached hardware buffers not IO-coherent
     VQ_ZC_UNCACHED,  // zero-copy hardware buffers allocated for rare CPU access (gfx_vk_core.c zc_cpu_usage): the gralloc maps them uncached, so CPU writes need no cleaning
+    VQ_FEEDBACK_COPY,   // a draw that samples an attachment of its own pass samples a copy (gfx_vk_exec_draws.inc fb_mark); default of DM_VK_FEEDBACK_COPY
     VQ_COUNT
 };
 

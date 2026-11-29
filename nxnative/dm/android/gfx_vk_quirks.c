@@ -31,6 +31,11 @@ static const struct {
     // 0 of 300 frames with patches and 0-1 of 1,800 dropped (the replay 3.5 ms slower where it reads such pools)
     {VQ_ZC_UNCACHED, "zc_uncached", "DM_VK_QUIRK_ZC_UNCACHED", powervr,
      "the GPU does not see CPU-cached writes to hardware buffers: zero-copy buffers are allocated for rare CPU access, which this gralloc maps uncached"},
+    // A feedback loop is undefined on every GPU, but only PowerVR has shown it so far: on the CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) Animal Crossing:
+    // New Horizons' UI colour grade sampled its target as it was before the pass, so the passport never showed. The copy adds pass breaks on other GPUs,
+    // which no device of theirs has been checked for
+    {VQ_FEEDBACK_COPY, "feedback_copy", "DM_VK_QUIRK_FEEDBACK_COPY", powervr,
+     "a draw that samples an attachment of its own pass reads what the pass drew only from a copy made before it"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
