@@ -534,7 +534,7 @@ class Port:
         uld = self.g.get('ue_legacy_decode', '')
         if uld not in ('', 'device'): raise BuildError(f'{self.g.id}: ue_legacy_decode must be device or absent: {uld}')
         self.uel_why = src['ue_legacy'][1] if src['ue_legacy'][0] and uld == 'device' else ''
-        uel_cached = self.uel_why and all(self.uel_stamp_ok(v) for v in self.versions)
+        uel_cached = self.uel_why and all(self.uel_stamp_ok(rom, dst) for _, rom, dst in self.uel_roots())
         # Already decoded UE archives need no device: rebuilding an APK's keyboard or host must also work after the player disconnects adb.
         ue_cached = self.ue_why and all((self.dirs[v] / 'ue_shaders/stamp').is_file() and
                                       (self.dirs[v] / 'ue_shaders/stamp').read_text() == nsp.ue_stamp(self.dirs[v]) for v in self.versions)
@@ -745,23 +745,31 @@ class Port:
         return {'DM_GFPAK_DECODED': str(dec)}
     # ---- legacy Unreal paks (version 4) with LZ5 blocks, decoded by the game's own LZ5 on the device (DRAGON QUEST XI S; the Mac serves the split through its host, DM_OODLE_SERVE) ----
     UEL_JOB = 1 << 30   # compressed bytes per job: the device holds one job and its output at a time
-    def uel_stamp(self, v):
-        return ''.join(f'{p.relative_to(self.dirs[v] / "RomFS").as_posix()}\t{p.stat().st_size}\n' for p in sorted((self.dirs[v] / 'RomFS').rglob('*.pak')))
-    def uel_stamp_ok(self, v):
-        st = self.dirs[v] / 'ue_legacy/stamp'
-        return st.is_file() and st.read_text(encoding='utf-8') == self.uel_stamp(v)
+    def uel_roots(self):
+        """(label, pak root, output dir) for each tree device_ue_legacy decodes: each version's RomFS into <version dir>/ue_legacy, and the DLC (aoc/<index>/: DRAGON QUEST XI S's
+        PresentItem_0N.pak are LZ5 too) into <id>_build/aoc_ue_legacy, outside aoc/ so the decoded files are neither pushed to the device nor scanned as DLC content (shader_split.py ue_legacy_decoded)"""
+        roots = [(v, self.dirs[v] / 'RomFS', self.dirs[v] / 'ue_legacy') for v in self.versions]
+        aoc = getattr(self, 'aoc', None)
+        if aoc and aoc.is_dir(): roots.append(('DLC', aoc, self.work / 'aoc_ue_legacy'))
+        return roots
+    @staticmethod
+    def uel_stamp(root):
+        return ''.join(f'{p.relative_to(root).as_posix()}\t{p.stat().st_size}\n' for p in sorted(root.rglob('*.pak')))
+    def uel_stamp_ok(self, root, dst):
+        st = dst / 'stamp'
+        return st.is_file() and st.read_text(encoding='utf-8') == self.uel_stamp(root)
     def device_ue_legacy(self):
         """DRAGON QUEST XI S keeps its shaders inline in the cooked packages of four version 4 paks whose files are LZ5 2.0 blocks (13.8 GB, 24 GB decoded), and only the game's own
         LZ5_decompress_safe decodes them. Every LZ5 file goes to the device in grouped jobs (hle_oodle.c ue_group_job, "DMOG": one group per file, its blocks as records) of about UEL_JOB bytes;
         the host decodes each file and sends back only the ones that can hold a shader record (ue_has_shader). They land in <version dir>/ue_legacy/<pak path with / as __>.dec, which
         shader_split.py ue_legacy_decoded reads; an LZ5 file not there holds no shader record"""
         import struct
-        todo = [v for v in self.versions if not self.uel_stamp_ok(v)]
+        todo = [(v, rom, dst) for v, rom, dst in self.uel_roots() if not self.uel_stamp_ok(rom, dst)]
         if not todo: return
         PROG.add(1); PROG.stage('UE legacy decode', step='the LZ5 files of the paks')
         tmp = self.work / 'tmp/uel'; kept_all = files_all = 0
-        for v in todo:
-            rom = self.dirs[v] / 'RomFS'; out = self.dirs[v] / 'ue_legacy.partial'; nsp.rmtree(out); out.mkdir(parents=True)
+        for v, rom, dst in todo:
+            out = dst.with_name(dst.name + '.partial'); nsp.rmtree(out); out.mkdir(parents=True)
             for pp in sorted(rom.rglob('*.pak')):
                 with open(pp, 'rb') as f: ver = uepak.pak_version(f)
                 if ver != 4: continue
@@ -800,8 +808,8 @@ class Port:
                     df.seek(12); df.write(struct.pack('<I', kept))
                 say(f'{v}: {rel}: {len(names):,} LZ5 files decoded on the device, {kept:,} can hold shaders')
                 kept_all += kept; files_all += len(names)
-            (out / 'stamp').write_text(self.uel_stamp(v), encoding='utf-8')
-            nsp.swap_in(out, self.dirs[v] / 'ue_legacy')
+            (out / 'stamp').write_text(self.uel_stamp(rom), encoding='utf-8')
+            nsp.swap_in(out, dst)
         nsp.rmtree(tmp)
         PROG.end(f'{files_all:,} LZ5 files decoded on the device, {kept_all:,} can hold shaders')
 
