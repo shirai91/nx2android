@@ -291,6 +291,7 @@ static int64_t work_p95(void) { return work_pct(95); }
 // Cardfight!! Vanguard Dear Days 2 presents at interval 1 (60 fps on the Switch) and steps by the time that really passed: its boot screens changed every 3.0 s at 60 and at
 // 30 fps alike (screen recordings on the Odin 2), so a 30 cap halves the work without slowing the game
 __attribute__((weak)) int dm_fps_ceiling(void) { return 0; }
+__attribute__((weak)) int dm_opmode(void) { return 0; }   // hle_oe.c: 0 handheld, 1 docked (DM_ADAPT_OPMODE_RESET)
 static int fps_pin(void);
 static int fps_cap_step(void) {
     static int s = -1;
@@ -353,7 +354,6 @@ __attribute__((weak)) double vk_refresh_ms(void) { return 0; }
 // that ran long (its own controller, main+0xcfd24) and 1 again: 133 times in 50 s of its first level, and those 33.3 ms frames counted as late (29-36 of 64) stepped
 // the rate down to 40 fps, where the paced frames ran longer still in the game's own measure and it asked for interval 2 more often
 __attribute__((weak)) double dm_nvn_present_hold_ms(void) { return 0; }
-__attribute__((weak)) int dm_opmode(void) { return 0; }   // hle_oe.c: 0 handheld, 1 docked (DM_ADAPT_OPMODE_RESET)
 void dm_perf_present(double iv_ms) {
     if (iv_ms == 0) return;
     double r = vk_refresh_ms(), hold = dm_nvn_present_hold_ms(), per = STEPS[g_step] / 1e6, lim = (hold > per ? hold : per) * 1.5 + r / 4;
