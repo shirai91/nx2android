@@ -1366,10 +1366,12 @@ _UEL_DEC = {}
 def ue_legacy_decoded(path, rel):
     """A legacy Unreal pak's LZ5 files decoded already, on the Android device (the porter's device_ue_legacy; DRAGON QUEST XI S, profile key ue_legacy_decode device): the files that can hold a
     shader record, in <version dir>/ue_legacy/<rel with / as __>.dec = 'DULD', u64 the pak's size, u32 count, then per file u16 name length, the name (UTF-8), u32 length and the bytes.
+    A DLC pak (rel aoc/<index>/…, DM_SPLIT_AOC) has its file in <id>_build/aoc_ue_legacy/<rel after aoc/ with / as __>.dec (porter device_ue_legacy).
     An LZ5 file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
     if path in _UEL_DEC: return _UEL_DEC[path]
     ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\/')
-    p = os.path.join(os.path.dirname(romfs), 'ue_legacy', rel.replace('/', '__') + '.dec')
+    if rel.startswith('aoc/'): p = os.path.join(romfs, 'aoc_ue_legacy', rel[len('aoc/'):].replace('/', '__') + '.dec')
+    else: p = os.path.join(os.path.dirname(romfs), 'ue_legacy', rel.replace('/', '__') + '.dec')
     if not os.path.isfile(p): _UEL_DEC[path] = None; return None
     f = open(p, 'rb'); head = f.read(16)
     if len(head) != 16 or head[:4] != b'DULD' or struct.unpack_from('<Q', head, 4)[0] != os.path.getsize(path): red(f'{p}: not the decoded files of /{rel} (stale: port again)')
