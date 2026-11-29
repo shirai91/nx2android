@@ -9,6 +9,7 @@
 enum vk_quirk {
     VQ_LRZ_TOUCH,    // Adreno LRZ: one-texel depth reads around passes that load depth (gfx_vk_exec_passes.inc lrz_touch); default of DM_VK_LRZ_TOUCH
     VQ_GS_SPLIT,     // geometry-shader split draws (gfx_vk_gs_split.c) run on this GPU when a profile asks (DM_VK_GS_SPLIT=1)
+    VQ_COLOUR_PLAIN,     // colour images made without a format list (gfx_vk_tex.c ubwc_mode defaults to 2): the driver then leaves them uncompressed
     VQ_COUNT
 };
 

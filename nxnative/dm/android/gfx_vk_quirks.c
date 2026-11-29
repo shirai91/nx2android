@@ -11,6 +11,7 @@ unsigned char g_vk_quirks[VQ_COUNT];
 vk_gpu g_vk_gpu;
 
 static int adreno(const vk_gpu *g) { return g->vendor == VENDOR_QUALCOMM; }   // both drivers: Qualcomm's own and Mesa's Turnip
+static int powervr(const vk_gpu *g) { return g->vendor == VENDOR_IMG; }
 
 static const struct {
     enum vk_quirk q; const char *name, *setting; int (*match)(const vk_gpu *); const char *why;
@@ -21,6 +22,11 @@ static const struct {
     // written for NieR:Automata
     {VQ_GS_SPLIT, "gs_split", "DM_VK_QUIRK_GS_SPLIT", adreno,
      "geometry-shader draws split into vertex and fragment passes: written and checked on Adreno only"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) with Animal Crossing: New Horizons: with the passport open, black 8x8-pixel blocks (the driver's
+    // compression block) flashed on the UI target in 37 of 450 frames, where its colour grade samples the target it draws into; with the target made without a
+    // format list (DM_VK_UBWC=2: the image lost its 32 KB of compression headers) 0 of 450
+    {VQ_COLOUR_PLAIN, "colour_plain", "DM_VK_QUIRK_COLOUR_PLAIN", powervr,
+     "a compressed colour target sampled while it is drawn into shows black blocks: colour images are made without a format list, which leaves them uncompressed"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
