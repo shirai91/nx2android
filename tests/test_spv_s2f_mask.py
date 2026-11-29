@@ -1,6 +1,6 @@
 """gfx_vk_shader.c spv_s2f_mask (quirk s2f_mask): OpConvertSToF of an OpSelect between the integer constants -1 and 0 becomes an OpSelect between the
 float constants -1.0 and 0.0, in the select's order. A float constant the module has is reused, a missing one is declared before the first function
-(the bound grows), and other conversions (a select of -1 and 5) and modules without the pattern are left alone."""
+(the bound grows), and other conversions (a select of -1 and 5, a conversion to a 64-bit float) and modules without the pattern are left alone."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -45,6 +45,15 @@ int main(void) {
     // only the -1/5 select: nothing to do
     const uint32_t c[] = {0x07230203, 0x00010300, 0, 20, 0, TYPES, OP(5, 54), 2, 7, 0, 8, OP(6, 169), 1, 15, 10, 4, 13, OP(4, 111), 2, 16, 15};
     if (spv_s2f_mask(c, sizeof c / 4, &n, &sites)) { printf("a select of -1 and 5 was rewritten\n"); bad = 1; }
+    // a conversion to a 64-bit float (%17) stays, also when it comes before a 32-bit one
+    const uint32_t d[] = {0x07230203, 0x00010300, 0, 20, 0, TYPES, OP(3, 22), 17, 64, OP(5, 54), 2, 7, 0, 8, OP(6, 169), 1, 9, 10, 4, 5,
+        OP(4, 111), 17, 18, 9, OP(4, 111), 2, 11, 9};
+    const uint32_t d_want[] = {0x07230203, 0x00010300, 0, 22, 0, TYPES, OP(3, 22), 17, 64, OP(4, 43), 2, 20, 0xBF800000u, OP(4, 43), 2, 21, 0,
+        OP(5, 54), 2, 7, 0, 8, OP(6, 169), 1, 9, 10, 4, 5, OP(4, 111), 17, 18, 9, OP(6, 169), 2, 11, 10, 20, 21};
+    o = spv_s2f_mask(d, sizeof d / 4, &n, &sites); bad |= expect(o, n, d_want, sizeof d_want / 4, "with a 64-bit conversion first"); free(o);
+    const uint32_t e[] = {0x07230203, 0x00010300, 0, 20, 0, TYPES, OP(3, 22), 17, 64, OP(5, 54), 2, 7, 0, 8, OP(6, 169), 1, 9, 10, 4, 5,
+        OP(4, 111), 17, 18, 9};
+    if (spv_s2f_mask(e, sizeof e / 4, &n, &sites)) { printf("a conversion to a 64-bit float was rewritten\n"); bad = 1; }
     if (!bad) printf("ok\n");
     return bad;
 }
