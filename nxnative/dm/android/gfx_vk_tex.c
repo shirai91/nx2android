@@ -288,6 +288,26 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return im;
 }
+vkimg_t *vk_img_twin(const vkimg_t *im) {
+    vkimg_t *t = calloc(1, sizeof *t); if (!t) return NULL;
+    t->usage = im->usage; t->cflags = im->cflags; t->fmt = im->fmt; t->vtype = im->vtype; t->aspect = im->aspect;
+    t->w = im->w; t->h = im->h; t->d = im->d; t->layers = im->layers; t->levels = im->levels; t->samples = im->samples; t->target = im->target; t->nvn_format = im->nvn_format;
+    t->fixed_fmt = im->fixed_fmt; t->fmt2 = im->fmt2; t->fmt_cls[0] = im->fmt_cls[0]; t->fmt_cls[1] = im->fmt_cls[1];
+    VkFormat fl[4] = {im->fmt}; uint32_t nfl = 1;
+    if (im->fmt2) fl[nfl++] = im->fmt2;
+    if (im->fmt_cls[0]) fl[nfl++] = im->fmt_cls[0];
+    if (im->fmt_cls[1]) fl[nfl++] = im->fmt_cls[1];
+    VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, nfl, fl};
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, im->fixed_fmt ? &fli : NULL, im->cflags,
+        im->target == 2 ? VK_IMAGE_TYPE_3D : im->target == 0 || im->target == 3 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, im->fmt, {im->w, im->h, im->d}, im->levels, im->layers,
+        (VkSampleCountFlagBits)im->samples, VK_IMAGE_TILING_OPTIMAL, im->usage, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+    if (vkCreateImage(V.dev, &ci, NULL, &t->img)) { free(t); return NULL; }
+    VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, t->img, &req); VkDeviceSize moff;
+    if (!(t->mem = vk_image_memory(&req, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &moff, &t->sub))) { vkDestroyImage(V.dev, t->img, NULL); free(t); return NULL; }
+    VKCHK(vkBindImageMemory(V.dev, t->img, t->mem, moff));
+    t->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return t;
+}
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im) {
     if (im->layout == VK_IMAGE_LAYOUT_GENERAL) return;
     VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
@@ -402,6 +422,7 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
 static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+    if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     akey ks[64]; int n = 0;
@@ -698,7 +719,7 @@ static VkComponentMapping sample_swizzle(const VkComponentMapping *format, const
         apply(swz_comp(sw[2]),format,VK_COMPONENT_SWIZZLE_B),
         apply(swz_comp(sw[3]),format,VK_COMPONENT_SWIZZLE_A)};
 }
-__thread VkFormat vk_view_fmt; __thread uint32_t vk_view_layers; __thread VkImageUsageFlags vk_view_usage;
+__thread VkFormat vk_view_fmt; __thread uint32_t vk_view_layers, vk_view_lv0, vk_view_nlv, vk_view_ly0; __thread VkImageUsageFlags vk_view_usage;
 VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, int as_attachment, vkimg_t **img_out) {
     return vk_tex_view_as(t, vw, dim, arrayed, as_attachment, img_out, 0);
 }
@@ -721,6 +742,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     if (as_attachment) { im->wseq = ++g_wseq; im->gpu_w = 1; } else if (im->novl) alias_check(im);
     vk_watch(im, as_attachment ? "attachment" : "sampled or image");
     if (!as_attachment) { void vk_texdump_note(vkimg_t *im); vk_texdump_note(im); }
+    if (!as_attachment && im->fb_on && im->fb_twin) { im = im->fb_twin; if (img_out) *img_out = im; }
     const vkfmt_t *f = vk_fmt(vw && vw->set_format ? vw->format : t->d.format); if (!f) f = vk_fmt(t->d.format);
     uint32_t lv0 = vw && vw->set_levels ? vw->base_level : 0, nlv = vw && vw->set_levels ? vw->nlevels : im->levels - lv0;
     if (lv0 >= im->levels) lv0 = im->levels - 1; if (!nlv || lv0 + nlv > im->levels) nlv = im->levels - lv0;
@@ -800,7 +822,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     pthread_mutex_lock(&g_view_mu);
     vview *head = nvn_hm_get(&g_views, &im);
     for (vview *v = head; v; v = v->next)
-        if (v->type == type && v->fmt == fmt && v->lv0 == lv0 && v->nlv == nlv && v->ly0 == ly0 && v->nly == nly && v->aspect == aspect && v->attach == (as_attachment != 0) && !memcmp(&v->swz, &swz, sizeof swz)) { pthread_mutex_unlock(&g_view_mu); vk_view_fmt = fmt; vk_view_layers = nly; vk_view_usage = v->usage; return v->v; }
+        if (v->type == type && v->fmt == fmt && v->lv0 == lv0 && v->nlv == nlv && v->ly0 == ly0 && v->nly == nly && v->aspect == aspect && v->attach == (as_attachment != 0) && !memcmp(&v->swz, &swz, sizeof swz)) { pthread_mutex_unlock(&g_view_mu); vk_view_fmt = fmt; vk_view_layers = nly; vk_view_lv0 = lv0; vk_view_nlv = nlv; vk_view_ly0 = ly0; vk_view_usage = v->usage; return v->v; }
     VkImageViewUsageCreateInfo uci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, NULL, 0};
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);
     uci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -812,7 +834,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     vview *nv = calloc(1, sizeof *nv); *nv = (vview){view, type, fmt, lv0, nlv, ly0, nly, swz, aspect, as_attachment != 0, uci.usage, head};
     nvn_hm_put(&g_views, &im, nv);
     pthread_mutex_unlock(&g_view_mu);
-    vk_view_fmt = fmt; vk_view_layers = nly; vk_view_usage = uci.usage;
+    vk_view_fmt = fmt; vk_view_layers = nly; vk_view_lv0 = lv0; vk_view_nlv = nlv; vk_view_ly0 = ly0; vk_view_usage = uci.usage;
     return view;
 }
 

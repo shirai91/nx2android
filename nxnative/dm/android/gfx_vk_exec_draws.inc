@@ -89,6 +89,44 @@ static int order_feedback(int nst) {   // a stage of the draw samples one of the
     }
     return 0;
 }
+// A draw that samples an image its own pass has attached is a feedback loop, which Vulkan leaves undefined unless declared (VK_EXT_attachment_feedback_loop_layout);
+// on the Switch the draw sees what the pass drew so far. Animal Crossing: New Horizons ends its passport's UI pass with a colour grade that samples the UI target it draws into: on
+// PowerVR (Pixel 11 Pro) the sample read the target as it was before the pass, so the grade drew the scene back over the passport, and with the target compressed
+// black 8x8 blocks flashed over it in 37 of 450 frames. So such a draw samples a copy (the attachment's twin): the pass ends, the attachment is copied into the twin,
+// the pass begins again (loading it) and the draw's sets are made again with the twin's views. The twin holds while nothing of the pass wrote the attachment since
+// (fb_dirty: a draw with its colour or depth writes, a clear), so a run of draws that sample a target they do not write (depth read by soft particles) copies once.
+// Only the same image: an alias of another description over the memory is another image. DM_VK_FEEDBACK_COPY=0 (start-up): sampled in place, as before
+static int fb_copy_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_FEEDBACK_COPY"); v = e ? atoi(e) != 0 : 1; } return v; }
+uint64_t g_fb_draws, g_fb_copies;   // (gfx_vk_present.c reports them)
+extern uint64_t g_cmd_gen;
+static void fb_unmark(void) { for (int a = 0; a < 9; a++) if (P_att[a].im) P_att[a].im->fb_on = 0; }
+// The attachments a stage of the draw samples through a view based at the level the pass draws, in a layer it draws: marked fb_on; -1 (none marked) when a stage
+// sampled too many images to know. A view based at another level is taken to read that level: Animal Crossing: New Horizons draws its environment map's and
+// bloom's mip chains level by level from views of every level, reading the level above (copied for nothing by a test of the view's whole range). wm: the
+// attachments the draw writes (bit 8 depth / stencil). One the pass has not written yet (no draw or clear of it) and the draw does not write is only read:
+// nothing to copy (Animal Crossing's soft particles read the depth buffer of a pass none of whose draws write depth)
+static int fb_mark(int nst, unsigned wm) {
+    int n = 0;
+    for (int st = 0; st < nst; st++) {
+        if (!S.sh[st]) continue;
+        if (g_fbn[st] > 32) { fb_unmark(); return -1; }
+        for (int j = 0; j < g_fbn[st]; j++) for (int a = 0; a < 9; a++) { vkimg_t *im = P_att[a].im; const fbimg_t *s = &g_fbimg[st][j];
+            if (!im || im == &g_s0_image || im != s->im || im->fb_on || P_att[a].lv != s->lv0) continue;
+            if (im->vtype != VK_IMAGE_VIEW_TYPE_3D && (P_att[a].ly >= s->ly0 + s->nly || s->ly0 >= P_att[a].ly + P_att[a].layers)) continue;
+            if (!(wm >> a & 1) && im->fb_wgen != g_cmd_gen && !P_cleared) continue;
+            im->fb_on = 1; n++; }
+    }
+    return n;
+}
+static int fb_stale(const vkimg_t *im) { return !im->fb_twin || im->fb_dirty || im->fb_gen != g_cmd_gen; }
+static void fb_fill(VkCommandBuffer cb, vkimg_t *im) {   // outside a pass
+    if (!im->fb_twin && !(im->fb_twin = vk_img_twin(im))) { VKRED_ONCE(178, "feedback copy: no twin for a %ux%u image of format %d: sampled in place", im->w, im->h, im->fmt); return; }
+    vkimg_t *t = im->fb_twin; vk_tex_prepare(cb, t);
+    VkImageCopy r[16]; uint32_t n = 0;
+    for (uint32_t l = 0; l < im->levels && n < 16; l++) { VkImageSubresourceLayers s = {im->aspect, l, 0, im->layers};
+        r[n++] = (VkImageCopy){s, {0, 0, 0}, s, {0, 0, 0}, {im->w >> l ? im->w >> l : 1, im->h >> l ? im->h >> l : 1, im->d >> l ? im->d >> l : 1}}; }
+    vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, t->img, VK_IMAGE_LAYOUT_GENERAL, n, r);
+}
 // DM_VK_TEXBIND=<shader key>[,<key>...]: once per matching pipeline, every texture the draw has bound, with the memory it lives in. vk_tex_by_id answers
 // whether a texture is registered and fills the descriptor; the image itself is not made here (making one would upload it): the pool and offset in the
 // descriptor are what DM_VK_TEXDUMP=<pool>+<off> takes to write the texture's content out.
@@ -286,9 +324,9 @@ static int prepare_draw(int prim, int indexed) {
     uint32_t dofs[5][96], ndofs = 0, dall[3 * 96];
     uint64_t t1d = tick();
     for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) {
-        uint64_t m0 = g_set_memo; int n0 = g_stn[st]; g_stn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch); a memoized set keeps the last ones
+        uint64_t m0 = g_set_memo; int n0 = g_stn[st], f0 = g_fbn[st]; g_stn[st] = g_fbn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch, fb_note); a memoized set keeps the last ones
         sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL); k.um[st] = g_num_um; k.im[st] = g_num_im;
-        g_coll_st = -1; if (g_set_memo != m0) g_stn[st] = n0; }
+        g_coll_st = -1; if (g_set_memo != m0) { g_stn[st] = n0; g_fbn[st] = f0; } }
     if (g_order_check) {   // the order-only barrier before this draw (see g_order_keep): kept, or the pass ends here with it
         g_order_check = 0; vkshader_t *fs = k.raster_discard ? NULL : S.sh[1];
         if (g_pass_wmem || shader_wmem(S.sh[0]) || shader_wmem(fs) || shader_wmem(S.sh[2]) || order_feedback(3)) {
@@ -297,6 +335,26 @@ static int prepare_draw(int prim, int indexed) {
             cb = vk_cmd();
         } else g_order_kept++;
     }
+    unsigned fb_wm = 0;
+    if (fb_copy_on()) { for (int i = 0; i < S.ncol; i++) if (k.wmask[i]) fb_wm |= 1u << i;
+        if ((k.dt && k.dw) || k.st) fb_wm |= 1u << 8; }
+    if (fb_copy_on() && S.pass_open == 1 && fb_mark(3, fb_wm) > 0) {
+        int stale = 0; for (int a = 0; a < 9; a++) { vkimg_t *im = P_att[a].im; if (im && im->fb_on && fb_stale(im)) stale = 1; }
+        if (stale) {
+            vk_end_pass(); VkCommandBuffer c = vk_cmd(); vk_img_barrier_all(c);
+            for (int a = 0; a < 9; a++) { vkimg_t *im = P_att[a].im; if (im && im->fb_on && fb_stale(im)) fb_fill(c, im); }
+            vk_img_barrier_all(c);
+            if (!begin_pass() || !pass_commit()) { fb_unmark(); g_vkst.skip_rt++; return 0; }
+            cb = vk_cmd(); g_fb_copies++;
+            for (int a = 0; a < 9; a++) { vkimg_t *im = P_att[a].im; if (im && im->fb_on) { im->fb_gen = g_cmd_gen; im->fb_dirty = 0; } }
+        }
+        static int said; if (!said++) VKLOG("feedback copy: draw %llu of pass %d samples an attachment of its pass: it samples a copy (shaders %016llx %016llx; DM_VK_FEEDBACK_COPY)",
+                                            (unsigned long long)g_pass_draws, g_sub_pass - 1, (unsigned long long)k.key[0], (unsigned long long)k.key[1]);
+        g_fb_redirect = 1;
+        for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL);
+        g_fb_redirect = 0; fb_unmark(); g_fb_draws++;
+    }
+    for (int a = 0; a < 9; a++) if ((fb_wm >> a & 1) && P_att[a].im) { P_att[a].im->fb_dirty = 1; P_att[a].im->fb_wgen = g_cmd_gen; }
     g_pass_wmem |= shader_wmem(S.sh[0]) | shader_wmem(k.raster_discard ? NULL : S.sh[1]) | shader_wmem(S.sh[2]);
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc; if (g_prof_on) g_prof_ns[5] += tdesc;
     if (g_tracing) {
