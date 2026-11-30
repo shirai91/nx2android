@@ -41,6 +41,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
+#include <sys/utsname.h>
+#if __has_include("dm_build_info.h")
+#include "dm_build_info.h"   // build.py: the nx2android version and commit (log_build_line)
+#else
+#define DM_BUILD_VERSION "unknown"
+#define DM_BUILD_DESCRIBE "unknown"
+#define DM_BUILD_FROM "none"
+#endif
 #include <unistd.h>
 
 void front_run(void (*guest)(void)) { guest(); }
@@ -1477,14 +1485,36 @@ static void *host_thread(void *a) {
     _exit(rc);
 }
 static void env_file(const char *path) {   // KEY=VALUE per line (# comments): switches without rebuilding, as the iOS app's Documents/env.txt
-    FILE *f = fopen(path, "r"); char line[1024];
-    if (!f) return;
+    FILE *f = fopen(path, "r"); char line[1024], rows[4096] = ""; size_t n = 0; int nrows = 0;
+    if (!f) { LOG("env.txt: none"); return; }
     while (fgets(line, sizeof line, f)) {
         char *e = line + strlen(line); while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
         if (!line[0] || line[0] == '#') continue;
-        char *eq = strchr(line, '='); if (!eq) continue; *eq = 0; setenv(line, eq + 1, 1);
+        char *eq = strchr(line, '='); if (!eq) continue;
+        if (n < sizeof rows) n += (size_t)snprintf(rows + n, sizeof rows - n, "%s%s", nrows ? " " : "", line);   // (before the row is split for setenv)
+        nrows++; *eq = 0; setenv(line, eq + 1, 1);
     }
     fclose(f);
+    // the port's switches (porter's options: DM_VK_MT_REPLAY, DM_VK_DRIVER, DM_MENU_BUTTON..., the profile's env rows, a player's own edits), so a report's log shows them
+    LOG("env.txt: %d rows: %s%s", nrows, rows, n >= sizeof rows ? " ..." : "");
+}
+
+static const char *prop(const char *name, char *v) { if (__system_property_get(name, v) <= 0) snprintf(v, PROP_VALUE_MAX, "?"); return v; }
+// the first line of log.txt: which nx2android built the app (build.py's dm_build_info.h) and the device it runs on, so an issue's log alone names the version
+// and the phone (issue #664's log had neither)
+static void log_build_line(int sdk) {
+    char mf[PROP_VALUE_MAX], md[PROP_VALUE_MAX], dv[PROP_VALUE_MAX], soc[PROP_VALUE_MAX], plat[PROP_VALUE_MAX], rel[PROP_VALUE_MAX], rom[PROP_VALUE_MAX];
+    struct utsname u; if (uname(&u)) snprintf(u.release, sizeof u.release, "?");
+    long pages = sysconf(_SC_PHYS_PAGES), psz = sysconf(_SC_PAGESIZE);
+#ifdef DM_RELEASE
+    const char *kind = "release";
+#else
+    const char *kind = "debug";
+#endif
+    LOG("nx2android %s (%s, from %s), %s host, game %s | device %s %s (%s), SoC %s (%s), Android %s (API %d), build %s, kernel %s, memory %.1f GB",
+        DM_BUILD_VERSION, DM_BUILD_DESCRIBE, DM_BUILD_FROM, kind, DM_GAME_ID,
+        prop("ro.product.manufacturer", mf), prop("ro.product.model", md), prop("ro.product.device", dv), prop("ro.soc.model", soc), prop("ro.board.platform", plat),
+        prop("ro.build.version.release", rel), sdk, prop("ro.build.display.id", rom), u.release, pages > 0 && psz > 0 ? (double)pages * psz / (1 << 30) : 0.0);
 }
 
 static void select_game_language(JNIEnv *env) {
@@ -1580,6 +1610,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     snprintf(p, sizeof p, "%s/log.txt", g_root); char prev[720]; snprintf(prev, sizeof prev, "%s/log.prev.txt", g_root); rename(p, prev);
     if (!freopen(p, "w", stderr)) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "cannot write %s", p);
     setvbuf(stderr, NULL, _IOLBF, 0);
+    log_build_line(sdk);
     setenv("DM_ROOT", g_root, 1);
     snprintf(p, sizeof p, "%s/RomFS", g_root); setenv("DM_ROMFS", p, 0);
     snprintf(p, sizeof p, "%s/save", act->internalDataPath); mkdir(p, 0700); setenv("DM_SAVE", p, 0);
