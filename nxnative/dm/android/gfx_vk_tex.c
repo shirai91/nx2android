@@ -318,14 +318,6 @@ static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_
     size_t n = pkg_upload_(im, t, f, track_writes, since);
     clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += n;
 }
-// The storage of one level of one layer of a block-linear texture (as hle_nvn.c level_slice: a layer's levels follow one another, layers layer_size apart); 0 when the layout gives none
-static int pkg_slice(const tex_t *t, unsigned level, unsigned layer, uint64_t *off, uint64_t *len) {
-    unsigned nl = t->d.levels ? t->d.levels : 1;
-    if (!t->L.layer_size || layer >= t->L.layers || level >= nl) return 0;
-    uint64_t a = nvn_tex_level_offset(&t->d, level), b = level + 1 < nl ? nvn_tex_level_offset(&t->d, level + 1) : t->L.layer_size;
-    if (b <= a || b > t->L.layer_size || (uint64_t)layer * t->L.layer_size + b > t->L.size) return 0;
-    *off = (uint64_t)layer * t->L.layer_size + a; *len = b - a; return 1;
-}
 // → the bytes of guest storage taken: all of it, or the levels and layers written since
 static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     { static int n; const char *e = getenv("DM_VK_LOG_UPLOADS"); if (e && atoi(e) && n < 60) { n++;   // which packaged textures are (re-)uploaded
@@ -372,7 +364,7 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
         uint32_t bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh; size_t pitch = (size_t)bx * bpb, slab = pitch * by * z;
         for (unsigned ly = 0; ly < im->layers; ly++) {
             uint64_t sl_off, sl_len;
-            if (part) { if (!pkg_slice(t, lv, ly, &sl_off, &sl_len)) took += slab; else if (nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) took += sl_len; else continue; }
+            if (part) { if (!nvn_tex_level_slice(&t->d, &t->L, lv, ly, &sl_off, &sl_len)) took += slab; else if (nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) took += sl_len; else continue; }
             VkBuffer sb; VkDeviceSize so; uint8_t *blocks = f->dec ? malloc(slab) : NULL, *dst = blocks ? blocks : vk_scratch(slab, 16, &sb, &so);
             if (f->dec && !blocks) { free(copy); return took; }
             if (linear) {   // linear storage: rows of the texture's stride, one level, one layer
@@ -486,9 +478,9 @@ static vkimg_t *vk_tex_(const tex_t *t) {
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
                 if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
-                else {   // only the levels and layers written since (DM_VK_PKG_PART=0: all of it); a GPU-written image whole, as before (the GPU's levels and layers are not the storage's)
+                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
                     const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
-                    pkg_upload(im, t, f, 1, im->gpu_w || (pe && !atoi(pe)) ? NULL : &old);
+                    pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
                 }
             }
             im->pkg_seen = now;
