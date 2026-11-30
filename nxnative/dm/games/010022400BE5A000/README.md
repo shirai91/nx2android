@@ -17,8 +17,8 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `docked=0` | pause menu default on first launch: docked mode (1) or handheld mode (0) |
-| `overlay=0` | pause menu default on first launch: on-screen gamepad shown (1) or hidden (0) |
 | `DM_GL_STRAY_SEMI=1` | removes a ';' after a function body in the game's GLSL (Adreno's compiler rejects it; NVIDIA's accepts it) |
+| `DM_GL_SWAP_INTERVAL=2` | the smallest swap interval eglSwapBuffers uses when the game sets none or a lower one (0..4; 2 = at most 30 fps on a 60 Hz display); 0 = the game's own |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
@@ -29,9 +29,8 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 30 fps by default, with no late frames on the AYN Odin 2. The GPU is about 8 to 9% busy and the CPU 7 to 12%, so the port needs no dynamic resolution.
-- The game's speed is tied to its frame rate, and the game never sets a swap interval, so without a cap it presents at 60 fps and every animation runs twice as fast. The profile caps it at 30 (`fps_ceiling 30` in `game.tsv`), the game's normal speed.
-- The porter's 60 fps option (`--fps60`) lifts the cap for players who prefer 60 fps. The game then runs at 2x speed: the duel tutorial's pointing hand bobs every 0.75 s at 60 fps against 1.49 s at 30. The GPU is then about 17% busy.
+- 30 fps, with no late frames on the AYN Odin 2. The GPU is about 8 to 9% busy and the CPU 7 to 12%, so the port needs no dynamic resolution.
+- The game's speed is tied to its frame rate, and the game never sets a swap interval, so without a cap it presents at 60 fps and every animation runs twice as fast (the duel tutorial's pointing hand bobs every 0.75 s at 60 fps against 1.49 s at 30). The profile holds it at 30 with `DM_GL_SWAP_INTERVAL=2` (at least 2 vsyncs a frame), the game's normal speed. The porter's `--fps60` does not change this.
 
 ## Tested devices
 
@@ -43,9 +42,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - The game draws with OpenGL ES on the device's own GLES driver. The port presents its frames through Vulkan, on Turnip, which the profile packs by default (`vulkan_driver turnip`; tested with KIMCHI v26.0.0_R8). `--vulkan-driver system` keeps the device's own Qualcomm Vulkan driver, which was not tested.
 - The profile sets `DM_GL_STRAY_SEMI=1` for you. Without it the movies stay black, because Adreno's GLSL compiler rejects the stray `;` after `void main() {...}` in the game's movie shaders.
-- `--fps60` gives 60 fps at 2x game speed (see Frame rate). Leave it off for normal speed.
 
 ## Quirks and known issues
 
 - Experimental: later story arcs, online play and local multiplayer were not tested.
-- At 60 fps (`--fps60`) the whole game, duels included, runs at twice its normal speed.
