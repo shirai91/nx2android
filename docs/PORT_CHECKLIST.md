@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**81 / 127 ported**
+**82 / 127 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -41,7 +41,6 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Donkey Kong Country: Tropical Freeze · `0100C1F0051B6000` · upstream profile
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
-- [x] Fate/Samurai Remnant · `01003AE01AA76000` · AYN Odin 2 / Turnip; tested through the first fights and the town
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
 - [x] FINAL FANTASY TACTICS - The Ivalice Chronicles · `010038B015560000` · profile here
@@ -96,10 +95,11 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Rhythm Heaven Groove · `0100D9F01D474000`
 - [ ] ROMANCE OF THE THREE KINGDOMS 8 REMAKE · `0100C2A01A730000` · profile here · controller only
 - [x] ROMANCE OF THE THREE KINGDOMS XIV with the Diplomacy and Strategy Expansion Pack (三國志14 with 威力加強版) · `0100CD4012DCA000` · 30 fps, as on the Switch
+- [x] Romancing SaGa 2: Revenge of the Seven · `010045301B86C000` · experimental · 30 fps
 - [x] Rune Factory 3 Special · `0100E000191B4000` · experimental · 60 fps, about 51% GPU on the Adreno 740
 - [x] Rune Factory 5 · `01002F7013224000` · experimental · 30 fps, as on the Switch
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
-- [ ] Silver Pines · `0100D5B026844000` · upstream profile
+- [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
 - [x] STAR OCEAN First Departure R · `0100EBF00E702000` · experimental · 60 fps on the Adreno 740
 - [ ] SteamWorld Heist II · `010089C01E9CA000` · upstream profile
