@@ -1,5 +1,3 @@
-# Derived from game profile /Users/esc/Downloads/ns/profiles/010018E011D92000 by scripts/build_ipa_from_nsp.py for v393216 (1.3.0), a version that profile was not brought up on:
-# its keys as they are, this version's build row, and shader tables made from this version's own files
 # Game profile of Pokemon Shining Pearl (cloned from the sister release, Pokemon Brilliant Diamond 0100000011D90000, whose engine, SDK and shader tables it shares) 1.3.0 (Unity 2019.4.27f1 IL2CPP, SDK 11.4.3, NVN).
 # Format: see dm/games/README.md; bring-up and measurements in README.md beside this file.
 
@@ -35,7 +33,8 @@ app_pool	0x80000000
 sys_resource	0x1000000
 
 # ---- Frame rate ----
-# Unity sets Application.targetFrameRate to 30 when entering the field. The build-gated engine limiter raises it; display pacing also ignores the game's interval 2.
+# Unity sets Application.targetFrameRate to 30 when entering the field. The fps_locks.tsv row raises it on this build (38f59cbd..., the same accessors as Diamond's); display
+# pacing also ignores the game's interval 2.
 # DM_FPS_TARGET=30 DM_PRESENT_INTERVAL=game restores the original rate.
 fps_target	60
 present_interval	display
