@@ -49,6 +49,14 @@ HLE_FORCE("_ZN2nn2ec30ShowShopApplicationInformationENS_13ApplicationIdE", "shop
 HLE_FORCE("_ZN2nn2ec30ShowShopApplicationInformationENS_13ApplicationIdERKNS_7account10UserHandleE", "shop applet, out of scope; cut: no-op", void, h_ec_AppInfo2, void) { LOG("ec::ShowShopApplicationInformation (cut): the host has no shop"); }
 HLE_FORCE("_ZN2nn2ec24ShowShopSubscriptionListENS_13ApplicationIdE", "shop applet, out of scope; cut: no-op", void, h_ec_Sub1, void) { LOG("ec::ShowShopSubscriptionList (cut): the host has no shop"); }
 HLE_FORCE("_ZN2nn2ec24ShowShopSubscriptionListENS_13ApplicationIdERKNS_7account10UserHandleE", "shop applet, out of scope; cut: no-op", void, h_ec_Sub2, void) { LOG("ec::ShowShopSubscriptionList (cut): the host has no shop"); }
+// Purchase notifications (Dying Light: Platinum Edition 1.0.5, SDK 12: at boot, main+0x1e42b00). The SDK's InitializePurchasedEvent reads the aoc service object the host never
+// made (a null read at sdk+0x152188). The host has no shop, so nothing is ever bought: the event is a kernel event that is never signalled and the queue of purchased items is empty
+static _Alignas(16) uint8_t g_ec_purchased_ev[0x100];
+static pthread_once_t g_ec_purchased_once = PTHREAD_ONCE_INIT;
+static void ec_purchased_bind(void) { hle_bind_system_event(g_ec_purchased_ev, 0); }   // on the game's thread: binding runs SDK code
+HLE_FORCE("_ZN2nn2ec24InitializePurchasedEventEv", "purchase notification event: the host has no shop; bound to a kernel event, never signalled", void, h_ec_InitPurch, void) { pthread_once(&g_ec_purchased_once, ec_purchased_bind); }
+HLE_FORCE("_ZN2nn2ec17GetPurchasedEventEv", "purchase notification event: never signalled", void *, h_ec_GetPurchEv, void) { pthread_once(&g_ec_purchased_once, ec_purchased_bind); return g_ec_purchased_ev; }
+HLE_FORCE("_ZN2nn2ec20PopPurchasedItemInfoEPNS0_17PurchasedItemInfoE", "purchased items: none (no shop)", int, h_ec_PopPurch, void *info) { (void)info; return 0; }   // bool in the SDK: 0 = nothing popped
 HLE_FORCE("_ZN2nn2ec24ShowShopSubscriptionListENS_13ApplicationIdERKNS0_8CourseIdE", "shop applet, out of scope; cut: no-op", void, h_ec_Sub3, void) { LOG("ec::ShowShopSubscriptionList (cut): the host has no shop"); }
 HLE_FORCE("_ZN2nn2ec24ShowShopSubscriptionListENS_13ApplicationIdERKNS0_8CourseIdERKNS_7account10UserHandleE", "shop applet, out of scope; cut: no-op", void, h_ec_Sub4, void) { LOG("ec::ShowShopSubscriptionList (cut): the host has no shop"); }
 HLE_FORCE("_ZN2nn2ec26ShowShopConsumableItemListENS_13ApplicationIdE", "shop applet, out of scope; cut: no-op", void, h_ec_ConsList1, void) { LOG("ec::ShowShopConsumableItemList (cut): the host has no shop"); }
