@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| Status | **playable** |
+| Status | **experimental** |
 | Title ID | `0100D7C01F254000` |
 | Tested with nx2android | `v0.5.0` |
-| Tested build and device | 1.0.2 Xiaomi 15 (Adreno 830) |
+| Tested build and device | v131072 Xiaomi 15 (Adreno 830) |
 | App package | `org.nx2a.dragonquest12` |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
