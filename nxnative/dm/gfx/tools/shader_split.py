@@ -1321,7 +1321,7 @@ def ue_legacy_jobs(files, parts=64):
         try:
             with open(p, 'rb') as f: version = uepak.pak_version(f)
         except (OSError, ValueError, struct.error): return None
-        if version not in uepak.LEGACY: return None
+        if version not in uepak.LEGACY and not (version == 11 and uepak.inline_pak(p)): return None   # an inline version 11 pak too (uepak.inline_pak: ASTRONEER)
         if not rel.endswith('_P.pak'): return 0
         patch = re.search(r'_([0-9]+)_P\.pak$', posixpath.basename(rel)) if version == 8 else None
         return int(patch[1]) + 1 if patch else 1
@@ -1350,14 +1350,14 @@ def ue_legacy_shaders(path, rel, names, out):
     pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path))
     dec = ue_legacy_decoded(path, rel)
     for name in names:
-        if dec is not None and pk.files[name]['method'] == 'LZ5':
+        if dec is not None and pk.version in uepak.LEGACY and pk.files[name]['method'] == 'LZ5':
             if name not in dec[1]: continue   # decoded on the device and holds no shader record (hle_oodle.c ue_has_shader)
             o, n = dec[1][name]; dec[0].seek(o); d = dec[0].read(n)
             if len(d) != n or n != pk.files[name]['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {pk.files[name]["raw"]} bytes)')
         else: d = pk.read(name, decode=oodle)
         # Version 4 labels follow the platform's separators (OCTOPATH TRAVELER's tables were written on Windows); DRAGON QUEST XI S's were written on the Mac, so its paks decoded on the
         # Android device (dec) keep forward slashes when the porter runs on Windows
-        normpath = os.path.normpath if pk.version == 4 and dec is None else posixpath.normpath
+        normpath = os.path.normpath if pk.version == 4 and dec is None else posixpath.normpath   # (version 11 paths are always forward slashes)
         label = re.sub(r"^(\.\./)+", "", normpath(pk.mount + name))
         if pk.version == 8: out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
         else: ue_inline_shaders(d, f'/{rel}#{label}', out)
@@ -1405,7 +1405,16 @@ def ue_inline_shaders(d, label, out):
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
-        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i)
+        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
+        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_pak): the record's first bytes are the block's first literals, after its token and, when there are 15 or more
+        # of them, the literal length's extra bytes (73 for 7; ff 03 for 18), and the block's i32 length is in front of the token. 1,530 of 1,530 in the global shader cache and
+        # 47,720 in the materials' .uexp decoded this way, none left over
+        for k in range(1, 7):
+            j = i - k; n = int.from_bytes(d[j - 4:j], 'little') if j >= 4 else 0
+            if not 8 <= n <= len(d) - j: continue
+            try: import lz4.block; s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
+            except Exception: continue
+            if uepak.lslg(s): take(s, j); break
 
 def ue_modern_pack(path):
     """Whether the file is an Unreal modern pak (version 11) or an IoStore container (.utoc / .ucas): the shaders of a modern Unreal game live in the shader code archives the decode stage
@@ -1919,7 +1928,7 @@ def scan_file(args):
     stem, ext = os.path.splitext(path)
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
-    if ue_modern_pack(path):   # an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
+    if not (len(args) > 2 and args[2][0] == UE_LEGACY) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_pak) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
         print(f'skipped {rel}: {os.path.getsize(path):,} bytes, an Unreal modern pak or an IoStore container (the shaders are in the shader code archives)', flush=True)
         return rel, {}, set(), {}
     found = []; trees = {}

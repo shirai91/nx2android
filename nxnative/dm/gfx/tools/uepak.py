@@ -289,7 +289,8 @@ class Pak:
         return b''.join(out)
 
     def legacy_shader_entries(self):
-        """The files the split needs: version 4 keeps shaders inline, version 8 in shader code libraries"""
+        """The files the split needs: version 4 keeps shaders inline, version 8 in shader code libraries; an inline version 11 pak (inline_pak) its cooked packages and the global shader cache"""
+        if self.version == 11: return ((name, self.entry(name)) for name in self.files if name.endswith(INLINE_SUFFIXES))
         return ((name, entry) for name, entry in self.files.items() if self.version == 4 or name.endswith('.ushaderbytecode'))
 
 def archive_v1_shaders(b):
@@ -464,6 +465,23 @@ def paks(romfs):
     """Every pak under the RomFS"""
     return sorted(os.path.join(dp, f) for dp, _, fs in os.walk(romfs) for f in fs if f.endswith('.pak'))
 
+# A version 11 pak can still keep its shaders inline (the project's "Share Material Shader Code" off): ASTRONEER 1.45.1 (UE 4.2x, pakchunk0-Switch.pak 1.2 GB / 46,198 files, index not
+# encrypted, Zlib) has no ShaderArchive-*.ushaderbytecode; every material's shader map is in its .uexp (47,720 shaders in 2,103 of 19,295) and the global shaders in
+# Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin (1,530). Each shader is an LZ4 block (i32 length, then the block; shader_split.ue_inline_shaders) that inflates to an LSLG record.
+# Uncompressed or Zlib, it needs no game decoder: the split reads it like a legacy pak (ue_legacy_jobs), and it takes no Unreal decode step
+INLINE_SUFFIXES = ('.uexp', '.uasset', '.bin')
+def inline_pak(path):
+    """Whether the file is a version 11 pak that keeps its shaders inline: index not encrypted, no compression but Zlib / Gzip, and no shader code archive in it"""
+    try:
+        with open(path, 'rb') as f: enc, _, _, methods, ver = footer(f)
+    except (OSError, ValueError, struct.error): return False
+    if ver != 11 or enc or any(m and m not in ZLIB for m in methods): return False
+    # IoStore beside it (FINAL FANTASY RESONANCE: FFRS-Switch.pak holds configs only, the shaders are in FFRS-Switch.utoc / .ucas): the decode step's
+    if any(f.lower().endswith(('.utoc', '.ucas')) for f in os.listdir(os.path.dirname(path) or '.')): return False
+    try: pk = Pak(path)
+    except (OSError, ValueError, struct.error): return False
+    with pk.f: return not any(n.endswith('.ushaderbytecode') for n in pk.files)
+
 def unreal_paks(romfs, legacy=None):
     """The paks under the RomFS that Unreal wrote (its magic in the footer; legacy None = any version, True = the legacy versions, False = the others): with version 11 the NSP script decodes
     the shader code archives (decode_ue_shaders); legacy paks keep the shaders inline in the cooked packages, which shader_split.py reads through the game's decoder (ue_legacy_jobs)"""
@@ -472,7 +490,8 @@ def unreal_paks(romfs, legacy=None):
         try:
             with open(p, 'rb') as f: ver = pak_version(f)
         except (OSError, ValueError, struct.error): continue   # shorter than a footer, or no Unreal pak
-        if legacy is None or (ver in LEGACY) == legacy: out.append(p)
+        old = ver in LEGACY or ver == 11 and inline_pak(p)   # an inline version 11 pak goes the legacy way (inline_pak)
+        if legacy is None or old == legacy: out.append(p)
     return out
 
 def legacy_decoder_paks(romfs):
