@@ -675,7 +675,8 @@ int dm_menu_state(void) {
     return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 |
            (atomic_load(&g_menu_tab) & 1) << 8 | (atomic_load(&g_menu_tab) >> 1 & 1) << 19 | (atomic_load(&g_fps_ver) & 3) << 29 |
            (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 << 9 | (atomic_load(&g_set_sharp) / 25) << 13 |
-           (atomic_load(&g_sv_st) & 7) << 20 | (atomic_load(&g_sv_n) & 15) << 24 | pad_labels() << 28 | atomic_load(&g_set_sr) << 23;
+           (atomic_load(&g_sv_st) & 7) << 20 | (atomic_load(&g_sv_n) & 7) << 24 | pad_labels() << 28 | atomic_load(&g_set_sr) << 23 |
+           atomic_load(&g_menu_exit_armed) << 27;   // (sv_n narrowed to 3 bits for the Exit game's armed bit: the panel's cache key must change when it arms, or "Exit game?" is not drawn)
 }
 int dm_ui_zh(void) {
     const char *e = getenv("DM_UI_LANG");
@@ -755,10 +756,10 @@ static void menu_exit(void) {
     }
     jclass c = (*e)->GetObjectClass(e, g_act->clazz); jmethodID m = c ? (*e)->GetMethodID(e, c, "finish", "()V") : NULL;
     if (m) (*e)->CallVoidMethod(e, g_act->clazz, m);
-    if (!m || (*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); LOG("[RED] [menu] Activity.finish() failed"); }
+    int failed = !m || (*e)->ExceptionCheck(e);
+    if (failed) { (*e)->ExceptionClear(e); LOG("[RED] [menu] Activity.finish() failed"); }
     if (attached) (*g_act->vm)->DetachCurrentThread(g_act->vm);
-    atomic_store(&g_quit, 1);
-    LOG("[menu] exit game: the activity finishes");
+    if (!failed) { atomic_store(&g_quit, 1); LOG("[menu] exit game: the activity finishes"); }   // g_quit and the success line only when finish() went through, or the log contradicts the [RED] one
 }
 static void menu_do(int item) {
     if (item != OVM_EXIT) atomic_store(&g_menu_exit_armed, 0);   // any other row's press takes an armed Exit game back to plain
@@ -794,6 +795,11 @@ static void menu_touch(AInputEvent *e, float W, float H) {   // a press on a row
     int item = row >= 0 ? ov_menu_item(tab, row) : -1;
     if (act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_POINTER_DOWN) {
         if (g_menu_ptr >= 0) return;
+        {   // an armed Exit game goes back to plain on a press anywhere but its own half of the bottom row (a tab, a slider, a scroll, another row)
+            int on_exit = 0;
+            if (item == OVM_RESUME) { float rr[4]; ov_menu_scroll_rowrect(p, tab, offset, row, rr); on_exit = x < rr[0] + rr[2] / 2; }
+            if (!on_exit) atomic_store(&g_menu_exit_armed, 0);
+        }
         g_menu_ptr = id; g_menu_row = row;
         g_menu_down_y = y; g_menu_down_scroll = atomic_load(&g_menu_scroll); g_menu_scrolled = 0;
         g_menu_can_scroll = row > 0 && row < OVM_ROWS - 1 && item != OVM_OPACITY && item != OVM_SHARP && ov_menu_scroll_limit(tab) > 0;
@@ -833,6 +839,7 @@ static void menu_touch(AInputEvent *e, float W, float H) {   // a press on a row
 }
 static void ed_key(uint64_t bit); static void sp_key(uint64_t bit);
 static void menu_key(uint64_t bit) {   // a controller key pressed while the menu is open: up and down go through the rows, left and right change the tab or the
+    atomic_store(&g_menu_exit_armed, 0);   // any key takes an armed Exit game back to plain (up/down/L/R never reach menu_do)
     if (atomic_load(&g_edit)) { ed_key(bit); return; }   // opacity on their rows, L and R change the tab anywhere, A does the row, B and + close
     if (atomic_load(&g_sp_on)) { sp_key(bit); return; }
     int hi = atomic_load(&g_menu_hi), tab = atomic_load(&g_menu_tab), item = hi >= 0 ? ov_menu_item(tab, hi) : -1;
