@@ -84,6 +84,7 @@ static int g_gs_split;      // DM_VK_GS_SPLIT=1 (a profile env row; live, read i
 static int g_gs_split_batch = 1; // DM_VK_GS_SPLIT_BATCH=0 (live, A/B): per-draw split passes instead of batching effects
 static int g_gs_flushing, g_gs_fx_pass, g_gs_qn; // batched GS-split effects pass state (gfx_vk_exec_xfb.inc)
 static gs_wr_set_t g_gs_wr;
+static gs_fx_state_t g_gs_fx;
 static void gs_batch_flush(void);
 enum { LRZ_READ = 2, LRZ_SWITCH = 4, LRZ_CUT = 8, LRZ_ALL = 14, LRZ_CUT_RD = 16, LRZ_CORNER = 32 };   /* LRZ_CUT_RD: only read at a cut; LRZ_CORNER: the last texel, not the first (tests) */   // DM_VK_LRZ_TOUCH bits: the read before a load pass, the write-back on a depth switch, the write-back at a cut
 static int g_x_nosetc, g_x_nodrvc, g_x_landcut, g_x_nokeep, g_x_nobc, g_x_cutany, g_lrz_touch, g_xfb_on = 1, g_x_nogs, g_spv_alt, g_x_nodispbar; int g_x_noshc;   // g_xfb_on: DM_VK_XFB=0 captures no transform feedback (A/B)

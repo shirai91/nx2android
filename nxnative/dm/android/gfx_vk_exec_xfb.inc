@@ -248,23 +248,56 @@ static int gs_split_draw(int prim, uint64_t indirect, uint64_t ibuf, uint64_t in
 }
 typedef struct {
     vkshader_t *vs, *gs;
-    p_bind_buf ubo0[16], ssbo0[16], ssbo2[16];
+    p_bind_buf ubo0[16], ubo2[16], ssbo0[16], ssbo2[16];
     uint64_t ssboh0, ssboh2;
     uint32_t vattr[16];
     vs_st vstream[16];
     NVNbufferRange vbuf[16];
     int prim_restart;
-    uint8_t is_idx;
+    uint8_t is_idx, barrier_before;
     union { p_draw d; p_draw_idx di; } u;
 } gs_batch_ent_t;
 static gs_batch_ent_t *g_gs_q;
+static void gs_shader_acc(vkshader_t *gs) {
+    if (gs->gs_acc_ready) return;
+    int nb = gs->nbind > 96 ? 96 : gs->nbind;
+    uint16_t bnums[96];
+    for (int i = 0; i < nb; i++) bnums[i] = gs->b[i].binding;
+    spv_gs_buf_access(gs->spv, gs->nspv, bnums, gs->gs_acc, nb);
+    gs->gs_acc_ready = 1;
+}
+static int gs_stage_bindings_ok(const vkshader_t *s) {
+    if (!s || s->nbind > 96) return 0;
+    for (int i = 0; i < s->nbind; i++) {
+        const dmsv_bind *b = s->b + i;
+        if (b->kind == RK_SUPPORT || b->kind == RK_C1) continue;
+        if (b->kind == RK_DRV) { if (b->reg != 0) return 0; continue; }
+        if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR || b->kind == RK_SBUF) {
+            if (b->reg < 0 || b->reg >= 16) return 0;
+            continue;
+        }
+        return 0; // Textures, samplers, images, texel buffers, c2, and indirect UBO handles are not snapshotted.
+    }
+    return 1;
+}
+static int gs_overlaps_active_rt(uint64_t a, uint64_t n) {
+    for (int i = 0; i < S.rt_n && i < 8; i++)
+        if (S.rt_has_col[i] && gs_ranges_overlap(a, n, (uint64_t)(uintptr_t)S.rt_col[i].mem, S.rt_col[i].L.size)) return 1;
+    if (S.rt_has_dep && gs_ranges_overlap(a, n, (uint64_t)(uintptr_t)S.rt_dep.mem, S.rt_dep.L.size)) return 1;
+    return 0;
+}
 // Batched split-GS effects: instead of breaking the active render pass for every
 // split draw (effects pass + barrier + raster pass), keep consecutive raster
 // halves inside the current pass and defer their discarded effects halves into
-// g_gs_q, replayed in FIFO order in one attachment-less 1x1 pass + single barrier
-// on vk_end_pass(). Reordering raster before effects is equivalent whenever:
-//  - this draw's GS writes W_i do not alias active color/depth targets, VS/VB/IB
-//    inputs (checked by gs_split_inputs_safe), or FS UBO/SSBO/texture reads;
+// g_gs_q, replayed in FIFO order in an attachment-less 1x1 pass + barrier on
+// vk_end_pass() (restarting the 1x1 pass with a barrier between queued entries
+// whenever a plain RAW/WAW/WAR overlap exists). Reordering raster before effects
+// is equivalent whenever:
+//  - VS and GS use only snapshotted buffer bindings (UBOs, SSBOs, c0/c1/support),
+//    never textures, samplers, images, c2, or UBO-indirect handles;
+//  - this draw's GS buffer reads/writes do not alias active color/depth targets,
+//    and its GS writes do not alias VS/VB/IB inputs (gs_split_inputs_safe),
+//    GS UBO reads, or FS UBO/SSBO/texture reads;
 //  - the FS has no memory writes (shader_wmem) and no indirect/image aliases;
 //  - neither this draw's VB/IB/VS/FS reads nor any later non-split draw, clear,
 //    UBO update, copy, dispatch, or barrier observes queued writes g_gs_wr
@@ -276,19 +309,27 @@ static int gs_batch_can(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
     if (!g_gs_split_batch || S.rast_discard || g_ph.state || g_bis_on || g_bis_trace >= 0 || g_x_tracepass >= 0 || g_x_nokeep || g_x_nskipfs) return 0;
     for (int i = 0; i < S.rt_n && i < 8; i++)
         if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;
-    for (int i = 0; i < S.sh[0]->nbind; i++)
-        if (S.sh[0]->b[i].kind == RK_DRV && S.sh[0]->b[i].reg != 0) return 0;
+    if (!gs_stage_bindings_ok(S.sh[0]) || !gs_stage_bindings_ok(gs) || (S.sh[2] != gs && !gs_stage_bindings_ok(S.sh[2]))) return 0;
+    gs_shader_acc(gs);
     int gs_sbufs = 0;
     for (int i = 0; i < gs->nbind; i++) {
-        if (gs->b[i].kind == RK_DRV && gs->b[i].reg != 0) return 0;
-        if (gs->b[i].kind == RK_SBUF) {
-            const p_bind_buf *wr = &S.ssbo[2][gs->b[i].reg];
-            for (int a = 0; a < S.rt_n && a < 8; a++)
-                if (S.rt_has_col[a] && gs_ranges_overlap(wr->addr, wr->size, (uint64_t)(uintptr_t)S.rt_col[a].mem, S.rt_col[a].L.size)) return 0;
-            if (S.rt_has_dep && gs_ranges_overlap(wr->addr, wr->size, (uint64_t)(uintptr_t)S.rt_dep.mem, S.rt_dep.L.size)) return 0;
-            gs_sbufs++;
+        const dmsv_bind *b = gs->b + i;
+        if (b->kind == RK_SBUF) {
+            const p_bind_buf *sb = &S.ssbo[2][b->reg];
+            if (gs_overlaps_active_rt(sb->addr, sb->size)) return 0;
+            if (gs->gs_acc[i] & GS_ACC_WR_MASK) gs_sbufs++;
+        } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+            const p_bind_buf *rd = &S.ubo[2][b->reg];
+            if (rd->addr && !rd->size) return 0;
+            if (gs_overlaps_active_rt(rd->addr, rd->size)) return 0;
+            for (int j = 0; j < gs->nbind; j++) {
+                if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
+                const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
+                if (gs_ranges_overlap(wr->addr, wr->size, rd->addr, rd->size)) return 0;
+            }
         }
     }
+    if (!gs_sbufs) return 0;
     int need_flush = 0;
     if (S.sh[1]) {
         if (shader_wmem(S.sh[1])) return 0;
@@ -303,11 +344,9 @@ static int gs_batch_can(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
                     if (!vk_tex_by_id(tid, &v, &t) || !t) return 0;
                     uint64_t ta = (uint64_t)(uintptr_t)t->mem, tn = t->L.size;
                     if (!ta || !tn) return 0;
-                    for (int a = 0; a < S.rt_n && a < 8; a++)
-                        if (S.rt_has_col[a] && gs_ranges_overlap((uint64_t)(uintptr_t)S.rt_col[a].mem, S.rt_col[a].L.size, ta, tn)) return 0;
-                    if (S.rt_has_dep && gs_ranges_overlap((uint64_t)(uintptr_t)S.rt_dep.mem, S.rt_dep.L.size, ta, tn)) return 0;
+                    if (gs_overlaps_active_rt(ta, tn)) return 0;
                     for (int j = 0; j < gs->nbind; j++) {
-                        if (gs->b[j].kind != RK_SBUF) continue;
+                        if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
                         const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
                         if (gs_ranges_overlap(wr->addr, wr->size, ta, tn)) return 0;
                     }
@@ -322,7 +361,7 @@ static int gs_batch_can(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
             else return 0; // Images, texel buffers and indirect handles can conceal an alias.
             if (rd->addr && !rd->size) return 0;
             for (int j = 0; j < gs->nbind; j++) {
-                if (gs->b[j].kind != RK_SBUF) continue;
+                if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
                 const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
                 if (gs_ranges_overlap(wr->addr, wr->size, rd->addr, rd->size)) return 0;
             }
@@ -342,17 +381,60 @@ static int gs_batch_can(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
     }
     return 1;
 }
-static int gs_batch_enqueue(vkshader_t *gs, int is_idx, const p_draw *d, const p_draw_idx *di) {
+static int gs_fx_record_draw(gs_fx_state_t *fx, const vkshader_t *gs, uint64_t ibuf, uint64_t in) {
+    for (int i = 0; i < gs->nbind; i++) {
+        const dmsv_bind *b = gs->b + i;
+        if (b->kind == RK_SBUF) {
+            const p_bind_buf *sb = &S.ssbo[2][b->reg];
+            if (!gs_fx_record(fx, sb->addr, sb->size, gs->gs_acc[i])) return 0;
+        } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+            const p_bind_buf *rd = &S.ubo[2][b->reg];
+            if (!gs_fx_record(fx, rd->addr, rd->size, (uint8_t)(gs->gs_acc[i] | GS_ACC_RD_PLAIN))) return 0;
+        }
+    }
+    if (ibuf && in && !gs_fx_record(fx, ibuf, in, GS_ACC_RD_PLAIN)) return 0;
+    for (int v = 0; v < 16; v++)
+        if (S.vbuf[v].address && S.vbuf[v].size && !gs_fx_record(fx, S.vbuf[v].address, S.vbuf[v].size, GS_ACC_RD_PLAIN)) return 0;
+    for (int i = 0; i < S.sh[0]->nbind; i++) {
+        const dmsv_bind *r = S.sh[0]->b + i;
+        if (r->kind == RK_SUPPORT || r->kind == RK_DRV || r->kind == RK_C1) continue;
+        const p_bind_buf *rd = r->kind == RK_SBUF ? &S.ssbo[0][r->reg] : &S.ubo[0][r->reg];
+        if (!gs_fx_record(fx, rd->addr, rd->size, GS_ACC_RD_PLAIN)) return 0;
+    }
+    return 1;
+}
+static int gs_batch_enqueue(vkshader_t *gs, int is_idx, const p_draw *d, const p_draw_idx *di, uint64_t ibuf, uint64_t in) {
     if (!g_gs_q && !(g_gs_q = calloc(GS_BATCH_MAX, sizeof *g_gs_q))) return 0;
     if (g_gs_qn >= GS_BATCH_MAX) return 0;
+    gs_shader_acc(gs);
     for (int i = 0; i < gs->nbind; i++) {
-        if (gs->b[i].kind != RK_SBUF) continue;
+        if (gs->b[i].kind != RK_SBUF || !(gs->gs_acc[i] & GS_ACC_WR_MASK)) continue;
         const p_bind_buf *wr = &S.ssbo[2][gs->b[i].reg];
         if (!gs_wr_add(&g_gs_wr, wr->addr, wr->size)) return 0;
+    }
+    int bar = 0;
+    if (g_gs_qn > 0) {
+        for (int i = 0; i < gs->nbind && !bar; i++) {
+            const dmsv_bind *b = gs->b + i;
+            if (b->kind == RK_SBUF) {
+                const p_bind_buf *sb = &S.ssbo[2][b->reg];
+                if (gs_fx_hazard(&g_gs_fx, sb->addr, sb->size, gs->gs_acc[i])) bar = 1;
+            } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+                const p_bind_buf *rd = &S.ubo[2][b->reg];
+                if (gs_fx_hazard(&g_gs_fx, rd->addr, rd->size, (uint8_t)(gs->gs_acc[i] | GS_ACC_RD_PLAIN))) bar = 1;
+            }
+        }
+        if (bar) gs_fx_reset(&g_gs_fx);
+    } else gs_fx_reset(&g_gs_fx);
+    if (!gs_fx_record_draw(&g_gs_fx, gs, ibuf, in)) {
+        bar = g_gs_qn > 0;
+        gs_fx_reset(&g_gs_fx);
+        (void)gs_fx_record_draw(&g_gs_fx, gs, ibuf, in);
     }
     gs_batch_ent_t *e = &g_gs_q[g_gs_qn++];
     e->vs = S.sh[0]; e->gs = S.sh[2];
     memcpy(e->ubo0, S.ubo[0], sizeof e->ubo0);
+    memcpy(e->ubo2, S.ubo[2], sizeof e->ubo2);
     memcpy(e->ssbo0, S.ssbo[0], sizeof e->ssbo0);
     memcpy(e->ssbo2, S.ssbo[2], sizeof e->ssbo2);
     e->ssboh0 = g_ssboh[0]; e->ssboh2 = g_ssboh[2];
@@ -361,16 +443,18 @@ static int gs_batch_enqueue(vkshader_t *gs, int is_idx, const p_draw *d, const p
     memcpy(e->vbuf, S.vbuf, sizeof e->vbuf);
     e->prim_restart = S.prim_restart;
     e->is_idx = (uint8_t)is_idx;
+    e->barrier_before = (uint8_t)bar;
     if (is_idx) e->u.di = *di; else e->u.d = *d;
     return 1;
 }
 static void gs_batch_flush(void) {
     int n = g_gs_qn;
     if (!n || g_gs_flushing) return;
-    g_gs_qn = 0; g_gs_wr.n = 0; g_gs_flushing = 1; g_gs_fx_pass = 1;
+    g_gs_qn = 0; g_gs_wr.n = 0; gs_fx_reset(&g_gs_fx); g_gs_flushing = 1; g_gs_fx_pass = 1;
     vkshader_t *sv_sh[3] = {S.sh[0], S.sh[1], S.sh[2]};
-    p_bind_buf sv_ubo0[16], sv_ssbo0[16], sv_ssbo2[16];
+    p_bind_buf sv_ubo0[16], sv_ubo2[16], sv_ssbo0[16], sv_ssbo2[16];
     memcpy(sv_ubo0, S.ubo[0], sizeof sv_ubo0);
+    memcpy(sv_ubo2, S.ubo[2], sizeof sv_ubo2);
     memcpy(sv_ssbo0, S.ssbo[0], sizeof sv_ssbo0);
     memcpy(sv_ssbo2, S.ssbo[2], sizeof sv_ssbo2);
     uint64_t sv_ssboh0 = g_ssboh[0], sv_ssboh2 = g_ssboh[2];
@@ -393,14 +477,21 @@ static void gs_batch_flush(void) {
     memset(&S.ds, 0, sizeof S.ds); memset(&S.ms, 0, sizeof S.ms);
     S.vp[0][0] = 0; S.vp[0][1] = 0; S.vp[0][2] = 1; S.vp[0][3] = 1; S.dnear = 0; S.dfar = 1;
     S.sc_set = 0; memset(S.vp_sw[0], 0, 4); memset(&S.pofs, 0, sizeof S.pofs); memset(S.blendc, 0, sizeof S.blendc);
+    int subpasses = 1;
     for (int i = 0; i < n; i++) {
         const gs_batch_ent_t *e = &g_gs_q[i];
+        if (e->barrier_before && S.pass_open) {
+            vk_end_pass();
+            vk_img_barrier_all(vk_cmd());
+            subpasses++;
+        }
         S.sh[0] = e->vs; S.sh[2] = e->gs;
         memcpy(S.ubo[0], e->ubo0, sizeof S.ubo[0]);
+        memcpy(S.ubo[2], e->ubo2, sizeof S.ubo[2]);
         memcpy(S.ssbo[0], e->ssbo0, sizeof S.ssbo[0]);
         memcpy(S.ssbo[2], e->ssbo2, sizeof S.ssbo[2]);
         g_ssboh[0] = e->ssboh0; g_ssboh[2] = e->ssboh2;
-        g_ubo_gen[0]++; g_bind_gen[0]++; g_bind_gen[2]++;
+        g_ubo_gen[0]++; g_ubo_gen[2]++; g_bind_gen[0]++; g_bind_gen[2]++;
         memcpy(S.vattr, e->vattr, sizeof S.vattr);
         memcpy(S.vstream, e->vstream, sizeof S.vstream);
         memcpy(S.vbuf, e->vbuf, sizeof S.vbuf);
@@ -411,13 +502,14 @@ static void gs_batch_flush(void) {
     g_gs_split_mode = sv_mode;
     vk_end_pass();
     vk_img_barrier_all(vk_cmd());
-    { static int said; if (!said++) VKLOG("geometry-shader split effects: batched %d draws into one attachment-less pass (DM_VK_GS_SPLIT_BATCH)", n); }
+    { static int said; if (!said++) VKLOG("geometry-shader split effects: batched %d draws into %d attachment-less pass%s (DM_VK_GS_SPLIT_BATCH)", n, subpasses, subpasses == 1 ? "" : "es"); }
     S.sh[0] = sv_sh[0]; S.sh[1] = sv_sh[1]; S.sh[2] = sv_sh[2];
     memcpy(S.ubo[0], sv_ubo0, sizeof S.ubo[0]);
+    memcpy(S.ubo[2], sv_ubo2, sizeof S.ubo[2]);
     memcpy(S.ssbo[0], sv_ssbo0, sizeof S.ssbo[0]);
     memcpy(S.ssbo[2], sv_ssbo2, sizeof S.ssbo[2]);
     g_ssboh[0] = sv_ssboh0; g_ssboh[2] = sv_ssboh2;
-    g_ubo_gen[0]++; g_bind_gen[0]++; g_bind_gen[2]++;
+    g_ubo_gen[0]++; g_ubo_gen[2]++; g_bind_gen[0]++; g_bind_gen[2]++;
     memcpy(S.vattr, sv_vattr, sizeof S.vattr);
     memcpy(S.vstream, sv_vstream, sizeof S.vstream);
     memcpy(S.vbuf, sv_vbuf, sizeof S.vbuf);
@@ -492,7 +584,7 @@ static void draw(const p_draw *d) {
             graphics_updates_ready();
             graphics_cpu_ready();
             g_gs_split_mode = 2; draw(d); g_gs_split_mode = 0;
-            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 0, d, NULL)) {
+            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 0, d, NULL, 0, 0)) {
                 vk_end_pass();
                 g_gs_split_mode = 1; S.rast_discard = 1; draw(d);
                 vk_end_pass(); vk_img_barrier_all(vk_cmd());
@@ -574,7 +666,7 @@ static void draw_idx(const p_draw_idx *d) {
             graphics_updates_ready();
             graphics_cpu_ready();
             g_gs_split_mode = 2; draw_idx(d); g_gs_split_mode = 0;
-            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 1, NULL, d)) {
+            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 1, NULL, d, d->ibuf, index_bytes)) {
                 vk_end_pass();
                 g_gs_split_mode = 1; S.rast_discard = 1; draw_idx(d);
                 vk_end_pass(); vk_img_barrier_all(vk_cmd());
