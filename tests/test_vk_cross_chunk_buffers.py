@@ -53,23 +53,33 @@ static int g_pass_open = 1, g_pass_ended = 0;
 static uint8_t *g_guest_mem;
 static size_t g_guest_size;
 static uint64_t g_dirty_now = 1;
-static uint64_t g_dirty_last_write = 0;
+typedef struct { size_t off; uint64_t gen; } DirtyWrite;
+static DirtyWrite g_dirty_writes[64];
+static int g_dirty_nwrites = 0;
 static int g_dirty_protected = 0, g_dirty_protect_calls = 0, g_dirty_release_calls = 0;
+static int g_write_on_protect = 0; static size_t g_write_on_protect_off = 0; static uint8_t g_write_on_protect_val = 0;
+static void guest_cpu_write(size_t off, uint8_t val) {
+    g_guest_mem[off] = val;
+    uint64_t gen = ++g_dirty_now;
+    assert(g_dirty_nwrites < 64);
+    g_dirty_writes[g_dirty_nwrites++] = (DirtyWrite){off, gen};
+}
 static const void *nvn_dirty_span(const void *addr, size_t len) {
     uintptr_t a = (uintptr_t)addr, b = (uintptr_t)g_guest_mem;
     return (a >= b && a + len <= b + g_guest_size) ? (const void *)1 : NULL;
 }
-static void nvn_dirty_protect(const void *addr, size_t len) { (void)addr; (void)len; g_dirty_protected = 1; g_dirty_protect_calls++; }
+static void nvn_dirty_protect(const void *addr, size_t len) {
+    (void)addr; (void)len; g_dirty_protected = 1; g_dirty_protect_calls++;
+    if (g_write_on_protect) { g_write_on_protect = 0; guest_cpu_write(g_write_on_protect_off, g_write_on_protect_val); }
+}
 static void nvn_dirty_release(const void *addr, size_t len) { (void)addr; (void)len; g_dirty_protected = 0; g_dirty_release_calls++; }
 static uint64_t nvn_dirty_now(void) { return g_dirty_now; }
 static int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp) {
-    (void)addr; (void)len;
     if (!span) return 1;
-    return g_dirty_last_write > stamp;
-}
-static void guest_cpu_write(size_t off, uint8_t val) {
-    g_guest_mem[off] = val;
-    g_dirty_last_write = ++g_dirty_now;
+    size_t lo = (size_t)((uintptr_t)addr - (uintptr_t)g_guest_mem), hi = lo + len;
+    for (int i = 0; i < g_dirty_nwrites; i++)
+        if (g_dirty_writes[i].off >= lo && g_dirty_writes[i].off < hi && g_dirty_writes[i].gen > stamp) return 1;
+    return 0;
 }
 
 // Mock Vulkan buffer/memory/copy/fill/barrier sink
@@ -244,6 +254,28 @@ int main(void) {
     assert(b2 == b && g_copy_ops == copies_before + 3);
     assert(((MockBuf *)b2)->data[0x4000 + 0x123] == 0xAB);
 
+    // 6b. Concurrent CPU write during nvn_dirty_protect on initial/full copy must not be missed
+    // (stamp must be captured before nvn_dirty_protect so gen > ts on next bind).
+    uint64_t raddr = base + CHUNK - 0x8000;
+    uint64_t rlen1 = 0x9000;
+    VkBuffer br = VK_NULL_HANDLE, br2 = VK_NULL_HANDLE; VkDeviceSize or1 = 999, or2 = 999;
+    g_write_on_protect = 1; g_write_on_protect_off = CHUNK + 0x10; g_write_on_protect_val = 0x91;
+    assert(vk_cross_buf(raddr, rlen1, &br, &or1));
+    assert(or1 == 0 && !g_write_on_protect);
+    copies_before = g_copy_ops;
+    assert(vk_cross_buf(raddr, rlen1, &br2, &or2));
+    assert(br2 == br && g_copy_ops == copies_before + 2);
+
+    // 6c. Concurrent CPU write to newly grown tail during tail nvn_dirty_protect must not be missed
+    // even when the earlier prefix [raddr, raddr + rlen1) was untouched.
+    uint64_t rlen2 = rlen1 + 0x200;
+    g_write_on_protect = 1; g_write_on_protect_off = CHUNK - 0x8000 + rlen1 + 0x40; g_write_on_protect_val = 0x92;
+    assert(vk_cross_buf(raddr, rlen2, &br2, &or2));
+    assert(br2 == br && !g_write_on_protect);
+    copies_before = g_copy_ops;
+    assert(vk_cross_buf(raddr, rlen2, &br2, &or2));
+    assert(br2 == br && g_copy_ops == copies_before + 2);
+
     // 7. Repeated CPU writes switch entry to dynamic mode (releases protection, refreshes once per submission)
     guest_cpu_write(CHUNK + 0x124, 0xCD);
     assert(vk_cross_buf(vaddr, vlen3, &b2, &o2));
@@ -281,7 +313,7 @@ int main(void) {
     // 10. Pool destruction drops cached bridge entries and defers freeing
     frees_before = g_defer_frees;
     cross_drop_pool(base);
-    assert(g_defer_frees == frees_before + 2);
+    assert(g_defer_frees == frees_before + 3);
     assert(g_cross_live == 0 && g_cross_bytes == 0);
     assert(g_red_count == 0);
 
@@ -331,10 +363,17 @@ class CrossChunkBuffers(unittest.TestCase):
 
     def test_replay_callers_bridge_cross_chunk_vertex_index_and_indirect_buffers(self):
         exec_src = csrc.unit(DM / 'android/gfx_vk_exec.c')
+        self.assertIn('g_cross_bridge = (e = getenv("DM_VK_CROSS_BRIDGE")) && atoi(e);', exec_src)
+        self.assertIn('if (g_cross_bridge) { vkshader_t *vsh0 = S.sh[0];', exec_src)
         self.assertIn('vk_cross_buf(S.vbuf[b].address, S.vbuf[b].size, &xvb[b], &xvo[b])', exec_src)
+        self.assertIn('if (g_cross_bridge && !d->ind && d->count > 0 && prim != 7', exec_src)
         self.assertIn('vk_cross_buf(d->ibuf, index_bytes, &xib, &xio)', exec_src)
+        self.assertIn('if (g_cross_bridge && d->ind && !qib &&', exec_src)
+        self.assertIn('if (g_cross_bridge && d->ind && !nvn_sparse_address_pool(d->ind, 1))', exec_src)
         self.assertIn('vk_cross_buf(d->ind, ind_bytes, &xind, &xindo)', exec_src)
         self.assertIn('vk_cross_invalidate(a, orig_n ? orig_n : p->end - a)', exec_src)
+        nier_tsv = (DM / 'games/010056B015FE8000/android.tsv').read_text(encoding='utf-8')
+        self.assertIn('env\tDM_VK_CROSS_BRIDGE=1', nier_tsv)
 
 
 if __name__ == '__main__':

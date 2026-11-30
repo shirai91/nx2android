@@ -1929,14 +1929,14 @@ int vk_cross_buf(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) 
         vk_end_pass_land();
         VkCommandBuffer cb = vk_cmd();
         vk_img_barrier_all(cb);
-        // Protect before copying so any concurrent CPU write right after protect bumps gen > stamp and triggers a refresh next bind.
+        // Take the stamp before protecting and copy after, so any concurrent CPU write during or after protect bumps gen > stamp and triggers a refresh next bind.
         const void *sp = snap.dirty_span; uint64_t ts = snap.dirty_stamp; int prot = snap.dirty_prot;
         if (need_full && !snap.dynamic) {
             sp = nvn_dirty_span((const void *)(uintptr_t)snap.addr, snap.len);
-            if (sp) { nvn_dirty_protect((const void *)(uintptr_t)snap.addr, snap.len); ts = nvn_dirty_now(); prot = 1; }
+            if (sp) { uint64_t now = nvn_dirty_now(); nvn_dirty_protect((const void *)(uintptr_t)snap.addr, snap.len); ts = now; prot = 1; }
         } else if (tail_len && !snap.dynamic && sp) {
-            nvn_dirty_protect((const void *)(uintptr_t)(snap.addr + old_len), tail_len);
             uint64_t nts = nvn_dirty_now();
+            nvn_dirty_protect((const void *)(uintptr_t)(snap.addr + old_len), tail_len);
             if (!nvn_dirty_since_span(sp, (const void *)(uintptr_t)snap.addr, old_len, ts)) ts = nts;
             prot = 1;
         }

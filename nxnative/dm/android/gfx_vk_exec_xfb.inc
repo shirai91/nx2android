@@ -315,7 +315,7 @@ static void draw(const p_draw *d) {
     VkBuffer qib = VK_NULL_HANDLE; VkDeviceSize qio = 0;   // an indirect quad draw's records, rewritten as indexed ones (before prepare_draw: the rewrite ends the pass)
     if (d->ind && prim == 7 && !g_tf_on) quad_indirect(d->ind, mcb ? d->mdi_max : 1, mcb ? d->mdi_stride : 16, &qib, &qio);
     VkBuffer xind = VK_NULL_HANDLE; VkDeviceSize xindo = 0;
-    if (d->ind && !qib && !nvn_sparse_address_pool(d->ind, 1)) {
+    if (g_cross_bridge && d->ind && !qib && !nvn_sparse_address_pool(d->ind, 1)) {
         uint64_t ind_bytes = mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 16;
         vkpool_t *ip = vk_pool_of(d->ind, 1);
         if (ip && ip->hi < ip->end && ind_bytes > ip->hi - d->ind) vk_cross_buf(d->ind, ind_bytes, &xind, &xindo);
@@ -383,11 +383,11 @@ static void draw_idx(const p_draw_idx *d) {
     VkBuffer mcb = VK_NULL_HANDLE; VkDeviceSize mco = 0; if (mdi_group(d->mdi_cnt, d->ind, d->mdi_i, d->mdi_max, d->mdi_stride, 20, &mcb, &mco)) return;
     int prim = d->prim;
     VkBuffer xib = VK_NULL_HANDLE, xind = VK_NULL_HANDLE; VkDeviceSize xio = 0, xindo = 0;
-    if (!d->ind && d->count > 0 && prim != 7 && !nvn_sparse_address_pool(d->ibuf, 1)) {
+    if (g_cross_bridge && !d->ind && d->count > 0 && prim != 7 && !nvn_sparse_address_pool(d->ibuf, 1)) {
         vkpool_t *ip = vk_pool_of(d->ibuf, 1);
         if (ip && ip->hi < ip->end && index_bytes > ip->hi - d->ibuf) vk_cross_buf(d->ibuf, index_bytes, &xib, &xio);
     }
-    if (d->ind && !nvn_sparse_address_pool(d->ind, 1)) {
+    if (g_cross_bridge && d->ind && !nvn_sparse_address_pool(d->ind, 1)) {
         uint64_t ind_bytes = mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 20;
         vkpool_t *ip = vk_pool_of(d->ind, 1);
         if (ip && ip->hi < ip->end && ind_bytes > ip->hi - d->ind) vk_cross_buf(d->ind, ind_bytes, &xind, &xindo);

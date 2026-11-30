@@ -189,7 +189,7 @@ static int prepare_draw(int prim, int indexed) {
     // Bridge any active vertex stream whose bound range crosses a memory pool chunk's end before opening the pass
     // (a cache hit keeps the pass open; a miss or dirty refresh ends the pass, copies the chunks on the GPU, and begin_pass reopens it).
     VkBuffer xvb[16] = {0}; VkDeviceSize xvo[16] = {0};
-    { vkshader_t *vsh0 = S.sh[0]; uint32_t im0 = vsh0->local[0], intm0 = vsh0->local[1] | vsh0->local[2], sintm0 = vsh0->local[1], us0 = 0;
+    if (g_cross_bridge) { vkshader_t *vsh0 = S.sh[0]; uint32_t im0 = vsh0->local[0], intm0 = vsh0->local[1] | vsh0->local[2], sintm0 = vsh0->local[1], us0 = 0;
       for (int loc = 0; loc < 16; loc++) {
           if (!(im0 >> loc & 1)) continue;
           va_st a; memcpy(&a, &S.vattr[loc], 4);
