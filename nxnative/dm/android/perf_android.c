@@ -378,7 +378,10 @@ static void adapt_frame(int64_t work, int64_t now) {
     // rebuilds its render targets on the switch (frames p90 29.7 ms, 7 of 64 late on the AYN Odin 2) and stepped down to 40 fps; at 40 the clocks dropped and its
     // work stayed over the 60 fps budget (p90 17.8 ms handheld, 19.7 docked), so it never stepped back up, even after going back to handheld where it had held 60
     { static int on = -1, last = -1; if (on < 0) { const char *e = getenv("DM_ADAPT_OPMODE_RESET"); on = e && atoi(e) > 0; }
-      if (on) { int op = dm_opmode(); if (last >= 0 && op != last && g_step != fps_cap_step()) { g_step = fps_cap_step(); g_last_change = now; g_last_up = 0; g_up_hold = 2000000000; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
+      // Every switch clears the windows and restarts the 4 s settle, also one made at the top step (handheld -> docked at 60): otherwise the render-target
+      // spike 0.9 s after it stepped the rate down to 40. Only the step itself changes when it is below the top.
+      if (on) { int op = dm_opmode(); if (last >= 0 && op != last) { if (g_step != fps_cap_step()) g_step = fps_cap_step();
+          g_last_change = now; g_last_up = 0; g_up_hold = 2000000000; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
           LOG("[perf] adaptive frame rate: %.0f fps (operation mode %d → %d: DM_ADAPT_OPMODE_RESET)", 1e9 / STEPS[g_step], last, op); } last = op; } }
     // Judged on the 90th percentile of the last 64 frames' work, from 4 s after a change: the GPU and CPU clocks take a few seconds to rise for a shorter
     // period, and with the 95th percentile against 95% of the period NEO's crowd fell back from 40 to 30 fps within 2 s every time, though pinned at
