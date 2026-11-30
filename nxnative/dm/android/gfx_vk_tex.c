@@ -1113,7 +1113,7 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
     pthread_mutex_unlock(&g_tbuf_mu);
     return v;
 }
-// Profile android_fetch1d buffer: a 2D texture bound in a slot translated as a texture buffer is read as its row 0 (level 0, layer 0), what the slot's 1D integer fetch
+// Profile android_tbuf_2d_row on (game.tsv, default off): a 2D texture bound in a slot translated as a texture buffer is read as its row 0 (level 0, layer 0), what the slot's 1D integer fetch
 // read as 2D rows before (x < 16384: row 0). The row is copied from guest memory (vk_ubd_read, block-linear or pitch-linear) into scratch for this bind, so the stage is
 // not kept for later draws (g_tbuf_copies). Fate/Samurai Remnant's skinning vertex shaders read the bone matrices in slots 0-3 from texture buffers for some characters and
 // from 2D textures for others: with the slots answered as buffers (shader_facts_manual.tsv) the second kind read zeros, and those bodies collapsed (a floating head)
@@ -1145,7 +1145,7 @@ VkBufferView vk_tex_row_view(const tex_t *t) {
     if (vkCreateBufferView(V.dev, &ci, NULL, &v)) ROW_NO("buffer view creation failed");
 #undef ROW_NO
     vk_defer_free_bview(v); g_tbuf_copies++;
-    static unsigned nc; if (nc++ < 4) VKLOG("2D texture %ux%u format %#x flags %#x (%s) bound in a texture buffer slot: row 0 read as %u texels (android_fetch1d buffer)",
+    static unsigned nc; if (nc++ < 4) VKLOG("2D texture %ux%u format %#x flags %#x (%s) bound in a texture buffer slot: row 0 read as %u texels (android_tbuf_2d_row)",
                                             t->d.width, t->d.height, t->d.format, t->d.flags, linear ? "pitch-linear" : "block-linear", w);
     return v;
 }

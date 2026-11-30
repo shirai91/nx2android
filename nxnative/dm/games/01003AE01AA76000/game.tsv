@@ -47,8 +47,9 @@ tex_dirty_upload	on
 # As 2D rows they read the dummy view: 15 more shaders logged it in one fight, and the stage lights flashed on every hit. Translated as texture buffers instead
 # (dm/android/tools/shader_vk.py); a slot answered in shader_facts_manual.tsv keeps its answer. The skinning shaders' bone matrices (slots 0-3) come in a texture buffer
 # for some characters and in a 2D texture for others: answered as buffers, the 2D kind read zeros and the body vanished in a dialogue scene (only the head drew).
-# The same key makes the host read such a 2D texture as its row 0 (dm/android/gfx_vk_tex.c vk_tex_row_view)
 android_fetch1d	buffer
+# This key makes the host read such a 2D texture as its row 0 (dm/android/gfx_vk_tex.c vk_tex_row_view)
+android_tbuf_2d_row	on
 
 # Handheld, not the default docked (console): docked the heaviest battle drew 300-418 passes and 1,400-1,870 draws a frame, GPU p50 28-33 ms at the 680 MHz top
 # (24-26 fps). Handheld (tested with DM_OPMODE=0) in the same battle: 183-278 passes, 600-1,060 draws, GPU p50 20-24 ms, frame time p50 33.5 ms. Targets stay 1600x900

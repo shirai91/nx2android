@@ -20,9 +20,12 @@ env	DM_DYN_SCALE=medium
 # The game paces itself at 30 fps with present interval 1, so the budget read 60 fps (14.2 ms) and held the scale at its floor; DM_DYN_FPS=30 makes it 28.3 ms
 env	DM_DYN_FPS=30
 # Battle freezes of 0.4-2 s the first time a scene shows: its draws into fresh targets (400x225, 1920x1080) kept their new pipelines on the replay thread, 22 builds in
-# 1946 ms in one present (Turnip: 45-415 ms a build). The seed (vk_pipelines_seed.bin) cannot cover them: the skinning shaders' integer-texture bindings 3-8 make a
+# 1946 ms in one present (Turnip: 45-415 ms a build). The device's own vk_pipelines.bin cannot cover them: the skinning shaders' integer-texture bindings 3-8 make a
 # new variant for each mix of characters. DM_VK_SYNC_PIPE_MS=100 caps that present's builds at about 100 ms, the rest go to the background threads
 env	DM_VK_SYNC_PIPE_MS=100
+# The budget is checked before a build, so each present still kept one build: a new skinning variant took about 500 ms, one in each of 3-4 presents in a row
+# (frames of 1257 and 518 ms back to back). DM_VK_SYNC_PIPE_SPAN_MS=1000 counts the 100 ms over the last second, not per present
+env	DM_VK_SYNC_PIPE_SPAN_MS=1000
 # Then battle freezes of 190-600 ms from compute pipelines (DM_VK_PROF_SLOW: `compute pipelines 590.1 ms`, no graphics pipeline built): the bundle has 497 compute
 # shaders, over the default cap of 256, so none were made ahead. Raised so every one is built on a background thread at the first submission
 env	DM_VK_COMPUTE_WARM_MAX=512
