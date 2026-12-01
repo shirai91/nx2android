@@ -1,0 +1,38 @@
+# Game profile of Webbed (Switch, base game 1.0.0 = v0). Plays on Android (android.tsv)
+# Format: see dm/games/README.md
+# GameMaker's runner on SDK 12.3.3, OpenGL ES through NVIDIA's GL driver (subsdk0 NintendoSDK_OpenGL, not loaded: the Android host hands the GL calls to the device's
+# OpenGL ES driver, dm/android/gl_android.c); the game compiles its GLSL at run time, so the shader tables are empty. Started from the experimental port's survey
+# (dm/games/profile_guess.py); its memory values held on the device.
+
+# ---- Identity ----
+title_id	0100842014E72000
+program_id	0100842014E72000
+
+# ---- App ----
+name	Webbed
+ipa	Webbed.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=a073960b6cf625a4e0d814cd56e9f33d	subsdk1=434729719bfacada3bd0ed4842a10e55	sdk=dfa12b7019fffbe725fa4b4f1335988c
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_OpenGL)
+modules	main subsdk1 sdk
+romfs_marker	game.win
+zip_store	.dat:.otf:.ttf:.win:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Webbed shaders (GLSL compiled at run time: none in the tables)
