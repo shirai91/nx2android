@@ -591,7 +591,7 @@ static void revert_cuts(module_t *m, const char *dir) {
         char *sp = NULL, *off = strtok_r(line, "\t", &sp), *ob = strtok_r(NULL, "\t", &sp), *nb = strtok_r(NULL, "\t", &sp), *why = strtok_r(NULL, "\r\n", &sp);
         if (!off || !ob || !nb || !why || !cut_word(why, words)) continue;
         size_t n = strlen(ob) / 2; uint64_t o = strtoull(off, NULL, 16); uint8_t a[64], b[64];
-        if (!n || n > sizeof a || strlen(nb) != 2 * n || o + n > m->text_end || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
+        if (!n || n > sizeof a || strlen(nb) != 2 * n || o + n > m->size || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
         memcpy(m->base + o, a, n); done++;
     }
     fclose(f); LOG("%s: DM_CUTS_OFF=%s: %d cut(s) reverted%s", m->name, words, done, kept ? " (some kept: see [RED])" : "");
