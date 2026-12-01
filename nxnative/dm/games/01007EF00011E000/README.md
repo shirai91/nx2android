@@ -50,7 +50,7 @@ The game runs at 30 fps on Switch.
 | Snapdragon 7s Gen 3 device | Adreno 810 | Turnip (Drnas-Turnip A810 S Ultimate v1.0, Mesa 26.3.0-devel) | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 20-26 fps in the open world |
 
 Tested on three devices: the Galaxy S25 Ultra and the AYN Odin 3 (both Adreno 830, Turnip 26.2.3), and a Snapdragon 7s Gen 3 device (Adreno 810, Drnas-Turnip).
-**work in progress**: the S25 Ultra on the Great Plateau, in shrines, villages and teleports; the Odin 3 for 14 minutes, including the heaviest spots; the Snapdragon 7s Gen 3 device in the open world.
+The S25 Ultra was tested on the Great Plateau, in shrines, villages and teleports; the Odin 3 for 14 minutes, including the heaviest spots; the Snapdragon 7s Gen 3 device in the open world.
 
 ## Options
 
