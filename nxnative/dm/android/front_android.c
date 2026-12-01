@@ -53,6 +53,7 @@ void front_screen_match(int fps) { (void)fps; }
 // ---------------- the app ----------------
 static ANativeActivity *g_act;
 static jmethodID g_audio_menu_method;
+static jmethodID g_framegen_window_method;
 static jmethodID g_lossless_import_method;
 void dm_overlay_redraw(void);
 __attribute__((weak)) int vk_lsfg_validate_dll(const void *data, size_t size);
@@ -198,6 +199,16 @@ int dm_framegen_enabled(void) {
     return atomic_load(&g_set_framegen) && vk_lsfg_available();
 }
 int dm_framegen_target(void) { return atomic_load(&g_set_fg_target); }
+void dm_framegen_window_mode(int uncapped) {
+    if (!g_framegen_window_method) return;
+    JavaVM *vm = g_act->vm;
+    JNIEnv *env = NULL;
+    int attached = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK;
+    if (attached && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return;
+    (*env)->CallVoidMethod(env, g_act->clazz, g_framegen_window_method, (jboolean)uncapped);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); LOG("[fg] window mode request failed"); }
+    if (attached) (*vm)->DetachCurrentThread(vm);
+}
 int dm_game_held(void) { return atomic_load(&g_bg) || atomic_load(&g_menu); }
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_ime_on;
@@ -1669,6 +1680,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     if (activity_class) g_audio_menu_method = (*env)->GetMethodID(env, activity_class, "openAudioMenu", "()V");
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) g_lossless_import_method = (*env)->GetMethodID(env, activity_class, "importLosslessDll", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) g_framegen_window_method = (*env)->GetMethodID(env, activity_class, "setUncappedFrameGeneration", "(Z)V");
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) (*env)->DeleteLocalRef(env, activity_class);
     snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);

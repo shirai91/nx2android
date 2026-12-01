@@ -101,6 +101,7 @@ __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
 __attribute__((weak)) int dm_framegen_enabled(void) { return 0; }
 __attribute__((weak)) int dm_framegen_target(void) { return 0; }
+__attribute__((weak)) void dm_framegen_window_mode(int uncapped) { (void)uncapped; }
 void dm_perf_framegen_rate(int fps);
 __attribute__((weak)) int dm_game_held(void) { return 0; }
 __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c: the pause menu's Super resolution (settings.txt sr=)
@@ -1619,13 +1620,25 @@ static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint6
     memset(&g_real_latency, 0, sizeof g_real_latency);
 }
 
+// Both regular presents and pause-menu redraws observe DLL availability and menu changes.
+static int poll_framegen(void) {
+    static int was_uncapped;
+    int changed = vk_lsfg_poll(mono_ns());
+    int uncapped = dm_framegen_enabled() && dm_framegen_target() == 0;
+    if (uncapped != was_uncapped) {
+        dm_framegen_window_mode(uncapped);
+        was_uncapped = uncapped;
+    }
+    return changed;
+}
+
 static void present_game_frame(vkimg_t *im, const int crop[4], double period, uint64_t ticket, uint64_t ready_ns, int queued) {
     static int was_docked;
     extern uint8_t *dm_fps_state;
     int dm_opmode(void);
     int docked = dm_opmode();
     int movie = dm_fps_state && __atomic_load_n((uint32_t *)(dm_fps_state + 4), __ATOMIC_RELAXED);
-    if (vk_lsfg_poll(mono_ns())) g_fg_sample_ns = 0;
+    if (poll_framegen()) g_fg_sample_ns = 0;
     const char *pace = getenv("DM_VK_PACE"); g_pace_on = !(pace && !atoi(pace));
     int enabled = dm_framegen_enabled(), goal = enabled ? dm_framegen_target() : 0;
     int held = dm_game_held() || dm_menu_state() >= 0;
@@ -1737,7 +1750,7 @@ static void *present_thread(void *arg) {
             pthread_mutex_unlock(&g_pq_mu);
             if (last.im) {
                 pthread_mutex_lock(&g_present_mu);
-                vk_lsfg_poll(mono_ns());
+                poll_framegen();
                 if (dm_game_held() || !dm_framegen_enabled()) {
                     g_fg_cadence = (framegen_cadence){0};
                     g_fg_sample_ns = 0;

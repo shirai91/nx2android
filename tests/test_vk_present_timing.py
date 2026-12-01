@@ -112,6 +112,8 @@ static int dm_framegen_target(void) { return goal; }
 static void dm_perf_framegen_rate(int fps) { usable_rate = fps; }
 static int dm_game_held(void) { return held; }
 static int dm_menu_state(void) { return menu; }
+static int window_uncapped, window_mode_changes;
+static void dm_framegen_window_mode(int on) { window_uncapped = on; window_mode_changes++; }
 static int vk_lsfg_poll(uint64_t n) { (void)n; return 0; }
 static int dm_pacing_window_game_rate(void) { return 0; }
 int nvn_game_fps(void) { return 30; }
@@ -133,12 +135,17 @@ static enum present_result present_window(vkimg_t *im, const int c[4], double p,
     if (m == PRESENT_AFTER_MIDPOINT) followups++;
     return PRESENT_SUBMITTED;
 }
-''' + csrc.between(src, 'static int framegen_display_clock(void) {', 'static void framegen_wait_followup(') + csrc.function(src, 'static void present_game_frame(') + r'''
+''' + csrc.between(src, 'static int framegen_display_clock(void) {', 'static void framegen_wait_followup(') + csrc.function(src, 'static int poll_framegen(') + csrc.function(src, 'static void present_game_frame(') + r'''
 static void run_frames(void) {
     g_fg_cadence = (framegen_cadence){0}; captures = followups = histories = 0;
     for (int i = 1; i <= 8; ++i) present_game_frame(NULL, NULL, 1.0/30, i, 1000000000ull + i * 33333333ull, 0);
 }
 int main(void) {
+    goal = 0; poll_framegen(); assert(window_mode_changes == 0);
+    available = 1; poll_framegen(); poll_framegen(); assert(window_uncapped && window_mode_changes == 1);
+    goal = 60; poll_framegen(); assert(!window_uncapped && window_mode_changes == 2);
+    goal = 0; poll_framegen(); g_set_framegen = 0; poll_framegen(); assert(!window_uncapped);
+    g_set_framegen = 1; poll_framegen(); available = 0; poll_framegen(); assert(!window_uncapped);
     V.has_dtiming = 1; goal = 60;
     run_frames(); assert(captures == 0 && histories == 0 && usable_rate == 0 && real_period == 1.0/30);
     assert(fabs(window_vote - 1.0/30) < 1e-9);  // Missing DLL retains ordinary presentation pacing.
