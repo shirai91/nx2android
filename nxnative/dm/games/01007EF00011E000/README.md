@@ -37,15 +37,15 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 The game runs at 30 fps on Switch.
 
-- Samsung Galaxy S25 Ultra: 60 fps in the open world, shrines and villages (frame time p50 16.7 ms).
-- AYN Odin 3: 60 fps in most areas (one run held 60 for 8 minutes). In the heaviest spots at 1920x1080 it switches between 60 and 30 and averages 42-48 fps.
+- Samsung Galaxy S25 Ultra: 60 fps in the open world and shrines. The busiest villages and heaviest spots drop to 30 fps once the phone warms up, and hold 60 while it is cool.
+- AYN Odin 3: 60 fps in most areas; one run held 60 for 8 minutes. Its fan keeps it at 60 longer than a phone. In the heaviest spots at 1920x1080 it switches between 60 and 30 and averages 42-48 fps.
 - Snapdragon 7s Gen 3 (Adreno 810): 20-26 fps in the open world, 60 in the menus. The GPU takes 33-34 ms a frame, just over the 33.3 ms that 30 fps allows.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy) | Adreno 830 | Turnip 26.2.3 (Stable Turnip v2) | 1.9.0 (v1114112) | `v0.4.0`, main after it | plays: 60 fps |
+| Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy) | Adreno 830 | Turnip 26.2.3 (Stable Turnip v2) | 1.9.0 (v1114112) | `v0.4.0`, main after it | plays: 60 fps, 30 in the busiest villages once warm |
 | AYN Odin 3 (Snapdragon 8 Elite) | Adreno 830 | Turnip 26.2.3 | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 60 fps, 42-48 in the heaviest spots |
 | Snapdragon 7s Gen 3 device | Adreno 810 | Turnip (Drnas-Turnip A810 S Ultimate v1.0, Mesa 26.3.0-devel) | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 20-26 fps in the open world |
 
