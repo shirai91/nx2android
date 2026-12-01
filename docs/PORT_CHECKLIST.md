@@ -6,7 +6,8 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**85 / 130 ported**
+**86 / 131 ported**
+**83 / 128 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -39,6 +40,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Divinity: Original Sin 2 - Definitive Edition · `010027400CDC6000`
 - [x] Donkey Kong Country Returns HD · `01009D901BC56000`
 - [ ] Donkey Kong Country: Tropical Freeze · `0100C1F0051B6000` · upstream profile
+- [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000`
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
 - [x] Fate/Samurai Remnant · `01003AE01AA76000` · experimental
