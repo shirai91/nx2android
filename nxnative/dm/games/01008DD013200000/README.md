@@ -54,10 +54,10 @@ Results: [the run](https://github.com/shirai91/nx2android/pull/518#issuecomment-
 
 - An arm64 device with BC texture support. The only device run used Turnip on Adreno 640; the system driver is untested for this game.
 - Starts docked, with the on-screen gamepad visible and rumble on (pause-menu defaults).
-- Until they are merged, a port needs these core fixes, each found with this game:
+- The game needed these core fixes, each found with it. All four are on main (#581 and #562 merged on their own, #585 and #590 came with this game's profile), so a port needs nothing extra:
   - #581: the shader split unpacks Unity bundles one node at a time (the 822 MB `data_1.unity3d` ran a 6 GB phone out of memory, even with `--jobs 1`);
   - #585: the shader translator no longer copies one expression into both operands of `x * x` (12 pixel shaders grew the translator without end);
-  - #562 (merged): the shader export writes the bundle in batches;
+  - #562: the shader export writes the bundle in batches;
   - #590: a copy of an NVN program finds its shader keys (without it the screen stays black, with 142 `[RED] shader ... is not in the bundle` lines).
 
 ## Quirks and known issues
