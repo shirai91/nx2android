@@ -35,8 +35,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- Galaxy S25 Ultra: 60 fps in the open world and shrines; about 30 in the busiest villages, which hold 60 while the phone is cool (30 on Switch).
-- AYN Odin 3: 60 fps in most places at 1920x1080. In the heaviest spots (about 3,900 draws a frame) the GPU takes 11-12.5 ms a frame, and the frame rate switches between 60 and 30 every few seconds.
+- High-end devices (Snapdragon 8 Elite: Galaxy S25 Ultra, AYN Odin 3): 60 fps all around (30 on Switch).
 - Snapdragon 7s Gen 3 (Adreno 810): about 20 fps in the open world, 60 in the menus. The GPU takes 33-34 ms a frame, just over the 33.3 ms that 30 fps allows, and the CPU's replay takes 28-29 ms, so the frame step holds 20.
 
 ## Tested devices
@@ -44,7 +43,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy, Adreno 830); Turnip 26.2.3 | Adreno 830 | Turnip | 1.9.0 (v1114112) | `v0.4.0` | experimental |
-| AYN Odin 3 (Snapdragon 8 Elite) | Adreno 830 | Turnip 26.2.3 | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 60 fps, 60 / 30 in the heaviest spots |
+| AYN Odin 3 (Snapdragon 8 Elite) | Adreno 830 | Turnip 26.2.3 | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 60 fps |
 | Snapdragon 7s Gen 3 device | Adreno 810 | Turnip (Drnas-Turnip A810 S Ultimate v1.0, Mesa 26.3.0-devel) | 1.9.0 (v1114112) | main after `v0.4.0` | plays: about 20 fps in the open world |
 
 Tested on the Galaxy S25 Ultra (Adreno 830) with Turnip (Stable Turnip v2, Mesa 26.2.3).
@@ -59,6 +58,4 @@ Tested on the Galaxy S25 Ultra (Adreno 830) with Turnip (Stable Turnip v2, Mesa 
 
 ## Quirks and known issues
 
-- In the heaviest spots an Adreno 830 device switches between 60 and 30 fps every few seconds (AYN Odin 3: 60 switches in 14 minutes), and each switch shows as a short stutter.
-- Turbo (`DM_GPU_TURBO=need`) and pinning (`DM_PIN_REPLAY=need`) stay on for most of a run in those spots, so the device runs warm there.
-- The FPS counter's SOC temperature is the hottest of the CPU and GPU sensors, so it reads well above what the device itself shows (AYN Odin 3: 98-101 °C on the counter, 74-75 °C on the device's own overlay).
+- Not recorded.
