@@ -89,8 +89,7 @@ static int g_vbound = 1;   // DM_VK_VBOUND (see vbuf_bound)
 // packaged uploads, the latter also apart), the copied pools' sync before it, shader modules, and the rest
 int g_prof_on; uint64_t g_prof_ns[8]; static uint64_t g_prof_t0, g_prof_pkg0, g_prof_npkg0, g_prof_pipes0;
 static int g_async_pipe = 1;   // DM_VK_ASYNC_PIPE (see async_pipe)
-static uint64_t g_sync_pipe_ns, g_sync_pipe_ns_used, g_sync_pipe_frame, g_sync_pipe_span_ns, g_sync_pipe_t0;   // DM_VK_SYNC_PIPE_SPAN_MS (0: the budget is per present), and the start of its window
-static uint64_t g_sync_pipe_ns, g_sync_pipe_ns_used, g_sync_pipe_frame;   // DM_VK_SYNC_PIPE_MS (0: no budget), and the replay thread's builds in present g_sync_pipe_frame (async_pipe)
+static uint64_t g_sync_pipe_ns, g_sync_pipe_ns_used, g_sync_pipe_frame, g_sync_pipe_span_ns, g_sync_pipe_t0;   // DM_VK_SYNC_PIPE_MS budget, the replay thread's builds in present g_sync_pipe_frame; DM_VK_SYNC_PIPE_SPAN_MS (0: per present) and its window start
 static int g_lin_back = 1;   // DM_VK_LIN_BACK (see lin_back)
 static int g_samp_snap = 1;   // DM_NVN_SAMP_SNAP=0 (live): samplers as registered now, not as the bind saw them (gfx_vk_tex.c vk_samp_at)
 static uint64_t g_x_flat[8]; static int g_x_flat_mode[8], g_x_nflat;   // DM_VK_X_FLAT_VS=<vertex shader key>[:mode][,...] (debugging; pipelines made after it is set): mode bits 1 solid magenta pixel shader, 2 no depth test, 4 no blending (7 when left out)
