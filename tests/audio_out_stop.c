@@ -23,7 +23,7 @@ uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
 // The isolated host has no main.c logging clock.
 double dm_log_elapsed(void) { return 0; }
 void hle_bind_system_event(void *event, int autoclear) { assert(event && autoclear); }
-void hle_signal_system_event(void *event) { dispatch_semaphore_signal(event); }
+int hle_signal_bound_system_event(void *event) { dispatch_semaphore_signal(event); return 1; }
 
 static int wait_release(dispatch_semaphore_t event, int ms) {
     return dispatch_semaphore_wait(event, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * 1000000)) == 0;
