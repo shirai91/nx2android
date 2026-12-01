@@ -18,6 +18,12 @@ HLE_FORCE("_ZNK2nn7friends12AsyncContext9GetResultEv", "async result always fail
 HLE_FORCE("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendEiiRKNS0_12FriendFilterE", "friend list is empty (cut)", Result, h_fr_GetFriendList, int *count, void *out, int off, int n, const void *filt) {
     (void)out; (void)off; (void)n; (void)filt; if (count) *count = 0; return RES_FAIL;
 }
+// The account-ID overload with a Uid (Dying Light: Platinum Edition 1.0.5, SDK 12: at boot, main+0x1e1ce94): the SDK's version connects to friend:u itself, which the host does
+// not serve (abort 0xe15). An empty list and success, as a console with no friends answers from its cache offline
+HLE_FORCE("_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEiiRKNS0_12FriendFilterE", "friend list (account IDs, given user) is empty (cut)", Result,
+          h_fr_GetFriendIds, int *count, void *out, const void *uid, int off, int n, const void *filt) {
+    (void)out; (void)uid; (void)off; (void)n; (void)filt; if (count) *count = 0; return RES_OK;
+}
 // Blocked users, SDK 4's overload without a Uid: an empty list and success. Dark Souls Remastered asks after the opening movie and turns a failure into an error for the error applet
 // (main+0x8ff9f0). The Uid overload below reports a failure, which DRAGON QUEST XI S takes as it is
 HLE_FORCE("_ZN2nn7friends18GetBlockedUserListEPiPNS_7account23NetworkServiceAccountIdEii", "blocked user list is empty (cut)", Result, h_fr_GetBlocked4, int *count, void *out, int off, int n) {
