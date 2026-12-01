@@ -162,6 +162,8 @@ def header(g):
     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tex_dyn_slots must be on or off: {tds}')
     ok = g.get('order_keep', 'off')   # Android: NVN barriers of only ORDER_PRIMITIVES / ORDER_FRAGMENTS(_TILED) keep the pass open unless the next draw needs them (android/gfx_vk_exec.c g_order_keep): on / off
     if ok not in ('on', 'off'): sys.exit(f'{g.id}: order_keep must be on or off: {ok}')
+    t2r = g.get('android_tbuf_2d_row', 'off')   # Android: a 2D texture bound in a texture buffer slot is read as its row 0 (gfx_vk_tex.c vk_tex_row_view): on / off
+    if t2r not in ('on', 'off'): sys.exit(f'{g.id}: android_tbuf_2d_row must be on or off: {t2r}')
     vcr = g.get('vconv_range', 'off')   # vertex attributes converted on the CPU only over the vertices each draw reads (nvn_mtl.m vc_draw_range): on / off
     if vcr not in ('on', 'off'): sys.exit(f'{g.id}: vconv_range must be on or off: {vcr}')
     svs = g.get('small_vpool_sparse', 'off')   # virtual pools no larger than the application pool get their own range and may become sparse at the first mapping (hle_nvn.c vpool_reserve): on / off
@@ -223,6 +225,7 @@ def header(g):
          f'#define DM_GAME_GPU_TICK_NUM {384 if gtr == "614.4" else 12}ull',   # counter ticks per 625 ns
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',
          f'#define DM_GAME_ORDER_KEEP {int(ok == "on")}',
+         f'#define DM_GAME_TBUF_2D_ROW {int(t2r == "on")}',
          *build_table_defines(g, q),   # fps_locks.tsv, ue_malloc.tsv: only when the profile has one
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
          '']
