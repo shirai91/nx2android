@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**86 / 131 ported**
+**87 / 132 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -136,6 +136,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
 - [ ] Xenoblade Chronicles 2 · `0100E95004038000` · upstream profile
 - [x] Xenoblade Chronicles 3 · `010074F013262000` · work in progress: some effects and models don't draw yet
+- [x] Xenoblade Chronicles X: Definitive Edition · `0100453019AA8000`
 - [x] Xenoblade Chronicles: Definitive Edition · `0100FF500E34A000` · 30 fps; boots rarely crash (1 in ~35), tested to Colony 9 with the pause menu and saving, later maps not tested yet
 - [ ] Yoshi's Crafted World · `01006000040C2000` · upstream profile
 - [x] Yu-Gi-Oh! Legacy of the Duelist : Link Evolution · `010022400BE5A000` · experimental · fixed 30 fps (the game is frame-bound), about 9% GPU on the Adreno 740

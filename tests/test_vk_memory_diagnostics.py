@@ -133,6 +133,7 @@ static void log_message(const char *fmt, ...) {
     snprintf(last, sizeof last, "%s", buf);
 }
 #define VKLOG(...) log_message(__VA_ARGS__)
+int64_t dm_alias_unmapped(uint64_t a, size_t n) { (void)a; (void)n; return 0; }   // hle_svc.c: these guest pages are all mapped (gfx_vk_core.c copy_guest)
 static void nvn_dirty_stats(uint64_t *f, uint64_t *p) { *f = 7; *p = 3; }
 static int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **out) {
     assert(d->format == AHARDWAREBUFFER_FORMAT_BLOB && d->width == 64);

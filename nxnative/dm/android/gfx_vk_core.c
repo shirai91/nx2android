@@ -626,10 +626,19 @@ static int zc_place(void *mem, size_t len, zcfill_t *f, int lazy, size_t *done) 
     if (lazy) return nvn_dirty_swap(mem, len, zc_fill, f, done);
     int rc = zc_fill(mem, len, 0, f); *done = rc ? 0 : len; return rc;
 }
+// Copies guest pages, leaving out the ones the game has unmapped: they carry nothing to carry over, and reading them faults (hle_svc.c dm_alias_unmapped)
+extern int64_t dm_alias_unmapped(uint64_t a, size_t n);
+static void copy_guest(uint8_t *dst, const uint8_t *src, uint64_t n) {
+    if (!dm_alias_unmapped((uint64_t)(uintptr_t)src, n)) { memcpy(dst, src, n); return; }
+    for (uint64_t o = 0; o < n; o += 0x1000) {
+        uint64_t k = n - o < 0x1000 ? n - o : 0x1000;
+        if (!dm_alias_unmapped((uint64_t)(uintptr_t)src + o, k)) memcpy(dst + o, src + o, k);
+    }
+}
 // Pages that were a hardware buffer's put back on anonymous memory with their contents, before the buffer is dropped (a lazy pool's swap that failed part way, or an import
 // that failed after the copy): left on the dropped buffer, they would stay pinned and, on a Retroid Pocket 5, uncached for the CPU while the game goes on using the memory
 static void copy_back(uint8_t *mem, uint64_t size) {   // no game write under it: a pool being made, or one the game has removed
-    uint8_t *save = malloc(size); if (save) memcpy(save, mem, size);
+    uint8_t *save = calloc(size, 1); if (save) copy_guest(save, mem, size);   // (calloc: a page left out reads zero back)
     mmap(mem, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (save) { memcpy(mem, save, size); free(save); }
 }
@@ -777,7 +786,7 @@ static void pool_copy_back(vkpool_t *p) {
         uint64_t n = e - a; int ok = 0;
         if (fd >= 0) {
             uint8_t *tmp = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, off);
-            if (tmp != MAP_FAILED) { memcpy(tmp, mem, n); munmap(tmp, n); ok = mmap(mem, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, off) == mem; }
+            if (tmp != MAP_FAILED) { copy_guest(tmp, mem, n); munmap(tmp, n); ok = mmap(mem, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, off) == mem; }
             if (own) close(fd);
             if (!ok) { static int said; if (!said++) VKLOG("[RED] memory pool %p +%#llx inside another pool: its pages could not go back to that pool's buffer (errno %d): anonymous memory, which the outer pool's next remap replaces", (void *)mem, (unsigned long long)n, errno); }
         }

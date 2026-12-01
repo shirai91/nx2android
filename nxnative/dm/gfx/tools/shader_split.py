@@ -54,6 +54,9 @@ GAME = _game.load()   # the current game profile (DM_GAME, required): source gro
 GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
 LOOSE_MONO = tuple(GAME.words('shader_loose_monolith', ''))   # extensions of loose Monolith files that carry HCPS shader archives (Xenoblade Chronicles: Definitive Edition: .wishp .wismt .wismda .wiefb .wimdo); empty: none are scanned
 OCTANE = GAME.get('shader_octane', 'off') == 'on'   # Octane zips are read (octane_members / octane_shaders; Toy Story 3 Complete Edition); off: such files go the way they always did
+STAGE5 = GAME.get('shader_stage5_compute', 'off')   # stage 5 of an SLCT program with no code-area header is read as compute (Xenoblade Chronicles X: Definitive Edition's sts.ard; Xenoblade Chronicles: Definitive Edition gets the same from shader_loose_monolith): on / off
+if STAGE5 not in ('on', 'off'): sys.exit(f'{GAME.id}: shader_stage5_compute must be on or off: {STAGE5}')
+STAGE5_CS = bool(LOOSE_MONO) or STAGE5 == 'on'
 # The sources are what the game files hold, with no profile switch: GLSLC outputs in main (glslc_shaders), the outputs the game compiles at run time when a capture is there (DM_GLSLC_CAPTURE,
 # hle_glslc.c), the shader code archives of Unreal paks once decoded on the Mac (uepak.py, DM_OODLE_JOB, hle_oodle.c); the NSP script decides from the files which of the last two to make
 
@@ -1171,14 +1174,25 @@ def trpfs_decoded(label, size):
     return out
 _TRPFS_DEC = {}
 
-MONO_ARD, ARH1, XBC1, HCPS = 'Monolith ard', b'arh1', b'xbc1', b'HCPS'
+MONO_ARD, ARH1, ARH2, XBC1, HCPS = 'Monolith ard', b'arh1', b'arh2', b'xbc1', b'HCPS'
 def arh_entries(path):
     """Monolith Soft's file archive, an index (.arh) beside the data (.ard) (Xenoblade Chronicles 3: bf3.arh / bf3.ard, 76,445 files in 9.7 GB; each DLC a bf3_dlcNN pair of its own), the format of
     Xenoblade 2's (XbTool's FileArchive): 'arh1', then u32 words: +8 node count, +0xc / +0x10 string table offset / length, +0x14 / +0x18 node table offset / length, +0x1c file table offset,
     +0x20 file count, +0x24 key ^ 0xf3f35353. The string and node tables are XORed word by word with the key. The paths are a trie in the node table ({i32 next, i32 prev}; a node with next < 0
     ends a path: -next is its suffix in the string table, followed by the file index), read back from each end node. The file table: 0x18-byte entries {u64 offset in the .ard, u32 stored length,
     u32 length, u32 type (0 stored, 2 an xbc1 container: 0x30-byte header, then the stream), u32 index}. → [(path, offset, stored length, length, type)], or None when path is no index"""
-    a = open(path, 'rb').read()
+    with open(path, 'rb') as f: a = f.read()
+    if a[:4] == ARH2:   # Xenoblade X: Definitive Edition (sts.arh, 104,824 members): 'arh2', u32 count / alignment, then {u64 hash, u32 disk size, u32 expanded size}
+        # from +0x10; offsets accumulate the disk sizes aligned to the index's alignment, and a disk size already includes any xbc1 wrapper (its stream is decoded by the scan)
+        if len(a) < 16: return None
+        count, align = struct.unpack_from('<2I', a, 4)
+        if not align or align & (align - 1) or count > (len(a) - 16) // 16: return None
+        out, off = [], 0
+        for i in range(count):
+            key, size, _ = struct.unpack_from('<Q2I', a, 16 + i * 16)
+            if size: out.append((f'/#{key:016x}', off, size, size, 0))
+            off += (size + align - 1) & -align
+        return out
     if a[:4] != ARH1: return None
     w = list(struct.unpack_from(f'<{len(a) // 4}I', a)); key = w[9] ^ 0xF3F35353
     for o, n in ((w[3], w[4]), (w[5], w[6])):
@@ -1257,7 +1271,7 @@ def slct_programs(s, xv4, xc, ctls, uc, label, strict):
         for si, co, cl, to, tl in (struct.unpack_from('<5I', nv, eo + 20 * i) for i in range(en)):
             if not cl: continue
             code, ctl = xv4[xc + co:xc + co + cl], ctls[uc + to:uc + to + tl]
-            st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code) if code[:4] == GFX_MAGIC else 'cs' if LOOSE_MONO and si == 5 else None   # stage 5 is compute: Xenoblade Chronicles: Definitive Edition's has no code header (shd_lgt / shd_post.wishp)
+            st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code) if code[:4] == GFX_MAGIC else 'cs' if STAGE5_CS and si == 5 else None   # stage 5 is compute, whose code may have no header (Xenoblade Chronicles X: Definitive Edition's sts.ard, Xenoblade Chronicles: Definitive Edition's loose shd_lgt / shd_post.wishp) for profiles that say so (shader_stage5_compute, or shader_loose_monolith); check() still matches the control's code length
             why = 'no code area header' if not st else check(label, st, ctl, code)
             if why and strict: red(f'{label} program {p} stage {si}: {why}')
             if why: return None
