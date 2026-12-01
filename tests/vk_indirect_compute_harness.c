@@ -31,6 +31,10 @@ static int g_x_tracepass = -1, g_sub_pass, g_prof_on, g_prereset = 1;
 static uint64_t g_prof_ns[8], g_fence;
 static long long g_td_off = -1;
 static struct { uint64_t dispatches; } g_vkst;
+enum { FB_MAX = 32 };
+typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
+static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3], g_coll_st = -1, g_fb_redirect;
+static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }
 static nvn_hmap g_cpipes = {.klen = 24};
 static pthread_mutex_t g_cpipe_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t tick(void) { return 0; }
