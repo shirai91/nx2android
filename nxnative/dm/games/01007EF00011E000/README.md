@@ -45,7 +45,7 @@ The game runs at 30 fps on Switch.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy, Adreno 830); Turnip 26.2.3 | Adreno 830 | Turnip | 1.9.0 (v1114112) | `v0.4.0` | plays: 60 fps |
+| Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy) | Adreno 830 | Turnip 26.2.3 (Stable Turnip v2) | 1.9.0 (v1114112) | `v0.4.0`, main after it | plays: 60 fps |
 | AYN Odin 3 (Snapdragon 8 Elite) | Adreno 830 | Turnip 26.2.3 | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 60 fps, 42-48 in the heaviest spots |
 | Snapdragon 7s Gen 3 device | Adreno 810 | Turnip (Drnas-Turnip A810 S Ultimate v1.0, Mesa 26.3.0-devel) | 1.9.0 (v1114112) | main after `v0.4.0` | plays: 20-26 fps in the open world |
 
