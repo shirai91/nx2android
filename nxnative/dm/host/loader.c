@@ -568,7 +568,9 @@ static uint8_t *slurp(const char *path, size_t *n) {
 
 // DM_CUTS_OFF=<word,...> (start-up): puts the original bytes back for the registered cuts (the module's <name>.cuts.tsv, patch_nso.py) whose reason contains one of the
 // words (case-insensitive), so a game-side patch set tagged in its reasons (the 20:9 patches say "ultrawide") can be switched off without porting again. Only a cut whose
-// new bytes are still in place is reverted; a patch that rewrote the same site is left as it is
+// new bytes are still in place is reverted; a patch that rewrote the same site is left as it is.
+// Limit: the rewriter ran over the new bytes, not the original ones, so this only suits cuts whose original bytes are plain instructions (mov, ldp, cmp, ldrh, movk ...) or data;
+// an original the rewriter would have changed (svc, system register reads ...) would run untranslated. Check that when you tag a patch set for this key
 static int cut_word(const char *why, const char *list) {
     for (const char *q = list; *q;) {
         const char *e = strchr(q, ','); size_t n = e ? (size_t)(e - q) : strlen(q);
@@ -591,7 +593,7 @@ static void revert_cuts(module_t *m, const char *dir) {
         char *sp = NULL, *off = strtok_r(line, "\t", &sp), *ob = strtok_r(NULL, "\t", &sp), *nb = strtok_r(NULL, "\t", &sp), *why = strtok_r(NULL, "\r\n", &sp);
         if (!off || !ob || !nb || !why || !cut_word(why, words)) continue;
         size_t n = strlen(ob) / 2; uint64_t o = strtoull(off, NULL, 16); uint8_t a[64], b[64];
-        if (!n || n > sizeof a || strlen(nb) != 2 * n || o + n > m->size || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
+        if (!n || n > sizeof a || strlen(nb) != 2 * n || o > m->size || n > m->size - o || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
         memcpy(m->base + o, a, n); done++;
     }
     fclose(f); LOG("%s: DM_CUTS_OFF=%s: %d cut(s) reverted%s", m->name, words, done, kept ? " (some kept: see [RED])" : "");
