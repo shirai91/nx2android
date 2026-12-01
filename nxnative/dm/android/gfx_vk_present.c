@@ -1621,9 +1621,9 @@ static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint6
 }
 
 // Both regular presents and pause-menu redraws observe DLL availability and menu changes.
-static int poll_framegen(void) {
+static int poll_framegen(uint64_t now_ns) {
     static int was_uncapped;
-    int changed = vk_lsfg_poll(mono_ns());
+    int changed = vk_lsfg_poll(now_ns);
     int uncapped = dm_framegen_enabled() && dm_framegen_target() == 0;
     if (uncapped != was_uncapped) {
         dm_framegen_window_mode(uncapped);
@@ -1638,7 +1638,8 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
     int dm_opmode(void);
     int docked = dm_opmode();
     int movie = dm_fps_state && __atomic_load_n((uint32_t *)(dm_fps_state + 4), __ATOMIC_RELAXED);
-    if (poll_framegen()) g_fg_sample_ns = 0;
+    uint64_t poll_ns = mono_ns();
+    if (poll_framegen(poll_ns)) g_fg_sample_ns = 0;
     const char *pace = getenv("DM_VK_PACE"); g_pace_on = !(pace && !atoi(pace));
     int enabled = dm_framegen_enabled(), goal = enabled ? dm_framegen_target() : 0;
     int held = dm_game_held() || dm_menu_state() >= 0;
@@ -1656,7 +1657,8 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
         retry_at = 0;
         setup_errors = 0;
     }
-    int eligible = wants_fg && refresh_ns && ticket >= retry_at;
+    int retry_pending = vk_lsfg_retry_pending(poll_ns);
+    int eligible = wants_fg && refresh_ns && ticket >= retry_at && !retry_pending;
     // A title with a patched frame step manages its own game clock in whole
     // guest vsyncs. Pace the display and interpolate its frames as they arrive.
     dm_perf_framegen_rate(eligible && goal && !dm_fps_state ? output_fps : 0);
@@ -1674,6 +1676,7 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
     if (!g_pace_on) outcome = FG_PACE_OFF;
     else if (movie) outcome = FG_MOVIE;
     else if (held) outcome = FG_HELD;
+    else if (retry_pending) outcome = FG_SETUP_FAILED;
     else if (!refresh_ns) outcome = FG_NO_REFRESH;
     else if (docked != was_docked) outcome = FG_MODE_CHANGE;
     else if (queued) outcome = FG_QUEUED;
@@ -1702,8 +1705,10 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
             outcome = FG_PRESENT_FAILED;
     } else if (result == PRESENT_SETUP_FAILED) {
         outcome = FG_SETUP_FAILED;
-        if (!dm_framegen_enabled()) dm_perf_framegen_rate(0);
-        if (++setup_errors >= 8 && output_fps) {
+        if (!dm_framegen_enabled() || vk_lsfg_retry_pending(poll_ns)) {
+            setup_errors = 0;
+            dm_perf_framegen_rate(0);
+        } else if (++setup_errors >= 8 && output_fps) {
             retry_at = ticket + 120;
             setup_errors = 0;
             dm_perf_framegen_rate(0);
@@ -1750,7 +1755,7 @@ static void *present_thread(void *arg) {
             pthread_mutex_unlock(&g_pq_mu);
             if (last.im) {
                 pthread_mutex_lock(&g_present_mu);
-                poll_framegen();
+                poll_framegen(mono_ns());
                 if (dm_game_held() || !dm_framegen_enabled()) {
                     g_fg_cadence = (framegen_cadence){0};
                     g_fg_sample_ns = 0;

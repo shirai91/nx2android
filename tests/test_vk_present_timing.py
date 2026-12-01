@@ -112,7 +112,8 @@ static int dm_framegen_target(void) { return goal; }
 static void dm_perf_framegen_rate(int fps) { usable_rate = fps; }
 static int dm_game_held(void) { return held; }
 static int dm_menu_state(void) { return menu; }
-static int window_uncapped, window_mode_changes;
+static int window_uncapped, window_mode_changes, retry_pending;
+static int vk_lsfg_retry_pending(uint64_t now) { (void)now; return retry_pending; }
 static void dm_framegen_window_mode(int on) { window_uncapped = on; window_mode_changes++; }
 static int vk_lsfg_poll(uint64_t n) { (void)n; return 0; }
 static int dm_pacing_window_game_rate(void) { return 0; }
@@ -128,6 +129,7 @@ static enum present_result present_window(vkimg_t *im, const int c[4], double p,
     if (m == PRESENT_REAL) real_period = p;
     if ((m == PRESENT_CAPTURE || m == PRESENT_HISTORY) && fail_setup) {
         if (fail_setup == 2) available = 0;
+        if (fail_setup == 3) retry_pending = 1;
         return PRESENT_SETUP_FAILED;
     }
     if (m == PRESENT_CAPTURE) { captures++; return PRESENT_GENERATED; }
@@ -141,11 +143,11 @@ static void run_frames(void) {
     for (int i = 1; i <= 8; ++i) present_game_frame(NULL, NULL, 1.0/30, i, 1000000000ull + i * 33333333ull, 0);
 }
 int main(void) {
-    goal = 0; poll_framegen(); assert(window_mode_changes == 0);
-    available = 1; poll_framegen(); poll_framegen(); assert(window_uncapped && window_mode_changes == 1);
-    goal = 60; poll_framegen(); assert(!window_uncapped && window_mode_changes == 2);
-    goal = 0; poll_framegen(); g_set_framegen = 0; poll_framegen(); assert(!window_uncapped);
-    g_set_framegen = 1; poll_framegen(); available = 0; poll_framegen(); assert(!window_uncapped);
+    goal = 0; poll_framegen(mono_ns()); assert(window_mode_changes == 0);
+    available = 1; poll_framegen(mono_ns()); poll_framegen(mono_ns()); assert(window_uncapped && window_mode_changes == 1);
+    goal = 60; poll_framegen(mono_ns()); assert(!window_uncapped && window_mode_changes == 2);
+    goal = 0; poll_framegen(mono_ns()); g_set_framegen = 0; poll_framegen(mono_ns()); assert(!window_uncapped);
+    g_set_framegen = 1; poll_framegen(mono_ns()); available = 0; poll_framegen(mono_ns()); assert(!window_uncapped);
     V.has_dtiming = 1; goal = 60;
     run_frames(); assert(captures == 0 && histories == 0 && usable_rate == 0 && real_period == 1.0/30);
     assert(fabs(window_vote - 1.0/30) < 1e-9);  // Missing DLL retains ordinary presentation pacing.
@@ -171,6 +173,9 @@ int main(void) {
     menu = -1; pace_setting = "0"; run_frames(); assert(captures == 0);
     assert(!refresh_queries);
     pace_setting = NULL; run_frames(); assert(captures > 0 && refresh_queries > 0);
+    retry_pending = 1; run_frames(); assert(captures == 0 && real_period == 1.0/30 && usable_rate == 0);
+    assert(last_outcome == FG_SETUP_FAILED);
+    retry_pending = 0; run_frames(); assert(captures > 0 && captures == followups);
     int previous = captures;
     int previous_forgets = forgets;
     present_game_frame(NULL, NULL, 1.0/30, 9, 1300000000ull, 1); assert(captures == previous);
@@ -198,7 +203,10 @@ int main(void) {
     for (int i = 1; i <= 12; ++i) present_game_frame(NULL, NULL, 1.0/40, i, 4000000000ull + i * 25000000ull, 0);
     assert(usable_rate == 0 && captures == 4 && followups == 4 && histories == 4);
     dm_fps_state = NULL;
-    fail_setup = 1; goal = 60; platform_refresh = 16666667;
+    goal = 60; platform_refresh = 16666667;
+    fail_setup = 3; run_frames(); assert(retry_pending && available && usable_rate == 0);
+    retry_pending = 0; fail_setup = 0; run_frames(); assert(captures > 0 && usable_rate == 60);
+    fail_setup = 1;
     for (int i = 1; i <= 12; ++i) present_game_frame(NULL, NULL, 1.0/30, i, 5000000000ull + i * 33333334ull, 0);
     assert(last_outcome == FG_SETUP_FAILED && usable_rate == 0);
     fail_setup = 0; g_set_framegen = 0; run_frames();

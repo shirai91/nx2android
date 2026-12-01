@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 
 enum {
     LEVELS = 7, HISTORY = 3, PLANS = 2 * HISTORY, MAX_BINDINGS = 12,
@@ -67,6 +68,15 @@ static struct {
     lsfg_job jobs[PLANS][MAX_JOBS];   // two color frames and three feature history slots
     int initialized, ready;
 } fg;
+
+// Only the present thread builds resources. The menu still sees a compatible DLL during backoff.
+static uint64_t retry_at_ns;
+static unsigned retry_seconds;
+int vk_lsfg_retry_pending(uint64_t now_ns) { return now_ns < retry_at_ns; }
+static void reset_build_retry(void) {
+    retry_at_ns = 0;
+    retry_seconds = 0;
+}
 
 static _Atomic int available;
 static struct stat observed_file;
@@ -233,6 +243,7 @@ int vk_lsfg_poll(uint64_t now_ns) {
     }
     int valid = 0;
     ++file_epoch;
+    reset_build_retry();
     if (programs.epoch && !wait_queue()) {
         vk_lsfg_destroy();
         destroy_programs();
@@ -637,14 +648,39 @@ static VkResult wait_queue(void) {
     return result;
 }
 
+static int build_failed(const char *stage, VkExtent2D size, VkResult result) {
+    switch (result) {
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+    case VK_ERROR_OUT_OF_POOL_MEMORY:
+    case VK_ERROR_FRAGMENTED_POOL:
+    case VK_ERROR_FRAGMENTATION:
+    case VK_ERROR_TOO_MANY_OBJECTS: {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        retry_seconds = retry_seconds ? retry_seconds * 2 : 1;
+        if (retry_seconds > 10) retry_seconds = 10;
+        retry_at_ns = ((uint64_t)t.tv_sec + retry_seconds) * 1000000000ull + t.tv_nsec;
+        VKLOG("[RED] Lossless Scaling %s failed at %ux%u (%d); retry in %u s",
+              stage, size.width, size.height, result, retry_seconds);
+        break;
+    }
+    default:
+        VKLOG("[RED] Lossless Scaling %s failed at %ux%u (%d); frame generation unavailable",
+              stage, size.width, size.height, result);
+        atomic_store(&available, 0);
+    }
+    return 0;
+}
+
 int vk_lsfg_prepare(VkExtent2D size, const VkOffset3D offsets[2]) {
     if (!vk_lsfg_available() || size.width < 256 || size.height < 256) return 0;
-    if (fg.epoch == file_epoch && fg.size.width == size.width && fg.size.height == size.height) {
+    if (fg.ready && fg.epoch == file_epoch && fg.size.width == size.width && fg.size.height == size.height) {
         if (memcmp(fg.offsets, offsets, sizeof fg.offsets)) {
             vk_lsfg_forget();
             memcpy(fg.offsets, offsets, sizeof fg.offsets);
         }
-        return fg.ready;
+        return 1;
     }
     if (fg.ready) {
         if (wait_queue()) return 0;
@@ -653,29 +689,20 @@ int vk_lsfg_prepare(VkExtent2D size, const VkOffset3D offsets[2]) {
     if (programs.epoch != file_epoch) {
         destroy_programs();
         VkResult result = create_programs();
-        if (result) {
-            VKLOG("[RED] Lossless Scaling pipelines failed (%d); frame generation unavailable", result);
-            atomic_store(&available, 0);
-            return 0;
-        }
+        if (result) return build_failed("pipelines", size, result);
     }
     fg.size = size;
     VkResult result = create_graph();
     if (result) {
-        VKLOG("[RED] Lossless Scaling resources failed at %ux%u (%d); frame generation unavailable",
-              size.width, size.height, result);
         vk_lsfg_destroy();
+        return build_failed("resources", size, result);
     }
-    fg.size = size;
     fg.epoch = file_epoch;
     memcpy(fg.offsets, offsets, sizeof fg.offsets);
-    fg.ready = result == VK_SUCCESS;
-    if (fg.ready) {
-        VKLOG("Lossless Scaling frame generation: %ux%u, LSFG 3.1 Performance", size.width, size.height);
-    } else {
-        atomic_store(&available, 0);
-    }
-    return fg.ready;
+    fg.ready = 1;
+    reset_build_retry();
+    VKLOG("Lossless Scaling frame generation: %ux%u, LSFG 3.1 Performance", size.width, size.height);
+    return 1;
 }
 
 int vk_lsfg_has_history(void) { return fg.history >= HISTORY - 1; }
