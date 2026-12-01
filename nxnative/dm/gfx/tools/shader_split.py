@@ -1317,11 +1317,12 @@ def ue_legacy_jobs(files, parts=64):
     """Legacy Unreal paks (version 4, DRAGON QUEST XI S: pakchunk0-Switch.pak and pakchunk1-Switch.pak, 13.8 GB, and the update's *_0_P.pak): the engine mounts them all as one view, and a patch pak
     (name ending in _P.pak) wins over the others for the same path. Version 8 reads only shader archives (Unreal 4.22, Minecraft Dungeons) and orders patches by the numeric suffix before _P.
     → ([(pak path, rel, (UE_LEGACY, names)), …] in about equal raw sizes, the pak paths taken)"""
+    inline = uepak.inline_set(p for p, _ in files if p.endswith('.pak'))   # inline version 11 paks, decided for the whole RomFS (uepak.inline_set: ASTRONEER)
     def pak_priority(p, rel):
         try:
             with open(p, 'rb') as f: version = uepak.pak_version(f)
         except (OSError, ValueError, struct.error): return None
-        if version not in uepak.LEGACY and not (version == 11 and uepak.inline_pak(p)): return None   # an inline version 11 pak too (uepak.inline_pak: ASTRONEER)
+        if version not in uepak.LEGACY and p not in inline: return None
         if not rel.endswith('_P.pak'): return 0
         patch = re.search(r'_([0-9]+)_P\.pak$', posixpath.basename(rel)) if version == 8 else None
         return int(patch[1]) + 1 if patch else 1
@@ -1403,17 +1404,18 @@ def ue_inline_shaders(d, label, out):
         try: s = z.decompress(d[i:i + n])
         except zlib.error: continue
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
+    import lz4.block   # (requirements.txt; imported here, not under the decode's except, so a missing module stops the split instead of skipping every LZ4 record)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
         if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
-        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_pak): the record's first bytes are the block's first literals, after its token and, when there are 15 or more
+        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_set): the record's first bytes are the block's first literals, after its token and, when there are 15 or more
         # of them, the literal length's extra bytes (73 for 7; ff 03 for 18), and the block's i32 length is in front of the token. 1,530 of 1,530 in the global shader cache and
         # 47,720 in the materials' .uexp decoded this way, none left over
         for k in range(1, 7):
             j = i - k; n = int.from_bytes(d[j - 4:j], 'little') if j >= 4 else 0
             if not 8 <= n <= len(d) - j: continue
-            try: import lz4.block; s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
-            except Exception: continue
+            try: s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
+            except (lz4.block.LZ4BlockError, ValueError): continue
             if uepak.lslg(s): take(s, j); break
 
 def ue_modern_pack(path):
@@ -1928,7 +1930,7 @@ def scan_file(args):
     stem, ext = os.path.splitext(path)
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
-    if not (len(args) > 2 and args[2][0] == UE_LEGACY) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_pak) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
+    if not (len(args) > 2 and args[2][0] == UE_LEGACY) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_set) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
         print(f'skipped {rel}: {os.path.getsize(path):,} bytes, an Unreal modern pak or an IoStore container (the shaders are in the shader code archives)', flush=True)
         return rel, {}, set(), {}
     found = []; trees = {}
