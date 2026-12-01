@@ -101,6 +101,7 @@ typedef struct { uint32_t width, height, layers, format; uint64_t usage; uint32_
 #define AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN 3
 #define AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN 48
 #define AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER 16777216
+static uint64_t zc_cpu_usage(void) { return AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN; }   // outside the copied range; the usage without zc_uncached
 #define POOL_USAGE VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
 typedef struct { VkBuffer buf; VkDeviceMemory mem; AHardwareBuffer *ahb; int zero_copy; uint64_t boff; void *slab; uint32_t slot; uint64_t left; } vkpool_t;
 static struct { VkDevice dev; } V;
