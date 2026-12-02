@@ -271,6 +271,12 @@ static int prepare_draw(int prim, int indexed) {
     #define SRC1F(x) ((x) >= 0x10 && (x) <= 0x13)
     k.dual = (k.blend_en & 1) && S.sh[1] && !k.raster_discard && (SRC1F(k.bl[0].src) || SRC1F(k.bl[0].dst) || SRC1F(k.bl[0].srca) || SRC1F(k.bl[0].dsta));
     #undef SRC1F
+    // NVN's alpha test (nvnColorStateSetAlphaTest, nvnCommandBufferSetAlphaRef) discards fragments whose output-0 alpha fails the comparison; Vulkan has none, so the
+    // pipeline takes the fragment shader's alpha-test variant (gfx_vk_shader.c spv_alpha_test). Game profiles turn it on: Astral Chain's motorcycle-chase blood
+    // (fragment shader 43e890bdd1ef464b) writes alpha 0 or 1 and relies on the test, without it the alpha-0 pixels drew as long black streaks
+    { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_ALPHA_TEST"); on = e && atoi(e) != 0; }
+      uint32_t f = S.color.alpha_func; float r = S.aref;
+      if (on && S.sh[1] && !k.raster_discard && f >= 1 && f <= 7) { k.atest = f; memcpy(&k.aref, &r, 4); } }
     k.clip_neg1 = !g_depth_zero;
     // layout and pipeline
     VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
@@ -343,7 +349,19 @@ static int prepare_draw(int prim, int indexed) {
         uint64_t vlookup = b < 16 && S.vbuf[b].size && nvn_sparse_address_pool(S.vbuf[b].address, 1) ? S.vbuf[b].size : 1;
         if (b == 16) { buf = vk_default_attribute_buffer(); off = 0; }
         else if (!vk_buf_at(S.vbuf[b].address, vlookup, &buf, &off)) { buf = vk_zero_buffer(); off = 0; VKRED_ONCE(51, "vertex buffer outside the memory pools"); }
-        else if (S.vbuf[b].size) { vkpool_t *vp = vk_pool_of(S.vbuf[b].address, 1); if (vp && S.vbuf[b].address + S.vbuf[b].size > vp->hi && vp->hi < vp->end) vk_cross(2, S.vbuf[b].address, S.vbuf[b].size, vp); }
+        else if (S.vbuf[b].size) { vkpool_t *vp = vk_pool_of(S.vbuf[b].address, 1); if (vp && S.vbuf[b].address + S.vbuf[b].size > vp->hi && vp->hi < vp->end) { vk_cross(2, S.vbuf[b].address, S.vbuf[b].size, vp);
+            // DM_VK_VB_CROSS_COPY=1 (start-up, set by a game profile): such a range is bound from a copy of the whole range out of CPU memory, once per submission and
+            // after each deferred update (as a constant buffer across a chunk's end). Astral Chain: after the first mission's cutscenes the floor's 4.6 MB vertex range
+            // crossed the first 256 MB chunk's end of a 499 MB pool, and the floor was missing from every pass. A range the GPU writes earlier in the same submission
+            // would be bound with the CPU's older bytes, so it is off by default
+            static int vcc = -1; if (vcc < 0) { const char *e = getenv("DM_VK_VB_CROSS_COPY"); vcc = e && atoi(e) != 0; }
+            if (vcc && S.vbuf[b].address + S.vbuf[b].size <= vp->end) {
+                static struct { uint64_t a, n, ep, gen; VkBuffer b; VkDeviceSize o; } vc[8]; unsigned ck = (unsigned)(S.vbuf[b].address >> 8) % 8;
+                if (vc[ck].a != S.vbuf[b].address || vc[ck].n != S.vbuf[b].size || vc[ck].ep != g_set_epoch || vc[ck].gen != g_ubd_gen) {
+                    uint8_t *d = vk_scratch(S.vbuf[b].size, 16, &buf, &off); vk_ubd_read(S.vbuf[b].address, S.vbuf[b].size, d);
+                    vc[ck].a = S.vbuf[b].address; vc[ck].n = S.vbuf[b].size; vc[ck].ep = g_set_epoch; vc[ck].gen = g_ubd_gen; vc[ck].b = buf; vc[ck].o = off;
+                } else { buf = vc[ck].b; off = vc[ck].o; }
+            } } }
         if (g_var_now == 5) { buf = vk_zero_buffer(); off = 0; }
         if (!(dbg_draw() & 2) && b < 17) { int fresh = bc_fresh(); if (fresh || g_bc.vb[b] != buf || g_bc.vo[b] != off) { vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
     }

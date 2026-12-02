@@ -1,0 +1,50 @@
+<!-- game facts: made by docs/gen_tables.py from android.tsv; edit android.tsv, not this block -->
+# ASTRAL CHAIN
+
+![ASTRAL CHAIN](../../../../docs/images/astral-chain.jpg)
+
+| | |
+|---|---|
+| Status | **experimental** |
+| Title ID | `01007300020FA000` |
+| Tested with nx2android | `v0.5.0` |
+| Tested build and device | 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip) |
+| App package | `org.nx2a.astralchain` |
+| Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
+
+The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
+
+| Row | What it does |
+|---|---|
+| `overlay=0` | pause menu default on first launch: on-screen gamepad shown (1) or hidden (0) |
+| `pacing game` | frame pacing preset: DM_FPS_TARGET=0, DM_ADAPTIVE_FPS=0 |
+| `DM_VK_CUBE_ATT_1LAYER=1` | 1 = a cube render target is drawn through its first face only, not all six layers |
+| `DM_VK_VB_CROSS_COPY=1` | 1 = a vertex buffer range across a memory pool chunk's end is bound from a copy, once per submission |
+| `DM_VK_ALPHA_TEST=1` | 1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded |
+
+Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
+<!-- end of the game facts -->
+
+## Game version
+
+- Update 1.0.1. Other updates are not tested.
+
+## Frame rate
+
+- 30 fps (as on Switch).
+- On the AYN Odin 2 it holds 30 in the first mission's battles and cutscenes. GPU time is 25 to 27 ms a frame at 1600x900 (docked), with spikes to 29 ms, under the 33 ms a frame at 30 fps allows.
+
+## Tested devices
+
+| Device | GPU | Vulkan driver | Game version | nx2android | Result |
+|---|---|---|---|---|---|
+| AYN Odin 2 (Android 13) | Adreno 740 | Turnip (KIMCHI turnip v26.0.0_R8, Mesa 26.0.0-devel; packed by default) | 1.0.1 | `v0.5.0` | plays: the opening, the first mission's dialogue, cutscenes and battles |
+
+## Options
+
+- The profile packs Turnip by default (`vulkan_driver turnip`; tested with KIMCHI turnip v26.0.0_R8). `--vulkan-driver system` keeps the device's own Qualcomm driver, which was not tested.
+- Keep the profile's env rows. Without them the game loses the GPU in the first mission, the floor is missing after its cutscenes, and black streaks cover the truck "Shoot" section (see the comment header of [`android.tsv`](android.tsv)).
+
+## Quirks and known issues
+
+- None known.

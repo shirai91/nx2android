@@ -1,0 +1,25 @@
+# Astral Chain on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Update 1.0.1 (v65536), SDK 6.4.0, NVN. The game paces itself at 30 fps; a 60 pin leaves it at 30.
+# 2026-12-02: AYN Odin 2, Adreno 740, Android 13, Turnip (KIMCHI turnip v26.0.0_R8: Mesa 26.0.0-devel, packed with --vulkan-driver). 30 fps, as on the Switch.
+# GPU time at 1600x900 (docked) is 25-27 ms a frame (spikes to 29 ms) at the 680 MHz maximum clock, so 30 holds with about 6 ms to spare. Tried for
+# speed without a gain: DM_VK_FDZ=0 and TU_DEBUG=sysmem (both 25-27 ms). Not needed: DM_DYN_SCALE (lower render size), handheld mode (720p), DM_GPU_TURBO.
+status	experimental
+package	org.nx2a.astralchain
+orientation	landscape
+pacing	game
+vulkan_driver	turnip
+tested	1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip)
+readme_image	docs/images/astral-chain.jpg
+readme_tag	v0.5.0
+setting	overlay=0
+# DM_VK_CUBE_ATT_1LAYER=1: the reflection pass after the opening (passes 17-28 of a frame) draws into 128x128 cube colour and depth targets bound with all six
+# layers, but its vertex shaders write no Layer, so only the first face is drawn. On turnip the six-layer framebuffer ended in a CCU write page fault and
+# VK_ERROR_DEVICE_LOST a few dialogue lines into the first mission. A one-layer view of the first face draws the same pixels.
+env	DM_VK_CUBE_ATT_1LAYER=1
+# DM_VK_VB_CROSS_COPY=1: after the first mission's cutscenes the floor was not drawn (missing from the depth pass and every colour pass). Its vertices sit in
+# a 499 MB memory pool; with 256 MB chunks one 4.6 MB vertex range crosses the first chunk's end, and the GPU read zeros past it. Such a range is now bound from
+# a copy. (DM_VK_ZC_CHUNK_MB=512 would keep that pool in one buffer, but the Odin 2's gralloc aborts the process on a 512 MB hardware buffer.)
+env	DM_VK_VB_CROSS_COPY=1
+# DM_VK_ALPHA_TEST=1: the motorcycle-chase truck "Shoot" section draws blood with fragment shader 43e890bdd1ef464b, which writes alpha 0 or 1 and relies on
+# NVN's alpha test (SetAlphaRef 0) to drop the alpha-0 pixels. Vulkan has no alpha test; without it those pixels drew as long black streaks over the scene.
+env	DM_VK_ALPHA_TEST=1
