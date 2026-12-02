@@ -56,7 +56,7 @@ A game that is not in this list is not supported yet. The games we look at next,
 3. **Port** tab: choose the folder with the game's NSP, XCI, NSZ or XCZ files (base game, update, DLC) and click **Port**.
 4. Tick **Install on the device when done** with the device plugged in and USB debugging on, or copy the APK and the data folder yourself.
 
-Pokémon Legends: Arceus and Pokémon Legends: Z-A keep their shaders in Oodle-compressed archives, which the port decodes with the game's own decoder. On a Mac with Apple silicon the port runs that decoder in the Mac host it builds itself, so nothing has to be plugged in; on Windows and Linux the decoder runs on the Android device: have platform-tools (adb) from step 2, and plug in the device with USB debugging on before you click **Port**.
+Pokémon Legends: Arceus and Pokémon Legends: Z-A keep their shaders in Oodle-compressed archives, which the port decodes with the game's own decoder. On a Mac with Apple silicon and the Xcode command-line tools the port runs that decoder in the Mac host it builds itself, so nothing has to be plugged in; on Windows, on Linux, and on a Mac without them the decoder runs on the Android device: have platform-tools (adb) from step 2, and plug in the device with USB debugging on before you click **Port**.
 
 A game played by touch: tick **Touch game** on the Port tab (`--touch`). The on-screen gamepad then starts hidden and every touch but one on the menu button goes to the game; the pause menu shows the gamepad again.
 

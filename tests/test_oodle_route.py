@@ -1,5 +1,6 @@
-"""Where a Game Freak Oodle title's decoder runs (pipeline.check_graphics): the Mac host on macOS, which runs the game's own arm64 OodleLZ_Decompress natively and needs no
-device, and the Android device everywhere else. The split's own Mac-host path (pipeline.mac_oodle) is exercised by a port; this covers the choice and its adb requirement."""
+"""Where a Game Freak Oodle title's decoder runs (pipeline.check_graphics): the Mac host on a Mac that can build it (Apple silicon and the Xcode command-line tools), which
+runs the game's own arm64 OodleLZ_Decompress natively and needs no device, and the Android device everywhere else. The split's own Mac-host path (pipeline.mac_oodle) is
+exercised by a port; this covers the choice, its fallback and the adb requirement."""
 import sys
 import tempfile
 import unittest
@@ -35,15 +36,29 @@ class OodleRoute(unittest.TestCase):
             patch.object(target, value, return_value=self.src if value == 'build_sources' else None).start()
         self.addCleanup(patch.stopall)
 
-    def test_macos_decodes_in_the_mac_host_and_needs_no_device(self):
-        with patch.object(pipeline.sys, 'platform', 'darwin'):
+    def check(self, platform, apple_silicon, xcrun):
+        with patch.object(pipeline.sys, 'platform', platform), \
+             patch.object(pipeline.nsp, 'apple_silicon', return_value=apple_silicon), \
+             patch.object(pipeline.shutil, 'which', return_value=xcrun):
             self.port.check_graphics()
+
+    def test_macos_decodes_in_the_mac_host_and_needs_no_device(self):
+        self.check('darwin', True, '/usr/bin/xcrun')
         self.assertTrue(self.port.oodle_mac)
 
+    def test_an_intel_mac_falls_back_to_the_device(self):
+        with self.assertRaisesRegex(pipeline.BuildError, 'needs adb'):
+            self.check('darwin', False, '/usr/bin/xcrun')
+        self.assertFalse(self.port.oodle_mac)
+
+    def test_a_mac_without_the_xcode_tools_falls_back_to_the_device(self):
+        with self.assertRaisesRegex(pipeline.BuildError, 'needs adb'):
+            self.check('darwin', True, None)
+        self.assertFalse(self.port.oodle_mac)
+
     def test_other_platforms_need_the_device(self):
-        with patch.object(pipeline.sys, 'platform', 'win32'):
-            with self.assertRaisesRegex(pipeline.BuildError, 'needs adb'):
-                self.port.check_graphics()
+        with self.assertRaisesRegex(pipeline.BuildError, 'needs adb'):
+            self.check('win32', False, None)
         self.assertFalse(self.port.oodle_mac)
 
 
