@@ -21,13 +21,14 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 60 fps (30 on Switch): the field's 30 cap is Unity's `Application.targetFrameRate`, raised by this profile's `fps_locks.tsv` row for main `38f59cbd…` (the same accessors and the same global as Brilliant Diamond's row); the game was played through at 60 fps, frame work p50 10.4 ms in the field.
+- 60 fps (30 on Switch): the field's 30 cap is Unity's `Application.targetFrameRate`, raised by this profile's `fps_locks.tsv` row for main `38f59cbd…` (the same accessors and the same global as Brilliant Diamond's row).
+- What was measured: the playthrough was made before that row existed, so its field kept the 30 cap — the story was played to the end with the field at 30 (frame work p50 10.4 ms, 0 of 64 frames late). With the row, the field at Jubilife City's street runs at 60 fps: frame work p50 10.6–11.3 ms, 0–1 of 64 frames late.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| 2410DPN6CC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | Qualcomm | 1.3.0 (v393216) | `v0.4.0` | played through the story to the end, in Chinese; 60 fps with the field cap lifted, 0 of 64 frames late |
+| 2410DPN6CC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | Qualcomm | 1.3.0 (v393216) | `v0.4.0` | played through the story to the end, in Chinese (the field at 30: the row came after); with the row, the field at Jubilife City at 60 fps, 0–1 of 64 frames late |
 
 ## Options
 
