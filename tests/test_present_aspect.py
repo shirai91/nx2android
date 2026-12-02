@@ -14,9 +14,9 @@ DM = Path(__file__).resolve().parents[1] / 'nxnative/dm/android'
 
 class PresentAspect(unittest.TestCase):
     def test_fit_fill_and_source_crop(self):
-        source = (DM / 'gfx_vk_present.c').read_text()
+        source = (DM / 'gfx_vk_present.c').read_text(encoding='utf-8')
         geometry = csrc.between(source, '    static double aspect;', '    if (im->layout')
-        front = (DM / 'front_android.c').read_text()
+        front = (DM / 'front_android.c').read_text(encoding='utf-8')
         code = r'''
 #include <assert.h>
 #include <math.h>
