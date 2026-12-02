@@ -26,6 +26,7 @@ class DescriptorCapacity(unittest.TestCase):
         source = csrc.unit((ROOT / 'nxnative/dm/android/gfx_vk_exec.c'))
         header = (ROOT / 'nxnative/dm/android/gfx_vk.h').read_text(encoding='utf-8')
         stage = source[source.index('static VkDescriptorSet stage_set('):]
+        ubo_tex_raw = csrc.function(source, 'static uint32_t ubo_tex_raw(')
         declarations = next(line for line in stage.splitlines()
                             if line.strip().startswith('VkWriteDescriptorSet w[96];'))
         cases = between(stage, '        case RK_TEX: case RK_TEX_UBO:',
@@ -74,6 +75,7 @@ static uint64_t vk_tex_slot_handle(const uint64_t *t, const uint64_t *i, unsigne
     (void)t; (void)i; (void)n; return 11;
 }
 static uint32_t ubo_word(int st, int r, int o) { (void)st; (void)r; (void)o; return 11; }
+''' + ubo_tex_raw + r'''
 static uint64_t mem_handle(uint64_t h) { return h; }
 static uint64_t c2_handle(int st, int o) { (void)st; (void)o; return 11; }
 static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImageInfo *d, int storage) {
