@@ -33,7 +33,7 @@ depth_mode	zero
 
 # ---- Shader split ----
 shader_groups	/Asset/=asset /Movies/=movies /MKScript/=mkscript /Localization/=localization /Config/=config /misc/=misc /Server/=server
-shader_note	Mortal Kombat 11 shaders (provisional profile)
+shader_note	Mortal Kombat 11 shaders
 
 # ---- After the rewrite ----
 # the rewritten modules are larger than the default 64 MB of used memory (Age of Calamity: 66.6 MB → 72 MB)

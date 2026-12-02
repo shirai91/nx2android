@@ -1,4 +1,4 @@
-# kind: evidence  Mortal Kombat 11 shaders (provisional profile) (Unreal Engine shader code archives in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
+# kind: evidence  Mortal Kombat 11 shaders (Unreal Engine shader code archives in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; this game has no PC version to pair with
 package	index	stage	dm_ctl_sha16	source
 vs_asset.bin	0	vertex	8af577461a27ccfd	/Asset/ASYNCRAIDFIGHTS_ScriptAssets_shaders.xxx#UE3@104b80
