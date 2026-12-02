@@ -268,7 +268,6 @@ DM_VK_CRUMBS	bool		debug	start	gfx_vk_exec.c	for a device lost (GPU hang): each 
 DM_VK_CUBE_WIDEN	bool	0	profile	start	gfx_vk_tex.c	1 = a cube read through fewer than six faces of a cube-compatible image takes the whole cube (Pokemon Sword's reflection probe; otherwise refused and read as zero)
 DM_VK_DBG_DRAW	int		debug	live	gfx_vk_exec.c	bisection aids: skip command kinds; 1 no draw calls, 2 no vertex buffers, 4 no descriptor sets
 DM_VK_DEFER_CLEAR	bool	0	profile	live	gfx_vk_exec.c	opt-in (default 0): on 0-draw deferred clear passes, drop unmodified attachments (loadOp != CLEAR) and forward full-image cleared depth copies as vkCmdClearDepthStencilImage (saves two 1080p attachment load/store round trips per frame on The Great Ace Attorney Chronicles)
-DM_VK_DISPLAY_STORAGE	bool	0	profile	start	gfx_vk_tex.c	1 = a display texture may also be bound as a storage image without the NVN IMAGE flag (gfx_vk_tex.c)
 DM_VK_DQ_SPIN	bool		debug	start	gfx_vk_dq.c	the two-stage replay's threads wait for each other in sched_yield loops, as before they spun briefly and then slept (A/B)
 DM_VK_DRIVER	str		porter	start	gfx_vk_core.c	the Vulkan driver library in the APK (porter --vulkan-driver, e.g. Turnip)
 DM_VK_DYN_UBO	bool		debug	start	gfx_vk_shader.c	no dynamic uniform-buffer offsets (descriptor reuse drops)
@@ -351,7 +350,6 @@ DM_VK_SPV_ALT	bool		debug	?	gfx_vk_exec.c	pipelines made while `ALT` is on use `
 DM_VK_SPV_DIR	str		debug	?	gfx_vk_shader.c	pipelines made while `ALT` is on use `<dir>/<key>.spv` in place of the bundle's code where the file exists (same bindings), so two compilations of a shader compare in one run (e.g. the translator's GLSL through `glslc`, or a patched module)
 DM_VK_SR	bool		debug	start	gfx_vk_present.c	the present pass's super resolution (settings.txt `sr=`, the pause menu's Game tab); 0/1 overrides it for a device run
 DM_VK_SR_SHARP	int		debug	live	gfx_vk_present.c	the Sharpness slider for a run: percent, 0 to 100 (settings.txt `sharpness=`)
-DM_VK_STORAGE_USAGE	bool	0	profile	start	gfx_vk_tex.c	1 = an uncompressed colour image also gets storage usage, so a storage view can bind it without the NVN IMAGE flag (gfx_vk_tex.c)
 DM_VK_SUBGROUP_ONE_LANE	bool		debug	start	gfx_vk_shader.c	no shader module is rewritten as subgroups of one invocation (`gfx_vk_subgroup.c`): modules whose stage lacks subgroup operations keep them, as before the rewrite, which Vulkan leaves undefined (VUID-RuntimeSpirv-None-06343). For A/B tests on a driver where a rewritten shader draws wrong. Qualcomm's
 DM_VK_SUBGROUP_PIN	int		debug	start	gfx_vk_core.c	game pipelines' fragment and compute stages run at that subgroup size (`VkPipelineShaderStageRequiredSubgroupSizeCreateInfo`), where the device's `requiredSubgroupSizeStages` allows it; a compute workgroup larger than `maxComputeWorkgroupSubgroups` such subgroups keeps the driver's size. Off by defa
 DM_VK_SUBMIT_SPLIT	bool		debug	live	gfx_vk_core.c	don't submit the pieces early
