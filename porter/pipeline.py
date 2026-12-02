@@ -526,6 +526,9 @@ class Port:
         self.gl = gfx == 'gl'
         if self.gl: say(f"{self.app_name} renders with OpenGL ({src['graphics'][1]}): the Android host hands its GL calls to the device's OpenGL ES driver"); return
         if gfx != 'nvn': raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): the Android host replays NVN or OpenGL ES only so far')
+        import ue3
+        self.ue3_packages = {v: list(ue3.packages(self.dirs[v] / 'RomFS')) for v in self.versions}
+        self.ue3_why = 'UE3 packages need the game decoder' if any(self.ue3_packages.values()) else ''
         # Game Freak's GFPAKs and Trinity packs with Oodle entries: decoded by the game's own decoder on the Android device (device_oodle); PKZ packs still need the Mac host
         self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
         # Unreal paks (version 11) and IoStore containers: their shader code archives are decoded with the game's own Oodle on the device too (device_ue)
@@ -823,7 +826,8 @@ class Port:
             PROG.set(step="building the host as a tool for the game's Oodle decoder")
             nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', host, '--exe', '--jobs', str(self.o.jobs)] + ([] if self.o.debug else ['--release']),
                     self.logs / 'android_oodle_host.log', env=self.env)
-            adb.shell(f'rm -rf {self.ODEV}; mkdir -p {self.ODEV}/mods', check=False)
+            self.ODEV = adb.shell('mktemp -d /data/local/tmp/nx2a-oodle.XXXXXXXX').strip()
+            adb.shell(f'mkdir -p {self.ODEV}/mods')
             adb.push_file(host / 'dmhost', f'{self.ODEV}/dmhost'); adb.push_tree(self.patched, f'{self.ODEV}/mods')
             self.oodle_adb = adb
         adb.push_file(job, f'{self.ODEV}/job.bin'); nsp.rmtree(job)
@@ -898,6 +902,77 @@ class Port:
         try: adb.shell(f'rm -rf {self.ODEV}', check=False)
         except AdbError as e: say(f'the Oodle decoder left on the device ({e}): {self.ODEV}')
 
+    def device_ue3(self):
+        """Decode indexed UE3 package regions in bounded jobs, publishing only complete output."""
+        import struct, zlib
+        def digest(path):
+            h = hashlib.sha256()
+            with open(path, 'rb') as f:
+                for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+            return h.hexdigest()
+        for v, packages in self.ue3_packages.items():
+            if not packages: continue
+            root = self.dirs[v] / 'RomFS'
+            dest = self.dirs[v] / 'ue3_shader_cache'
+            inputs = [(p.relative_to(root).as_posix(), digest(p), n) for p, (n, _, _) in packages]
+            key = nsp.fingerprint('ue3-wide-cache-v2', inputs,
+                                  ('files', [Path(__file__), DM / 'gfx/tools/ue3.py', DM / 'android/build.py'] + sorted((DM / 'host').glob('*.c')) + sorted(self.patched.glob('*.patched.bin'))))
+            stamp = dest / 'stamp.json'
+            if stamp.is_file():
+                saved = json.loads(stamp.read_text(encoding='utf-8'))
+                if saved.get('format') == 2 and saved['key'] == key and [r for r, _ in saved['files']] == [r for r, _, _ in inputs] and all((dest / r).is_file() and digest(dest / r) == h for r, h in saved['files']): continue
+            if not self.tools.get('adb'): raise BuildError(f'UE3 package decoding needs adb and an Android device: {NO_ADB}')
+            out = dest.with_name(dest.name + '.partial')
+            nsp.rmtree(out); out.mkdir(parents=True)
+            tmp = self.work / 'tmp/ue3'; nsp.rmtree(tmp); tmp.mkdir(parents=True)
+            pending, total = [], 0
+            def flush():
+                nonlocal pending, total
+                if not pending: return
+                job, result = tmp / 'job.bin', tmp / 'job.out'
+                with job.open('wb') as f:
+                    f.write(b'DMOJ' + struct.pack('<I', len(pending)))
+                    for target, data, raw in pending: f.write(struct.pack('<II', len(data), raw) + data)
+                self.device_oodle_job(job, result)
+                with result.open('rb') as f:
+                    if f.read(8) != b'DMOR' + struct.pack('<I', len(pending)): raise BuildError('UE3 decoder returned the wrong record count')
+                    for target, _, raw in pending:
+                        word = f.read(4)
+                        if len(word) != 4 or struct.unpack('<I', word)[0] != raw: raise BuildError(f'UE3 decoder failed for {target}')
+                        data = f.read(raw)
+                        if len(data) != raw: raise BuildError(f'UE3 decoder returned a short block for {target}')
+                        with target.open('ab') as dst: dst.write(data)
+                    if f.read(1): raise BuildError('UE3 decoder returned trailing bytes')
+                result.unlink(); pending, total = [], 0
+            for path, (size, prefix, blocks) in packages:
+                target = out / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with path.open('rb') as src:
+                    with target.open('wb') as dst: dst.write(src.read(prefix))
+                    for off, stored, raw in blocks:
+                        src.seek(off); data = src.read(stored)
+                        if len(data) != stored: raise BuildError(f'{path}: short UE3 block')
+                        if stored == raw:
+                            flush()
+                            with target.open('ab') as dst: dst.write(data)
+                        elif len(data) >= 2 and data[0] & 15 == 8 and data[0] >> 4 <= 7 and int.from_bytes(data[:2], 'big') % 31 == 0:
+                            flush()
+                            decoded = zlib.decompress(data)
+                            if len(decoded) != raw: raise BuildError(f'{path}: UE3 zlib block size mismatch')
+                            with target.open('ab') as dst: dst.write(decoded)
+                        else:
+                            if data[0] not in (0x8c, 0xcc): raise BuildError(f'{path}: unsupported UE3 compression header {data[:2].hex()}')
+                            if raw > 16 << 20 or stored > 16 << 20: raise BuildError(f'{path}: UE3 block exceeds the 16 MiB job limit')
+                            if total + raw > 16 << 20: flush()
+                            pending.append((target, data, raw)); total += raw
+            flush()
+            for r, _, size in inputs:
+                if (out / r).stat().st_size != size: raise BuildError(f'{r}: UE3 cache size mismatch')
+            files = [(r, digest(out / r)) for r, _, _ in inputs]
+            (out / 'stamp.json').write_text(json.dumps({'format': 2, 'key': key, 'files': files}), encoding='utf-8')
+            nsp.swap_in(out, dest); nsp.rmtree(tmp)
+            say(f'{v}: decoded {len(files):,} UE3 packages')
+
     # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
     def fps_unlock(self):
         self.fps_env, self.fps_files = [], {}
@@ -949,6 +1024,7 @@ class Port:
         sv = self.versions
         pkg = self.work / 'shader' / 'pkg'
         try:
+            if getattr(self, 'ue3_why', ''): self.device_ue3()
             if getattr(self, 'glslc_why', ''): self.device_glslc()
             if getattr(self, 'uel_why', ''): self.device_ue_legacy()   # legacy Unreal paks with LZ5 blocks (ue_legacy_decode device), decoded on the device into <version dir>/ue_legacy
             if getattr(self, "ue_why", ""): self.device_ue()   # Unreal's shader code archives, decoded on the device into <version dir>/ue_shaders before the split reads them
