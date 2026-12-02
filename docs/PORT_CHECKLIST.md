@@ -104,7 +104,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
 - [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
-- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · experimental · 60 fps on the Adreno 740
+- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · 60 fps on the Adreno 740
 - [ ] SteamWorld Heist II · `010089C01E9CA000` · upstream profile
 - [ ] STEINS;GATE RE:BOOT · `01008BC024FDE000` · profile here
 - [x] Super Mario 3D World + Bowser's Fury · `010028600EBDA000`

@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `0100EBF00E702000` |
 | Tested with nx2android | `v0.4.0` |
 | Tested build and device | v0 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8) |
@@ -43,6 +43,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- Experimental: battle, saving to a slot and the world map are not tested yet.
+- Saving to a slot and the world map were not tested yet.
 - The movies play in a 16:9 window inside a starfield frame, and the anime scenes show stair-step edges. Both look like the game's own frame and source video; they were not compared with the Switch.
 - The game draws all text on the CPU into one RGBA4 texture. A Vulkan driver that cannot sample `VK_FORMAT_A4B4G4R4_UNORM_PACK16` shows dark boxes for text and logs a `[RED]` line about texture format 0x39.
