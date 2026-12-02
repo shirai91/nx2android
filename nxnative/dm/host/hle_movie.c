@@ -812,7 +812,8 @@ int nvn_host_signal_sync(void *nvnsync);
 static int md_out_tex(mdec_t *d, int i, void *buf) {
     // SDK 4's Buffer has no sync object (Dark Souls Remastered's subsdk0 exports no GetNvnSync): the game reads the texture once GetOutputBuffer returns, which the CPU write already satisfies
     static int sync_looked; if (!sync_looked) { G.nvn_sync = guest_sym("_ZNK5movie6Buffer10GetNvnSyncEv"); sync_looked = 1; }
-    // The native consumer uses the opaque texture pointer, not the byte capacity; MK11 supplies capacity zero.
+    // In native-texture mode, G.data(buf) is an opaque texture object, and MK11 reports byte capacity 0
+    // so a cap < 8 check rejects valid native-texture output; the texture is checked by nvn_host_write_texture below.
     uint8_t *p = G.data(buf);
     if (!p) { LOG("[RED] movie: client buffer in native-texture mode has no texture object"); return 0x100b; }
     void *tex = p; int tw = 0, th = 0, f = nvn_host_write_texture(tex, NULL, 0, 0, 0, &tw, &th);
