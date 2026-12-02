@@ -135,6 +135,9 @@ static class SwshXlate
         // Job "gather_bias" (the Android chain, shader_vk.py GATHER_BIAS): bits of the host's gather coordinate precision; the translator then moves gather coordinates by
         // 1 / (size x 2^(bits + 1)) texels, off the texel edge where hosts round differently from Maxwell. 0 (Metal): none
         public int QueryHostGatherBiasPrecision() => _job["gather_bias"] is JsonNode n ? (int)n : 0;
+        // Job "keep_phi_branches" (the Android chain, game profile android_keep_phi_branches, default off): branch elimination keeps a branch into a phi that takes a
+        // different value over it (BranchElimination.cs PhisDiffer)
+        public bool QueryKeepBranchesIntoDifferingPhis() => _job["keep_phi_branches"] is JsonNode n && (bool)n;
         // Job "gs_passthrough" = false (the Android chain): passthrough geometry shaders (Maxwell's fast GS) are written out as ordinary ones. VK_NV_geometry_shader_passthrough is NVIDIA's
         // alone; with its capability declared, Adreno refused every pipeline of Xenoblade Chronicles 3's effect geometry shaders (VK_ERROR_UNKNOWN)
         public bool QueryHostSupportsGeometryShaderPassthrough() => !(_job["gs_passthrough"] is JsonNode n && !(bool)n);

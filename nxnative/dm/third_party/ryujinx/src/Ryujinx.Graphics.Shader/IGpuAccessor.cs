@@ -179,6 +179,15 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// nxnative: queries whether branch elimination keeps a branch whose target has a phi that takes a different value from the branching block than from the next block.
+        /// </summary>
+        /// <returns>True to keep such branches (default off)</returns>
+        bool QueryKeepBranchesIntoDifferingPhis()
+        {
+            return false;
+        }
+
+        /// <summary>
         /// Queries host about whether to reduce precision to improve performance.
         /// </summary>
         /// <returns>True if precision is limited to vertex position, false otherwise</returns>

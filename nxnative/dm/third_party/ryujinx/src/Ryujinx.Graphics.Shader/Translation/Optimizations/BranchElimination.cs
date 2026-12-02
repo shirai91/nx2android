@@ -1,13 +1,14 @@
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using System;
+using System.Collections.Generic;
 
 namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
     static class BranchElimination
     {
-        public static bool RunPass(BasicBlock block)
+        public static bool RunPass(BasicBlock block, bool keepPhiBranches = false)
         {
-            if (block.HasBranch && IsRedundantBranch((Operation)block.GetLastOp(), Next(block)))
+            if (block.HasBranch && IsRedundantBranch((Operation)block.GetLastOp(), Next(block)) && !(keepPhiBranches && PhisDiffer(block, Next(block))))
             {
                 block.Branch = null;
 
@@ -38,6 +39,48 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             return current.Dest == next.Dest;
+        }
+
+        // nxnative (IGpuAccessor.QueryKeepBranchesIntoDifferingPhis, game profile option, default off): the branch is not redundant when a phi at its target takes
+        // a different value from this block than from the next block. Copy propagation can leave the next block with only its branch (its predicate stores folded
+        // into the phi), and the removed edge then took the next block's values. STAR OCEAN First Departure R's alpha test (fragment shader 6651c2603050a0a1): each
+        // compare case's "@!P1 BRA" to the SYNC was removed, the fall-through "P0 = P1 = false" always ran, and the river was discarded in full
+        private static bool PhisDiffer(BasicBlock block, BasicBlock nextBlock)
+        {
+            if (nextBlock == null)
+            {
+                return false;
+            }
+
+            for (LinkedListNode<INode> node = block.Branch.Operations.First; node?.Value is PhiNode phi; node = node.Next)
+            {
+                Operand fromBlock = null;
+                Operand fromNext = null;
+
+                for (int index = 0; index < phi.SourcesCount; index++)
+                {
+                    if (phi.GetBlock(index) == block)
+                    {
+                        fromBlock = phi.GetSource(index);
+                    }
+                    else if (phi.GetBlock(index) == nextBlock)
+                    {
+                        fromNext = phi.GetSource(index);
+                    }
+                }
+
+                if (fromBlock != null && !SameValue(fromBlock, fromNext))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool SameValue(Operand a, Operand b)
+        {
+            return a == b || (b != null && a.Type == OperandType.Constant && b.Type == OperandType.Constant && a.Value == b.Value);
         }
 
         private static BasicBlock Next(BasicBlock block)
