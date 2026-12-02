@@ -844,6 +844,10 @@ HLE_FORCE("_ZN5movie7Decoder15GetOutputBufferEiPNS_6BufferE", "movie decoder: ge
     int w, h, stride, slice; md_dims(d, &w, &h, &stride, &slice);
     size_t need = (size_t)stride * slice * 3 / 2, cap = G.cap(buf);
     uint8_t *p = G.data(buf);
+    // DM_MOVIE_TRUST_FRAME_BUFFER=1 (a profile's env row): the game's capacity is not checked. Dying Light: Platinum Edition allocates w*h*3/2 for the frame (main+0x2ebb74), then hands the
+    // buffer over with capacity 8 (SetDataAndCapacity at main+0x2ee4ac); the SDK's decoder writes the frame anyway. Only for a picture as wide and tall as its stride and slice height
+    static int trust = -1; if (trust < 0) { const char *e = getenv("DM_MOVIE_TRUST_FRAME_BUFFER"); trust = e && atoi(e) != 0; }
+    if (p && cap < need && trust && stride == w && slice == h) { static int told; if (!told++) LOG("movie: client output buffer capacity %zu below the frame's %zu, writing the frame anyway (DM_MOVIE_TRUST_FRAME_BUFFER)", cap, need); cap = need; }
     if (!p || cap < need) { LOG("[RED] movie: client output buffer is %zu bytes, a frame needs %zu", cap, need); G.set_range(buf, 0, 0); return 0x100b; }
     if (d->out[i].pic && d->out[i].frm) memcpy(p, d->out[i].frm, need);
     else { memset(p, 16, (size_t)stride * slice); memset(p + (size_t)stride * slice, 128, need - (size_t)stride * slice); }

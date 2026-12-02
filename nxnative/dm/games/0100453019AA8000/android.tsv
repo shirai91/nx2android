@@ -1,0 +1,27 @@
+# Xenoblade Chronicles X: Definitive Edition (0100453019AA8000) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Monolith Soft's engine on SDK 19.3.2; update 1.0.1 (v65536), the version the cartridge image carries. Upstream's Mac profile (game.tsv,
+# README, patches.py) is the base: patches.py adapts Monolith's allocator to this fork's 5 GB reservation / 4.375 GB alias region with six
+# coordinated cuts of main build 3f2425864cf22684 (the same build; this fork registers its build-ID row only), and the SDK's 1 GB node area
+# ahead of that region is cut to 62 MB for sdk build cff74470477c5fc65bb2538fd4a72441 (dm/tools/sdk_patches.py): without it, boot places
+# Monolith's 4 GB outer region partly outside the alias region and its caller memsets the absent part (SIGSEGV).
+# The 104,824-member sts.ard is an ARH2 index whose member names are hashes, so no file names lead to the shader archives:
+# shader_split.py arh_entries accumulates the members and they are scanned for HCPS containers. The split reads the Maxwell controls:
+# 12,435 keys (4,301 vertex, 8,129 pixel, two geometry, three compute), 9,577 vertex-pixel pairs, and 12,443 Vulkan modules (1,044 vertex
+# keys are translated again with their integer inputs); all 12,443 translate with no failure. NVN2 controls in the same containers are
+# not read yet.
+# game.tsv keeps upstream's fps_target 60. In this fork that only sets the host's pacing target: without the upstream interval rewrite the
+# game keeps its own two-vsync 30 fps simulation step, so the launcher's 30 / 60 choice does not change the rate here.
+# Brought up 2026-11-28 on the Legion Y700 (TB321FU, Adreno 750, Android 16, Turnip 26.2.3), docked 1920x1080 and zh-Hans through the
+# shared font extension: the title, a new game with avatar creation, the opening movies, and Starfall Basin with Elma including movement
+# and camera, about 30 fps (frame p50 33.2 ms, GPU busy 7.5 ms over 300-frame windows); no red diagnostic at run time. Saving,
+# Continue and combat were run as well. The field menu, later areas and handheld 720p are not tested.
+status	experimental
+tested	1.0.1 Lenovo Legion Y700 TB321FU (Snapdragon 8 Gen 3, Adreno 750, Android 16, Turnip 26.2.3)
+package	org.nx2a.xenobladechroniclesx
+orientation	landscape
+# Turnip: on the Y700's Adreno system driver the near grass flickered in and out while the camera held still (its low-resolution Z keeps
+# depth from before a command-buffer cut, so draws tested behind it vanish); uncut draws (DM_VK_CB_DRAWS=0) did not change it, Turnip
+# 26.2.3 draws the grass steadily
+vulkan_driver	turnip
+readme_image	docs/images/xenoblade-chronicles-x-definitive-edition.jpg
+readme_tag	v0.5.0
