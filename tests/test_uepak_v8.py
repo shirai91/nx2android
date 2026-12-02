@@ -62,7 +62,9 @@ def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=Fa
         payload += bytes(8) + entry + data
     methods = [b'Gzip', b'Zlib', b'', b''] + ([b''] if method_bytes == 4 else [])
     footer = struct.pack('<BIIQQ20s', 0, 0x5A6F12E1, version, len(payload), len(index), bytes(20))
-    if version == 8:
+    if version == 7:
+        footer = bytes(16) + footer   # the encryption key GUID in front; no compression method names
+    elif version == 8:
         footer = bytes(16) + footer + b''.join(name.ljust(32, b'\0') for name in methods)
     path.write_bytes(payload + index + footer)
 
@@ -114,6 +116,52 @@ class UnrealV8(unittest.TestCase):
                 self.assertTrue(row.startswith('vs_game.bin\t0\tvertex\t'), row)
                 self.assertTrue(row.endswith(f'/Game-Switch.pak#{ARCHIVE}#UE0'), row)
                 self.assertTrue((root / 'pkg/vs_game.bin').read_bytes().startswith(b'BTCDBTCD'))
+
+    def test_v7_pak_reads_inline_shaders_and_delete_records(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            pak = root / 'Game-Switch.pak'
+            payload = struct.pack('<I', len(shader())) + shader()
+            pak_fixture(pak, payload, 4, version=7)
+            with open(pak, 'rb') as f:
+                self.assertEqual(uepak.pak_version(f), 7)
+            pack = uepak.Pak(pak)
+            self.assertEqual((pack.version, pack.methods[:4]), (7, ['Zlib', 'Gzip', 'LZ5', 'Custom']))
+            with pack.f:
+                self.assertEqual(pack.read(ARCHIVE), payload)
+            self.assertEqual(sorted(n for n, _ in pack.legacy_shader_entries()), ['Content/Dummy.bin', ARCHIVE])   # inline shaders, as version 4
+            dropped = root / 'Game-Switch_P.pak'
+            pak_fixture(dropped, b'', 4, deleted=True, version=7)
+            pack = uepak.Pak(dropped)
+            self.assertEqual(pack.deleted, {ARCHIVE})
+            self.assertNotIn(ARCHIVE, pack.files)
+            pack.f.close()   # Windows cannot remove the temporary folder while the pak is open
+
+    def test_v7_shader_split_runs_offline(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            romfs, exefs = root / 'RomFS', root / 'ExeFS'
+            romfs.mkdir()
+            exefs.mkdir()
+            nvn_main(exefs / 'main')
+            pak = romfs / 'Game-Switch.pak'
+            pak_fixture(pak, struct.pack('<I', len(shader())) + shader(), 4, version=7)
+            sources = profile_guess.build_sources(exefs, romfs, ['main'])
+            self.assertFalse(sources['ue_decode'][0])
+            self.assertFalse(sources['ue_legacy'][0])
+            profile = root / 'profile' / '0100000000AAA000'
+            profile.mkdir(parents=True)
+            (profile / 'game.tsv').write_text('shader_groups\tShaderArchive-=game\nshader_note\tSynthetic Unreal v7\n', encoding='utf-8')
+            env = dict(os.environ, DM_GAME=profile.name, DM_GAMES_DIR=str(profile.parent), J='1', PYTHONUTF8='1',
+                       DM_GLSLC_CAPTURE='', DM_UE_SHADERS='', DM_SPLIT_AOC='')
+            args = [sys.executable, str(SPLIT), str(romfs), str(exefs / 'main'), str(root / 'pkg'),
+                    str(root / 'map.tsv'), str(root / 'facts.tsv'), str(root / 'pairs.tsv')]
+            run = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            row, = (root / 'map.tsv').read_text(encoding='utf-8').splitlines()[3:]
+            self.assertTrue(row.startswith('vs_game.bin\t0\tvertex\t'), row)
+            self.assertTrue(row.endswith(f'/Game-Switch.pak#{ARCHIVE}#UE4'), row)
+            self.assertTrue((root / 'pkg/vs_game.bin').read_bytes().startswith(b'BTCDBTCD'))
 
     def test_legacy_labels_preserve_v4_windows_profile_paths(self):
         spec = importlib.util.spec_from_file_location('shader_split_legacy_labels', SPLIT)
