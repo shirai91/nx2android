@@ -1,7 +1,7 @@
 # Atelier Ryza: Ever Darkness & the Secret Hideout DX on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
 # Gust's engine on SDK 18.3.2, update 1.2.0; game.tsv started as porter's provisional profile and was checked by hand against the survey.
 # On the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Mesa Turnip KIMCHI v26.0.0_R8 through --vulkan-driver) on 2026-12-03, driven by controller keys and
-# DM_CTL: the title, a new game's prologue (played through by hand), saving, Load Game after a restart, Kurken Island's town, the main menu.
+# DM_CTL: the title, a new game's prologue (played through by hand), saving, Load Game after a restart, battles, Kurken Island's town, the main menu.
 # Why the first port drew wrong: 33 shaders fetch a texture buffer through a 1D fetch and the survey has no type for the slot; shader_facts_manual.tsv types those
 # slots as buffers (shader_facts.tsv is the merged result). 3 "reads zeros" conflicts stay (shaders 269f64bd2d41279f slot 1, 6530298e24e29fb7 slot 20, 9e7f9d95efb19a34
 # slot 20) with no visible effect.

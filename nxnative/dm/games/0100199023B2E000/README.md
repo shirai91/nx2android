@@ -34,7 +34,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Android 13) | Adreno 740 | Mesa Turnip KIMCHI v26.0.0_R8 (`--vulkan-driver`) | 1.2.0 (v65536) | `v0.5.0` | plays: the title, the prologue, saving and loading, Kurken Island's town, the main menu |
+| AYN Odin 2 (Android 13) | Adreno 740 | Mesa Turnip KIMCHI v26.0.0_R8 (`--vulkan-driver`) | 1.2.0 (v65536) | `v0.5.0` | plays: the title, the prologue, saving and loading, battles, Kurken Island's town, the main menu; no graphical or audio glitches |
 
 ## Options
 
@@ -50,5 +50,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - On a first launch, the shaders of a place build behind its loading screen. With fresh caches, the town showed no stutters while playing.
+- No graphical or audio glitches were seen in the tested scope (saving and battles included).
 - 3 shaders read slots that the port fills with zeros (a `[RED]` "reads zeros" line in the log). No visible effect was found.
 - Not tested: the later story, synthesis in depth, and the DLC.
