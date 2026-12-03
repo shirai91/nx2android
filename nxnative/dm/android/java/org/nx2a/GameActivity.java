@@ -5,6 +5,9 @@ import java.nio.charset.StandardCharsets;
 
 /** Optional Java text entry; the ordinary NativeActivity APK remains code-less. */
 public class GameActivity extends NativeActivity {
+    // Resolve checkpoint JNI methods through this activity's class loader.
+    static { System.loadLibrary("dmhost"); }
+
     private final GameCheckpoint checkpoint = new GameCheckpoint(this);
     native void chooseCheckpoint(int choice);
     native void requestCheckpoint();
