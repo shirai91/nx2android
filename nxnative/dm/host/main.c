@@ -1,6 +1,10 @@
 // Bootstrap: after loading the modules, initialize the SDK runtime in the real order of nn::init::Start (sdk+0x2b0470) in the SDK, then enter nnMain.
 #include "dm.h"
 #include "front.h"
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+#include "../android/checkpoint_memory.h"
+#include "../android/checkpoint_android.h"
+#endif
 #include <stdatomic.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
@@ -33,7 +37,13 @@ static void guest_main(void) {
     { void dm_guest_spawn_selftest(void); dm_guest_spawn_selftest(); }   // DM_GUEST_SPAWN_TEST self-test of host-created guest threads (hle_guestthread.c)
     { void dm_oodle_serve_maybe(int); dm_oodle_serve_maybe(1); }   // DM_OODLE_SERVE with a decoder that needs the game's malloc (LZ5, hle_oodle.c)
     { void dm_oodle_job_maybe(void); dm_oodle_job_maybe(); }   // DM_OODLE_JOB: decode a job file with the game's own Oodle and exit (hle_oodle.c, for the offline shader tools)
-    LOG(">>> nnMain"); ((fn0)req("nnMain"))();
+    LOG(">>> nnMain");
+    fn0 entry = (fn0)req("nnMain");
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    void *root = dm_checkpoint_thread_root(1);
+    if (root) dm_checkpoint_enter((uintptr_t)entry, 0, 0, root);
+#endif
+    entry();
     LOG("nnMain returned");
 }
 
@@ -89,16 +99,21 @@ static void host_preload(int argc, char **argv) {
     const char *names[MAX_MOD]; int n = 0;
     int i = 2;
     for (; i < argc && strcmp(argv[i], "--") && n < MAX_MOD; i++) names[n++] = argv[i];
+    if (!n) { static const char *def[] = DM_GAME_MODULES; for (int k = 0; k < DM_GAME_NMOD && n < MAX_MOD; k++) names[n++] = def[k]; }
+#ifdef DM_FIELD_CHECKPOINT
+    dm_checkpoint_load_modules(argv[1], names, n);
+#endif
     if (i < argc && !strcmp(argv[i], "--")) for (i++; i < argc && g_argc < 63; i++) g_argv[g_argc++] = argv[i];
-    else if (*DM_GAME_ARGS) {   // no "--" on the command line (the iOS app, the NSP script's Mac runs): the game profile's game_args, split at spaces
+    else if (*DM_GAME_ARGS && !dm_checkpoint_native_heap) {   // no "--" on the command line (the iOS app, the NSP script's Mac runs): the game profile's game_args, split at spaces
         char *s = strdup(DM_GAME_ARGS);
         for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
         LOG("game arguments from the game profile: %s", DM_GAME_ARGS);
     }
     { const char *e = getenv("DM_GAME_ARGS_ADD");   // (env.txt on Android) more arguments after the profile's, split at spaces: an engine's settings tried without a new port
       if (e && *e) { char *s = strdup(e); for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t; LOG("game arguments added by DM_GAME_ARGS_ADD: %s", e); } }
-    if (!n) { static const char *def[] = DM_GAME_MODULES; for (int k = 0; k < DM_GAME_NMOD && n < MAX_MOD; k++) names[n++] = def[k]; }   // default module list from the game profile's modules (Mario: main sdk)
+#ifndef DM_FIELD_CHECKPOINT
     load_modules(argv[1], names, n);
+#endif
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)
     uint64_t ta = now_ns();
     probe_install();   // DM_PROBE probes (for diagnostics)

@@ -390,3 +390,31 @@ The capture builds a headless NVN host with null graphics, copies the rewritten 
 Incomplete captures leave previous outputs intact. Only the packed version can be captured with its rewritten modules; if another shader-source version needs a capture, port that version separately first. A provisional profile has no expected-output list, so any complete output permits a best-effort split; this does not prove complete shader coverage or game playability. Runtime compilers inside NRO modules are not detected by this preparation stage yet.
 
 Regression tests: `python -m unittest discover -s tests -p test_glslc_capture.py`. For transport integration on a dedicated ARM64 emulator, run `python tests/android/glslc_smoke.py --ndk <NDK> --adb <adb> --serial emulator-<port> --out <scratch>`. This runs the production capture writer with synthetic compiler output through the real device deadline, transfer and publication path. It does not execute a commercial game's compiler or qualify gameplay.
+
+
+## Experimental Android runtime checkpoints
+
+Port an NVN/Vulkan game with `python -m porter port <folder> --field-checkpoint`
+to try saving the live session from the Game tab of the pause menu. This
+build option uses the Android SDK and JDK to include the restore activity.
+It supports the phone display and binds to the exact main Build ID in the
+port. The runtime checks that the installed data pack matches and that it
+can reserve the required guest layout before it enables the menu action.
+
+After **Checkpoint saved**, close the app and reopen it. Choose
+**Restore checkpoint** to return to the captured session. **Start normally**
+keeps the checkpoint, and **Delete checkpoint** clears it. A restored session
+keeps a private copy of its save data. An in-game save can carry over to
+normal play. If a file also changed during normal play, the app offers a
+conflict choice and backs up the existing save before an approved overwrite.
+
+Test a new build by saving from a playable scene, force-stopping the app,
+restoring from a fresh process, moving in-game and writing an in-game save.
+Read the `[snapshot]` lines in `log.txt` if capture or restore fails. The
+runtime checks the game modules and resources before releasing restored
+threads. Keep in-game saves when testing across game versions or host updates.
+
+For engines that need their own heap constructor restored, keep the exact
+main Build ID, constructor offset and expected branch instruction in the
+game profile's `checkpoint_heap.tsv`. Shared SDK clock entries live in
+`nxnative/dm/games/checkpoint_sdk_clock.tsv` and match the SDK Build ID.

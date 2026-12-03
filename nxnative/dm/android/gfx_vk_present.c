@@ -3,6 +3,8 @@
 // presented with FIFO (vsync) pacing. Headless (dmhost from adb shell): frames are counted, and DM_VK_SHOT=n1,n2,... writes those presented frames as PPM files to
 // DM_VK_SHOT_DIR (default DM_ROOT), which is how a run without a screen is checked.
 #include "gfx_vk.h"
+#include "checkpoint_android.h"
+#include <errno.h>
 #include "dm_pacing.h"   // the frame-pacing policy
 #include <android/native_window.h>
 #include <jni.h>
@@ -426,6 +428,7 @@ static const char *ovm_label(int it) {
     case OVM_COLOUR: return TR("Colour", "颜色");
     case OVM_OUTLINE: return TR("Outline", "描边");
     case OVM_SIZE: return TR("Size", "大小");
+    case OVM_CHECKPOINT: return TR("Checkpoint (experimental)", "检查点（试验性）");
     case OVM_RESUME: return TR("Resume", "继续游戏");
     default: return "";
     }
@@ -436,6 +439,7 @@ static const char *ovm_button(int it) {
     case OVM_EXPORT: return TR("Export", "导出");
     case OVM_IMPORT: return TR("Import", "导入");
     case OVM_AUDIO: return TR("Select", "选择");
+    case OVM_CHECKPOINT: return TR("Save", "保存");
     default: return NULL;
     }
 }
@@ -461,6 +465,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
     for (; is > 1; is--) {   // the widest row: its label, a gap and its control
         float need = 0;
         for (int i = 0; i < OVM_RESUME; i++) {
+            if (i == OVM_CHECKPOINT && !dm_menu_checkpoint_available()) continue;
             float lw = cv_text_w(ovm_label(i), is); const char *btn = ovm_button(i);
             float cw = ov_val_n(i) ? ov_val_w(i, is) + 2 * sh
                      : i == OVM_MODE || i == OVM_PAD || i == OVM_ZONE ? 2 * (fmaxf(cv_text_w(ovm_seg(i, 0), is), cv_text_w(ovm_seg(i, 1), is)) + sh)
@@ -1283,6 +1288,9 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     r = vkQueuePresentKHR(V.q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
     pthread_mutex_unlock(&g_vk_queue_mu);
+#ifdef DM_FIELD_CHECKPOINT
+    if (ticket && r >= 0) dm_checkpoint_frame_shown();
+#endif
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
     else if (r == VK_SUBOPTIMAL_KHR && g_pre != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {   // the device turned over (ROTATE_90 <-> ROTATE_270): a swapchain for the new turn
         VkSurfaceCapabilitiesKHR c; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.pd, g_surf, &c);
@@ -1331,6 +1339,59 @@ static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_
 // While the game is held (the pause menu) no frame comes: dm_overlay_redraw presents the last one again with what the overlay now shows.
 static _Atomic int g_redraw;
 void dm_overlay_redraw(void) { atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
+#ifdef DM_MANUAL_CHECKPOINT
+extern pthread_mutex_t g_vk_queue_mu;
+static int checkpoint_defer_redraw;  // g_pq_mu
+
+static void checkpoint_release_redraw(void) {
+    pthread_mutex_lock(&g_pq_mu);
+    checkpoint_defer_redraw = 0;
+    pthread_cond_broadcast(&g_pq_cv);
+    pthread_mutex_unlock(&g_pq_mu);
+}
+
+int dm_checkpoint_present_ticket(uint64_t *value, int restore) {
+    // The capture gate owns presentation. Restore runs before the first present.
+    if (g_pq_tail != g_pq_head || g_pq_done > g_presents) return -EBUSY;
+    if (restore) {
+        if (g_presents || g_pq_done) return -EBUSY;
+        g_presents = g_pq_done = *value;
+    } else *value = g_presents;
+    return 0;
+}
+int dm_checkpoint_present_begin(int report_busy) {
+    pthread_mutex_lock(&g_pq_mu);
+    if (g_pq_head != g_pq_tail) {
+        if (report_busy) VKLOG("[snapshot] presents in flight=%llu", (unsigned long long)(g_pq_head - g_pq_tail));
+        pthread_mutex_unlock(&g_pq_mu);
+        return -EBUSY;
+    }
+    checkpoint_defer_redraw = 1;
+    pthread_mutex_unlock(&g_pq_mu);
+
+    // One redraw may already have left the queue. Give it time to return
+    // the swapchain image, without admitting the next loading animation.
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 2;
+    int rc = pthread_mutex_timedlock(&g_present_mu, &deadline);
+    if (!rc) {
+        pthread_mutex_lock(&g_vk_queue_mu);
+        rc = !V.dev ? ENODEV : vkQueueWaitIdle(V.q) == VK_SUCCESS ? 0 : EIO;
+        pthread_mutex_unlock(&g_vk_queue_mu);
+        if (!rc) return 0;
+        pthread_mutex_unlock(&g_present_mu);
+    } else VKLOG("[snapshot] presenter did not release the current frame (%d)", rc);
+    checkpoint_release_redraw();
+    return -rc;
+}
+
+void dm_checkpoint_present_end(void) {
+    pthread_mutex_unlock(&g_present_mu);
+    checkpoint_release_redraw();
+}
+#endif
+
 static void *present_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk present");
     typeof(g_pq[0]) last = {0};
@@ -1345,6 +1406,10 @@ static void *present_thread(void *arg) {
                 if (pthread_cond_timedwait(&g_pq_cv, &g_pq_mu, &ts)) break;   // (timed out: a redraw; a state change that came in lands here too)
             } else pthread_cond_wait(&g_pq_cv, &g_pq_mu);
         }
+#ifdef DM_MANUAL_CHECKPOINT
+        while (checkpoint_defer_redraw && g_pq_tail == g_pq_head)
+            pthread_cond_wait(&g_pq_cv, &g_pq_mu);
+#endif
         atomic_store(&g_redraw, 0);
         if (g_pq_tail == g_pq_head) {   // a redraw, no new frame
             pthread_mutex_unlock(&g_pq_mu);
@@ -1439,6 +1504,9 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     shown++; atomic_fetch_add(&g_fps_frames, 1); fg_note();
     if (shot_wanted(n)) shot(im, n);
     { void vk_pass_dump_poll(uint64_t done); uint64_t vk_fence_done(void); vk_pass_dump_poll(vk_fence_done()); void vk_pass_frame(void); vk_pass_frame(); void vk_tex_sweep(void); vk_tex_sweep(); }
+#ifdef DM_FIELD_CHECKPOINT
+    dm_checkpoint_after_texture_sweep();
+#endif
     if (n % 1800 == 0) {   // every ~30 s: the pipeline cache to disk on a thread of its own (an Android app can be killed without any exit path)
         void vk_pipeline_cache_save(void); pthread_t th; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
         pthread_create(&th, &a, (void *(*)(void *))(void *)vk_pipeline_cache_save, NULL); pthread_attr_destroy(&a);

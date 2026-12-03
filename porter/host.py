@@ -171,12 +171,19 @@ def update(adb, package, jobs=os.cpu_count() or 8):
     modules = [module_tables(adb.read_text(f'{files}/mods/{n}.cuts.tsv'), adb.read_text(f'{files}/mods/{n}.obs.tsv')) for n in names]
     stale = stale_sources(record, title_id, modules=modules)
     if stale: raise BuildError(f'{package}: the game\'s code on the device was rewritten with other sources than this checkout\'s ({", ".join(stale)}): port the game again from its files')
+    checkpoint = []
+    if checkpoint_build := manifest.get('checkpoint_build'):
+        main = adb.read_text(f'{files}/mods/main.fixups.tsv')
+        build = re.search(r'^# BUILD_ID\s+([0-9a-f]{32})\s*$', main, re.MULTILINE)
+        if not build or checkpoint_build != build[1]:
+            raise BuildError(f'{package}: the checkpoint Build ID differs from the game modules; port the game again')
+        checkpoint = ['--field-checkpoint', '--checkpoint-build', build[1]]
     debug = 'DEBUGGABLE' in adb.shell(f'dumpsys package {shlex.quote(package)} | grep -m1 flags=', check=False)
     ndk, _ = toolchain.find_ndk()
     if not ndk: raise BuildError('no Android NDK found: python -m porter tools --download')
     with tempfile.TemporaryDirectory(prefix='nx2a_host_') as t:
         say(f'{package}: building the host of {title_id} ({"debug" if debug else "release"} build)')
-        r = subprocess.run([sys.executable, str(DM / 'android/build.py'), '--game', title_id, '--ndk', str(ndk), '--out', t, '--lib', '--jobs', str(jobs)] + ([] if debug else ['--release']),
+        r = subprocess.run([sys.executable, str(DM / 'android/build.py'), '--game', title_id, '--ndk', str(ndk), '--out', t, '--lib', '--jobs', str(jobs)] + ([] if debug else ['--release']) + checkpoint,
                            capture_output=True, text=True, errors='replace', env=clean_env())
         so = Path(t) / 'libdmhost.so'
         if r.returncode or not so.is_file(): raise BuildError(f'{package}: the host did not build: ' + ((r.stderr.strip() or r.stdout.strip()).splitlines() or ['no output'])[-1])

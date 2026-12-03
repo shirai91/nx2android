@@ -51,7 +51,39 @@
 #endif
 #include <unistd.h>
 
-void front_run(void (*guest)(void)) { guest(); }
+#include "checkpoint_android.h"
+#ifdef DM_MANUAL_CHECKPOINT
+#include "checkpoint_memory.h"
+#include "checkpoint_ui.h"
+#include <setjmp.h>
+static _Thread_local jmp_buf checkpoint_boot_return;
+static _Thread_local int checkpoint_boot_active;
+void dm_checkpoint_main_returned(void) {
+    LOG("nnMain returned");
+    if (!checkpoint_boot_active) die("main thread returned outside its host bootstrap");
+    longjmp(checkpoint_boot_return, 1);
+}
+extern void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp);
+static void checkpoint_main_entry(void (*guest)(void)) {
+    guest();
+    longjmp(checkpoint_boot_return, 1);
+}
+#endif
+void front_run(void (*guest)(void)) {
+#ifdef DM_MANUAL_CHECKPOINT
+    uintptr_t stack = dm_checkpoint_main_stack();
+    if (stack) {
+        // The pthread and its bionic TLS remain on the native stack. Only
+        // the game entry runs in the region that can be mapped in a new PID.
+        checkpoint_boot_active = 1;
+        if (!setjmp(checkpoint_boot_return))
+            dm_thread_enter((uintptr_t)checkpoint_main_entry, (uintptr_t)guest, stack + DM_CHECKPOINT_MAIN_STACK_BYTES);
+        checkpoint_boot_active = 0;
+        return;
+    }
+#endif
+    guest();
+}
 void *front_metal_layer(void) { return NULL; }
 int front_screen_max_fps(void) { return 0; }
 void front_screen_match(int fps) { (void)fps; }
@@ -59,6 +91,10 @@ void front_screen_match(int fps) { (void)fps; }
 
 // ---------------- the app ----------------
 static ANativeActivity *g_act;
+#ifdef DM_MANUAL_CHECKPOINT
+ANativeActivity *dm_checkpoint_activity(void) { return g_act; }
+int dm_menu_checkpoint_available(void) { return dm_checkpoint_state() != DM_CHECKPOINT_DISABLED; }
+#endif
 static jmethodID g_audio_menu_method;
 int dm_menu_audio_available(void) { return g_audio_menu_method != NULL; }
 AAssetManager *dm_front_assets(void) { return g_act ? g_act->assetManager : NULL; }   // the APK's assets (overlay_theme.c: the gamepad's theme)
@@ -709,6 +745,9 @@ static void menu_open(int hi) {
 }
 static void ed_cancel(void); static void sp_back(void);
 static void menu_close(void) {
+#ifdef DM_MANUAL_CHECKPOINT
+    if (dm_checkpoint_state() == DM_CHECKPOINT_SAVING) return;
+#endif
     if (atomic_load(&g_edit)) { ed_cancel(); return; }   // the editor first: its changes are kept or thrown away before the game goes on
     if (atomic_load(&g_sp_on)) { sp_back(); return; }    // the save picker: back a step
     if (!atomic_exchange(&g_menu, 0)) return;
@@ -741,6 +780,9 @@ static void menu_audio(void) {
     if (attached) (*g_act->vm)->DetachCurrentThread(g_act->vm);
 }
 static void menu_do(int item) {
+#ifdef DM_MANUAL_CHECKPOINT
+    if (dm_checkpoint_state() == DM_CHECKPOINT_SAVING) return;
+#endif
     if (item == OVM_OVERLAY) { atomic_store(&g_set_overlay, !atomic_load(&g_set_overlay)); atomic_store(&g_overlay, 1); settings_save(); }
     else if (item == OVM_RUMBLE) { int on = !atomic_load(&g_set_rumble); atomic_store(&g_set_rumble, on); dm_haptics_android_set(on); settings_save(); }
     else if (item == OVM_FPS) { atomic_store(&g_set_fps, !atomic_load(&g_set_fps)); settings_save(); }
@@ -756,6 +798,9 @@ static void menu_do(int item) {
     else if (item == OVM_EXPORT) { if (atomic_load(&g_sv_st) == OVX_BUSY) return; save_export(); }
     else if (item == OVM_IMPORT) { dm_haptics_android_tap(); sp_open(); return; }
     else if (item == OVM_AUDIO) { menu_audio(); }
+#ifdef DM_MANUAL_CHECKPOINT
+    else if (item == OVM_CHECKPOINT) dm_checkpoint_request();
+#endif
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
 }
@@ -1591,6 +1636,22 @@ static int romfs_readable(ANativeActivity *act, int sdk) {   // 0: the game cann
     LOG("RomFS: %s, outside the app's files folder (%s granted)", r, what);
     return 1;
 }
+static void start_game(void) {
+    pthread_t t;
+    // The game's main thread: a 16 MB stack mapped here and handed over whole (pthread_attr_setstack), so the range pthread_getattr_np reports, which
+    // svcQueryMemory gives the game as its main thread stack (hle_svc.c), is exactly mapped memory: IL2CPP's garbage collector scans that range from
+    // its bottom, and with bionic's own stack the bottom of the reported range was not readable (SIGSEGV at main+0x2a59b4). A guard page sits below it.
+    size_t ssz = 16 << 20, guard = 64 << 10;
+    uint8_t *stk = mmap(NULL, ssz + guard, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    pthread_attr_t at; pthread_attr_init(&at);
+    if (stk != MAP_FAILED) { mprotect(stk, guard, PROT_NONE); pthread_attr_setstack(&at, stk + guard, ssz); } else pthread_attr_setstacksize(&at, ssz);
+    if (pthread_create(&t, &at, host_thread, NULL)) LOG("[RED] cannot start the host thread"); else pthread_detach(t);
+    pthread_attr_destroy(&at);
+}
+
+#ifdef DM_FIELD_CHECKPOINT
+void dm_checkpoint_start_game(void) { start_game(); }
+#endif
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
     (void)saved; (void)saved_size;
     g_act = act;
@@ -1630,14 +1691,10 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }
     { pthread_t w; if (!pthread_create(&w, NULL, temp_watch, act->vm)) pthread_detach(w); }
     LOG("NX2A host on Android: files %s, RomFS %s, saves %s", g_root, getenv("DM_ROMFS"), act->internalDataPath);
-    pthread_t t; pthread_create(&t, NULL, input_thread, NULL); pthread_detach(t);
-    // The game's main thread: a 16 MB stack mapped here and handed over whole (pthread_attr_setstack), so the range pthread_getattr_np reports, which
-    // svcQueryMemory gives the game as its main thread stack (hle_svc.c), is exactly mapped memory: IL2CPP's garbage collector scans that range from
-    // its bottom, and with bionic's own stack the bottom of the reported range was not readable (SIGSEGV at main+0x2a59b4). A guard page sits below it.
-    size_t ssz = 16 << 20, guard = 64 << 10;
-    uint8_t *stk = mmap(NULL, ssz + guard, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    pthread_attr_t at; pthread_attr_init(&at);
-    if (stk != MAP_FAILED) { mprotect(stk, guard, PROT_NONE); pthread_attr_setstack(&at, stk + guard, ssz); } else pthread_attr_setstacksize(&at, ssz);
-    if (pthread_create(&t, &at, host_thread, NULL)) LOG("[RED] cannot start the host thread"); else pthread_detach(t);
-    pthread_attr_destroy(&at);
+    pthread_t t;
+    if (!pthread_create(&t, NULL, input_thread, NULL)) pthread_detach(t);
+#ifdef DM_MANUAL_CHECKPOINT
+    if (dm_checkpoint_ui_prepare(act, g_root)) return;
+#endif
+    start_game();
 }
