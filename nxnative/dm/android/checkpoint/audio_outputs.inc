@@ -131,13 +131,17 @@ int dm_checkpoint_audio_outputs(int fd, int restore) {
         rc = au_open_at(key, (void *)(uintptr_t)r->event, NULL, (const uint8_t *)param, NULL);
         if (rc) return -EIO;
         aout *a = ao(key);
+        // The pending and released rings share the same buffer sequence.
+        // Append measures occupancy from rel_head to q_tail.
         for (unsigned j = 0; j < q->count; ++j) {
-            a->q[j].b = (gbuf *)(uintptr_t)q->blocks[j].buffer;
-            a->q[j].ptr = (void *)(uintptr_t)q->blocks[j].pcm;
-            a->q[j].size = q->blocks[j].size;
+            unsigned index = (r->count + j) % QMAX;
+            a->q[index].b = (gbuf *)(uintptr_t)q->blocks[j].buffer;
+            a->q[index].ptr = (void *)(uintptr_t)q->blocks[j].pcm;
+            a->q[index].size = q->blocks[j].size;
         }
         a->pos = q->position;
-        atomic_store(&a->q_tail, q->count);
+        atomic_store(&a->q_head, r->count);
+        atomic_store(&a->q_tail, r->count + q->count);
         for (unsigned j = 0; j < r->count; ++j) a->rel[j] = (gbuf *)(uintptr_t)r->released[j];
         atomic_store(&a->rel_tail, r->count);
         atomic_store(&a->vol, r->volume);

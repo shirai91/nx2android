@@ -62,6 +62,88 @@ int main(void) {
 }
 ''')
 
+    def test_audio_output_can_append_after_reclaiming_restored_buffers(self):
+        audio = csrc.read('nxnative/dm/host/hle_audio.c')
+        checkpoint = (ANDROID / 'checkpoint/audio_outputs.inc').read_text()
+        self.run_c(r'''
+#include "checkpoint_io.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#define DM_MANUAL_CHECKPOINT 1
+#define __ANDROID__ 1
+#define HLE_FORCE(symbol, reason, result, name, ...) static result name(__VA_ARGS__)
+#define LOG(...) ((void)0)
+typedef void *AudioUnit;
+typedef void *dispatch_semaphore_t;
+''' + csrc.between(audio, 'enum { FMT_PCM16', '// Registry of open outputs') + r'''
+#define AOMAX 1
+typedef struct { unsigned char *base; size_t data_off, size; } module_t;
+static module_t *module_of(const void *p) { (void)p; return NULL; }
+static int dm_checkpoint_memory_committed(uint64_t address, size_t size) { return address && size; }
+static aout output;
+static aout *checkpoint_pulls[AOMAX];
+static aout *objmap_get(const void *key) { return key == output.checkpoint_key ? &output : NULL; }
+static aout *ao(const void *key) { assert(objmap_get(key)); return &output; }
+static int au_open_at(void *key, void *event, const char *name, const uint8_t *param, void *lr) {
+    (void)name; (void)param; (void)lr;
+    memset(&output, 0, sizeof output);
+    assert(!pthread_mutex_init(&output.m, NULL));
+    output.checkpoint_key = key;
+    output.event = event;
+    output.ch = 6;
+    return 0;
+}
+static void au_start_at(void *key, void *lr) { (void)lr; atomic_store(&ao(key)->state, STATE_STARTED); }
+''' + csrc.function(audio, 'HLE_FORCE("_ZN2nn5audio20AppendAudioOutBuffer')
+                    + csrc.function(audio, 'HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBuffer')
+                    + csrc.between(checkpoint, '// Guest-owned AudioOuts only.', 'void dm_checkpoint_report_audio') + r'''
+static void check_queue(unsigned released, unsigned queued) {
+    uint32_t key;
+    int16_t pcm[4] = {100, -100, 200, -200};
+    gbuf buffers[QMAX + 1];
+    FILE *file = tmpfile();
+    assert(file);
+    assert(!au_open_at(&key, NULL, NULL, NULL, NULL));
+    for (unsigned i = 0; i <= released + queued; ++i) {
+        buffers[i] = (gbuf){pcm, sizeof pcm, sizeof pcm};
+        if (i < released + queued) assert(h_au_Append(&key, &buffers[i]));
+        if (i < released) output.rel[i] = &buffers[i];
+    }
+    atomic_store(&output.q_head, released);
+    atomic_store(&output.rel_tail, released);
+    output.pos = queued ? sizeof pcm[0] : 0;
+    checkpoint_pulls[0] = &output;
+    int fd = fileno(file);
+    assert(!dm_checkpoint_audio_outputs(fd, 0));
+    pthread_mutex_destroy(&output.m);
+    output.checkpoint_key = NULL;
+    assert(!dm_checkpoint_audio_outputs(fd, 1));
+    assert(output.pos == (queued ? sizeof pcm[0] : 0));
+    unsigned head = atomic_load(&output.q_head);
+    for (unsigned i = 0; i < queued; ++i)
+        assert(output.q[(head + i) % QMAX].b == &buffers[released + i]);
+    if (released + queued == QMAX) assert(!h_au_Append(&key, &buffers[QMAX]));
+    for (unsigned i = 0; i < released; ++i) assert(h_au_Released(&key) == &buffers[i]);
+    assert(!h_au_Released(&key));
+    assert(h_au_Append(&key, &buffers[released + queued]));
+    assert(output.q[(head + queued) % QMAX].b == &buffers[released + queued]);
+    pthread_mutex_destroy(&output.m);
+    fclose(file);
+}
+
+int main(void) {
+    unsetenv("DM_AUDIO_DUMP");
+    check_queue(3, 0); // NX2AAU1: the released ring is populated and playback has drained.
+    check_queue(3, 2); // NX2AAU2: rebase pending buffers and retain the partial block position.
+    check_queue(QMAX - 2, 2); // Full before reclaiming, with the next append wrapping the ring.
+}
+''')
+
     def test_spin_continuation_only_accepts_the_registered_post_pop_branch(self):
         hle = (ANDROID.parent / 'host/hle.c').read_text()
         self.run_c(r'''
