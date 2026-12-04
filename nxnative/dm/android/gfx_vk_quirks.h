@@ -9,13 +9,16 @@
 enum vk_quirk {
     VQ_LRZ_TOUCH,    // Adreno LRZ: one-texel depth reads around passes that load depth (gfx_vk_exec_passes.inc lrz_touch); default of DM_VK_LRZ_TOUCH
     VQ_GS_SPLIT,     // geometry-shader split draws (gfx_vk_gs_split.c) run on this GPU when a profile asks (DM_VK_GS_SPLIT=1)
+    VQ_ZC_FLUSH,     // zero-copy pools' CPU writes cleaned to memory before each submission (gfx_vk_core.c vk_pools_sync_): CPU-cached hardware buffers not IO-coherent
+    VQ_ZC_UNCACHED,  // zero-copy hardware buffers allocated for rare CPU access (gfx_vk_core.c zc_cpu_usage): the gralloc maps them uncached, so CPU writes need no cleaning
     VQ_COUNT
 };
 
 typedef struct {
     uint32_t vendor, device, version, api;   // VkPhysicalDeviceProperties
-    int driver;                              // VkDriverId, 0 when the device does not say (Vulkan 1.1 without VK_KHR_driver_properties)
+    int driver;                              // VkDriverId, 0 when the device does not say (Vulkan 1.1 without VK_KHR_driver_properties); Turnip also by its name (below)
     char name[64];                           // the driver's own name ("Qualcomm Technologies Inc. Adreno Vulkan Driver", "turnip Mesa driver")
+    char info[64];                           // the driver's driverInfo ("Mesa 27.0.0-devel (git-2648b2059f)": Turnip's release), empty when it has none
 } vk_gpu;
 
 extern unsigned char g_vk_quirks[VQ_COUNT];

@@ -64,6 +64,13 @@ static pkey g_last_k; static VkPipeline g_last_p;
 // So a capture's new full-screen targets still build at once (SMO's first frog capture: 33 pipelines, two 300 ms frames, once). So do passes into a linear render target:
 // the CPU reads it (lin_back), and SMO's fog wave solver feeds what it reads into the next step, so one step left out lost the Cap Kingdom fog for the run.
 // DM_VK_ASYNC_PIPE=0 (live): every pipeline is built at once
+// DM_VK_SYNC_PIPE_MS=N (live, a profile's): once the builds kept on the replay thread in one present took N ms, a young target's draws go to the background threads too.
+// Fate/Samurai Remnant opened a scene with 22 new pipelines into fresh 400x225 targets: one 1990 ms frame (45-415 ms a build on Turnip, about 88 on average). The
+// cost of the cap: a target drawn only in that present keeps its missing draws (`young target … drawn in 3 presents in a row since` logs the ones redrawn)
+// DM_VK_SYNC_PIPE_SPAN_MS=N (live, a profile's; with DM_VK_SYNC_PIPE_MS): the budget covers the builds of the last N ms instead of one present. The per-present
+// budget is checked before a build, so each present still kept one: Fate's new skinning variants took about 500 ms a build on Turnip, one in each of 3-4 presents
+// in a row (a 1257 ms and a 518 ms frame back to back, no `budget spent` logged)
+static int sync_pipe_live(uint64_t now) { return g_sync_pipe_span_ns ? now - g_sync_pipe_t0 < g_sync_pipe_span_ns : g_sync_pipe_frame == g_tex_frame; }
 #define PIPE_PENDING ((VkPipeline)(uintptr_t)2)
 enum { APQ = 256 };
 static pkey g_apq[APQ]; static int g_apq_h, g_apq_t, g_apq_on;   // queued keys (a draw left out counts as skipped for no pipeline)
@@ -90,10 +97,13 @@ static void *async_pipe_thread(void *arg) {
 static int async_pipe(const pkey *k) {   // 1: queued (the draw is left out); under nothing (takes g_pipe_mu)
     if (!g_async_pipe || k->raster_discard || (S.sh[0] && S.sh[0]->xfb) || (S.sh[2] && S.sh[2]->xfb)) return 0;
     for (int i = 0; i < S.ncol && i < 8; i++) if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;   // (the CPU reads it: lin_back)
-    int natt = 0; for (int i = 0; i < 9; i++) { const vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
+    int natt = 0, young = 0; for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
+            if (g_sync_pipe_ns && g_sync_pipe_ns_used >= g_sync_pipe_ns && sync_pipe_live(tick())) { young = 1; continue; }   // over the budget
             if (g_prof_on) { static int n; if (n++ < 300) VKLOG("pipeline built here: attachment %d %ux%u nvn format %#x drawn in %llu presents in a row (shaders %016llx %016llx)", i, a->w, a->h, a->nvn_format, (unsigned long long)a->rt_frames, (unsigned long long)k->key[0], (unsigned long long)k->key[1]); }
             return 0; } }   // (counted in this present too)
     if (!natt) return 0;
+    if (young) { for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (a && a->rt_frames < 3 && !a->rt_left_out) a->rt_left_out = 1; }
+        static int n; if (n++ < 50) VKLOG("present %llu: sync pipeline budget spent (%.0f ms), a young target's draw goes to the background threads", (unsigned long long)g_tex_frame, g_sync_pipe_ns_used / 1e6); }
     pthread_mutex_lock(&g_apq_mu);
     if (!g_apq_on) { g_apq_on = 1; for (int i = 0; i < 2; i++) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, async_pipe_thread, NULL); pthread_attr_destroy(&a); } }
     int ok = g_apq_h - g_apq_t < APQ; if (ok) { g_apq[g_apq_h % APQ] = *k; g_apq_h++; pthread_cond_signal(&g_apq_cv); }
@@ -103,12 +113,21 @@ static int async_pipe(const pkey *k) {   // 1: queued (the draw is left out); un
 }
 static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
     if (g_last_p && !memcmp(k, &g_last_k, sizeof *k)) return g_last_p == (void *)1 ? VK_NULL_HANDLE : g_last_p;
+    // The pipelines of the last few hundred keys, in front of the locked map: where materials alternate the one-entry memo above misses most draws, and each miss
+    // took the mutex and the map's hash of the whole key (Donkey Kong Bananza's hub on an Odin 3: nvn_hm_get 2.6 % of the replay thread). One slot a hash of a few
+    // of the key's words; a hit compares the whole key. Pipelines in the map are never dropped and only the replay thread reads these. DM_VK_PIPE_FRONT=0 (start-up): off
+    static struct { pkey k; VkPipeline p; } *fc; static int fc_on = -1;
+    if (fc_on < 0) { const char *e = getenv("DM_VK_PIPE_FRONT"); fc_on = !(e && *e == '0') && (fc = calloc(256, sizeof *fc)) != NULL; }
+    const uint64_t *kw = (const uint64_t *)(const void *)k; const size_t nkw = sizeof *k / 8;
+    unsigned fi = (unsigned)(((k->key[0] ^ k->key[1] * 3 ^ k->key[2] * 5 ^ kw[3] * 7 ^ kw[nkw / 4] * 11 ^ kw[nkw / 2] * 13 ^ kw[nkw - 1] * 17) * 0x9E3779B97F4A7C15ull) >> 56);
+    if (fc_on && fc[fi].p && !memcmp(k, &fc[fi].k, sizeof *k)) { g_last_k = *k; g_last_p = fc[fi].p; return fc[fi].p == (void *)1 ? VK_NULL_HANDLE : fc[fi].p; }
     pthread_mutex_lock(&g_pipe_mu); VkPipeline p = nvn_hm_get(&g_pipes, k); pthread_mutex_unlock(&g_pipe_mu);
     if (p == PIPE_PENDING) return VK_NULL_HANDLE;
-    if (p) { g_last_k = *k; g_last_p = p; return p == (void *)1 ? VK_NULL_HANDLE : p; }
+    if (p) { g_last_k = *k; g_last_p = p; if (fc_on) { fc[fi].k = *k; fc[fi].p = p; } return p == (void *)1 ? VK_NULL_HANDLE : p; }
     if (async_pipe(k)) return VK_NULL_HANDLE;
     vkshader_t *stg[3] = {S.sh[0], S.sh[1], S.sh[2]};
-    uint64_t tb = g_prof_on ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
+    uint64_t tb = g_prof_on || g_sync_pipe_ns ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
+    if (g_sync_pipe_ns) { if (!sync_pipe_live(tb)) { g_sync_pipe_frame = g_tex_frame; g_sync_pipe_t0 = tb; g_sync_pipe_ns_used = 0; } g_sync_pipe_ns_used += tick() - tb; }
     pthread_mutex_lock(&g_pipe_mu);
     VkPipeline had = nvn_hm_get(&g_pipes, k);
     if (had) { if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL); p = had; }   // a prewarm thread made it meanwhile
@@ -201,6 +220,41 @@ static void build_dump(void) {   // (the crash handler: no locks, no allocation)
     if (!n) fprintf(stderr, "[dm] [vk] no pipeline was being built\n");
 }
 static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[3]) {
+    // #404: the Samsung driver crashed compiling a pipeline after reporting no vertex-buffer support for RGB16F.
+    // Check the final formats here, after integer remapping and for keys restored by prewarm.
+    // DM_VK_SCALED_FETCH=1 (profile, start-up; off by default): a scaled format the device cannot fetch, read by a float input, is fetched as the integer format of its
+    // layout and converted in the vertex shader (vk_spv_vertex.h; Adreno 740 has no R8G8B8A8_USCALED, the bone indices of Toy Story 3 Complete Edition's characters,
+    // which were all skipped). Vulkan orders each layout UNORM, SNORM, USCALED, SSCALED, UINT, SINT: the integer format is 2 further on. Off, nothing below changes
+    static _Atomic int scaled_on = -1; int scaled = atomic_load(&scaled_on);
+    if (scaled < 0) { const char *e = getenv("DM_VK_SCALED_FETCH"); scaled = e && atoi(e) > 0; atomic_store(&scaled_on, scaled); }
+    VkFormat afmt[16]; uint64_t vi_scaled = 0;
+    for (uint32_t i = 0; i < k->nattr; i++) {
+        VkFormat format = (VkFormat)k->attr[i].fmt; afmt[i] = format;
+        VkFormatProperties properties;
+        vkGetPhysicalDeviceFormatProperties(V.pd, format, &properties);
+        if (!(properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) {
+            int sign = 0; uint32_t l = k->attr[i].loc;
+            if (scaled) switch (format) {
+            case VK_FORMAT_R8_USCALED: case VK_FORMAT_R8G8_USCALED: case VK_FORMAT_R8G8B8_USCALED: case VK_FORMAT_B8G8R8_USCALED: case VK_FORMAT_R8G8B8A8_USCALED:
+            case VK_FORMAT_B8G8R8A8_USCALED: case VK_FORMAT_A8B8G8R8_USCALED_PACK32: case VK_FORMAT_A2R10G10B10_USCALED_PACK32: case VK_FORMAT_A2B10G10R10_USCALED_PACK32:
+            case VK_FORMAT_R16_USCALED: case VK_FORMAT_R16G16_USCALED: case VK_FORMAT_R16G16B16_USCALED: case VK_FORMAT_R16G16B16A16_USCALED: sign = 1; break;
+            case VK_FORMAT_R8_SSCALED: case VK_FORMAT_R8G8_SSCALED: case VK_FORMAT_R8G8B8_SSCALED: case VK_FORMAT_B8G8R8_SSCALED: case VK_FORMAT_R8G8B8A8_SSCALED:
+            case VK_FORMAT_B8G8R8A8_SSCALED: case VK_FORMAT_A8B8G8R8_SSCALED_PACK32: case VK_FORMAT_A2R10G10B10_SSCALED_PACK32: case VK_FORMAT_A2B10G10R10_SSCALED_PACK32:
+            case VK_FORMAT_R16_SSCALED: case VK_FORMAT_R16G16_SSCALED: case VK_FORMAT_R16G16B16_SSCALED: case VK_FORMAT_R16G16B16A16_SSCALED: sign = 2; break;
+            default: break;
+            }
+            if (sign && l < 16 && stg_in[0] && !((stg_in[0]->local[1] | stg_in[0]->local[2]) >> l & 1)) {
+                VkFormat alt = (VkFormat)(format + 2); vkGetPhysicalDeviceFormatProperties(V.pd, alt, &properties);
+                if (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) { afmt[i] = alt; vi_scaled |= 1ull << (l + (sign == 1 ? 16 : 32)); continue; }
+            }
+            // Core vertex formats fit here. Prewarm workers can reject the same format concurrently.
+            static atomic_uchar noted[256];
+            if ((unsigned)format >= sizeof noted / sizeof *noted || !atomic_exchange(&noted[format], 1))
+                VKLOG("[RED] graphics pipeline skipped: vertex attribute %u format %d lacks vertex-buffer support (vertex shader %016llx)",
+                      k->attr[i].loc, (int)format, (unsigned long long)k->key[0]);
+            return (VkPipeline)1;
+        }
+    }
     // DM_VK_PIPE_LOG: one line per pipeline built, with the state that decides how a material is drawn (shaders, cull/front, depth test/write/func,
     // colour formats, blend). For a game where some materials render wrong and others do not, the lines of the wrong material name the state to compare.
     { static int on = -1; if (on < 0) on = getenv("DM_VK_PIPE_LOG") ? atoi(getenv("DM_VK_PIPE_LOG")) : 0;
@@ -223,7 +277,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     const vkshader_t *fs = stg[1] && !k->raster_discard ? stg[1] : NULL; uint32_t xo[3] = {0};
     if (stg[0]) xo[0] = (stg[2] ? stg[2]->in_locs : fs ? fs->in_locs : 0) & ~stg[0]->out_locs;
     if (stg[2]) xo[2] = (fs ? fs->in_locs : 0) & ~stg[2]->out_locs;
-    uint32_t vi_flip = 0;
+    uint64_t vi_flip = vi_scaled;
     if (stg[0]) for (uint32_t a = 0; a < k->nattr; a++) {
         uint32_t l = k->attr[a].loc; int kind = vertex_integer_kind((VkFormat)k->attr[a].fmt);
         if ((kind == 2 && (stg[0]->local[1] >> l & 1)) || (kind == 1 && (stg[0]->local[2] >> l & 1))) vi_flip |= 1u << l;
@@ -231,6 +285,12 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
             vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) : 0, i == 0 ? vi_flip : 0);
+        if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
+            // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
+            static atomic_uchar noted_var; if (!atomic_exchange(&noted_var, 1))
+                VKLOG("[RED] graphics pipeline skipped: no vertex shader variant for the scaled attributes %#llx (vertex shader %016llx)", (unsigned long long)vi_scaled, (unsigned long long)k->key[0]);
+            return (VkPipeline)1;
+        }
         ss[ns++] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, vk_sg_pin(fl[i], NULL), 0, fl[i], mod, "main", NULL};   // (pNext: DM_VK_SUBGROUP_PIN)
     }
     int flat = (int)k->debug_mode;
@@ -242,7 +302,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     if (flat) { static int n; if (n++ < 12) VKLOG("debugging: vertex shader %016llx with fragment %016llx: mode %d (1 magenta, 2 no depth test, 4 no blending); %u colour targets, blending %#x (target 0: src %u dst %u op %u, alpha src %u dst %u op %u, write mask %#x), depth test %u write %u func %u",
         (unsigned long long)stg[0]->key, (unsigned long long)fs->key, flat, k->ncol, k->blend_en, k->bl[0].src, k->bl[0].dst, k->bl[0].eq, k->bl[0].srca, k->bl[0].dsta, k->bl[0].eqa, k->wmask[0], k->dt, k->dw, k->df); }
     VkVertexInputAttributeDescription ad[16]; VkVertexInputBindingDescription bd[17]; VkVertexInputBindingDivisorDescriptionEXT dd[17]; uint32_t ndd = 0;
-    for (uint32_t i = 0; i < k->nattr; i++) ad[i] = (VkVertexInputAttributeDescription){k->attr[i].loc, k->attr[i].binding, (VkFormat)k->attr[i].fmt, k->attr[i].off};
+    for (uint32_t i = 0; i < k->nattr; i++) ad[i] = (VkVertexInputAttributeDescription){k->attr[i].loc, k->attr[i].binding, afmt[i], k->attr[i].off};
     for (uint32_t i = 0; i < k->nbind; i++) { bd[i] = (VkVertexInputBindingDescription){k->bind[i].binding, k->bind[i].stride, (VkVertexInputRate)k->bind[i].rate};
         if (k->bind[i].rate && k->bind[i].divisor > 1) {
             if (V.has_divisor) dd[ndd++] = (VkVertexInputBindingDivisorDescriptionEXT){k->bind[i].binding, k->bind[i].divisor};

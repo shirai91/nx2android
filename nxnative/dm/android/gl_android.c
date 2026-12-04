@@ -23,6 +23,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define GLOG(...) LOG("[gl] " __VA_ARGS__)
 #define RED1(...) do { static int once_; if (!once_) { once_ = 1; LOG("[gl] [RED] " __VA_ARGS__); } } while (0)
@@ -182,18 +183,115 @@ GLW(glCompressedTexImage2D, void, GLenum t, GLint l, GLenum f, GLsizei w, GLsize
 GLW_STACK(glCompressedTexImage3D, void, GLenum t, GLint l, GLenum f, GLsizei w, GLsizei h, GLsizei d, GLint b, GLsizei n, const void *p) { cup_t c = {0, 3, t, l, 0, 0, 0, w, h, d, f, n, p, b}; gl_big(cup_run, &c); }
 GLW_STACK(glCompressedTexSubImage2D, void, GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLsizei n, const void *p) { cup_t c = {1, 2, t, l, x, y, 0, w, h, 1, f, n, p, 0}; gl_big(cup_run, &c); }
 GLW_STACK(glCompressedTexSubImage3D, void, GLenum t, GLint l, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d, GLenum f, GLsizei n, const void *p) { cup_t c = {1, 3, t, l, x, y, z, w, h, d, f, n, p, 0}; gl_big(cup_run, &c); }
-// Immutable storage in a BC format: the decoded format instead
-GLW(glTexStorage2D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h) { REAL(void, glTexStorage2D, GLenum, GLsizei, GLenum, GLsizei, GLsizei); bcfmt b; r_glTexStorage2D(t, levels, bc_of(f, &b) ? b.ifmt : f, w, h); }
+// Immutable storage in a BC format: the decoded format instead; a legacy unsized one as RGBA8 (see below)
+GLW(glTexStorage2D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h) { REAL(void, glTexStorage2D, GLenum, GLsizei, GLenum, GLsizei, GLsizei); bcfmt b; GLenum ff = bc_of(f, &b) ? b.ifmt : (f == 0x1906 || f == 0x1909 || f == 0x190A) ? GL_RGBA8 : f;
+    r_glTexStorage2D(t, levels, ff, w, h); }
 GLW(glTexStorage3D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h, GLsizei d) { REAL(void, glTexStorage3D, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei); bcfmt b; r_glTexStorage3D(t, levels, bc_of(f, &b) ? b.ifmt : f, w, h, d); }
 // More than 8 integer arguments, passed through on the big stack
 typedef struct { uint64_t a[16]; } args_t;
 #define A(i, T) (T)x->a[i]
+// internalformat: the game asks with 0 (the Switch driver accepts it), which OpenGL ES rejects with GL_INVALID_VALUE and leaves a texture with no storage: a render target made this way
+// stays empty and every pass drawn into it is thrown away, which is a window that never shows anything. A sized format with the channel count of `format` instead.
+// The channel count of an unsized format (0: not one), and the sized format with that many channels
+static int fmt_channels(GLenum f) {
+    switch (f) {
+    case 0x1903: case 0x1906: case 0x1909: return 1;   // RED, ALPHA, LUMINANCE
+    case 0x8227: case 0x190A: return 2;                // RG, LUMINANCE_ALPHA
+    case 0x1907: return 3;                             // RGB
+    case 0x1908: return 4;                             // RGBA
+    default: return 0;
+    }
+}
+static GLint sized_for_channels(int ch) { return ch == 1 ? 0x8229 : ch == 2 ? 0x822B : ch == 3 ? 0x8051 : 0x8058; }   // R8, RG8, RGB8, RGBA8
+static GLint sized_for_type(int ch, GLenum type) {   // the sized format with ch channels and the game's type
+    if (type == 0x140B) return ch == 1 ? 0x822D : ch == 2 ? 0x822F : ch == 3 ? 0x881B : 0x881A;   // R16F, RG16F, RGB16F, RGBA16F
+    if (type == 0x1406) return ch == 1 ? 0x822E : ch == 2 ? 0x8230 : ch == 3 ? 0x8815 : 0x8814;   // R32F, RG32F, RGB32F, RGBA32F
+    return sized_for_channels(ch);
+}
+#define GL_LEGACY_FMT(f) ((f) == 0x1906 || (f) == 0x1909 || (f) == 0x190A)
+static GLint ifmt_ok(GLint ifmt, GLenum fmt, GLenum type) {
+    // A legacy unsized format with GL_UNSIGNED_BYTE is valid ES 3, and glTexImage3D has no conversion after this: pass the game's value through there
+    if (GL_LEGACY_FMT(fmt)) return ifmt ? ifmt : (GLint)fmt;
+    int fch = fmt_channels(fmt);
+    if (ifmt != 0) {
+        // A non-zero unsized internalformat: as the game asked, except for the 8-bit / float types, where the sized format that matches format's channels
+        // and the game's type is the same storage. The packed types (GL_UNSIGNED_SHORT_4_4_4_4 / _5_5_5_1 / _5_6_5) keep the format the game asked for:
+        // a sized RGBA8/RGB8 there would be GL_INVALID_OPERATION with no storage (FM24 Touch's case)
+        int ich = fmt_channels((GLenum)ifmt);
+        if (ich && (type == 0x1401 || type == 0x140B || type == 0x1406)) {
+            GLint sized = sized_for_type(fch ? fch : ich, type);
+            { static int said; if (!said++) GLOG("internal format %#x (format %#x, type %#x) -> %#x", ifmt, fmt, type, sized); }
+            return sized;
+        }
+        return ifmt;
+    }
+    int ch = fch ? fch : 4;
+    if (type == 0x140B || type == 0x1406) return sized_for_type(ch, type);
+    { static int said; if (!said++) GLOG("internal format 0 with format %#x: a sized format instead", fmt); }
+    return sized_for_channels(ch);
+}
+// GL_ALPHA / GL_LUMINANCE / GL_LUMINANCE_ALPHA uploads are converted to RGBA8 because glTexStorage2D needs a sized format and a texture stored as RGBA8 cannot
+// later be uploaded with GL_ALPHA / GL_LUMINANCE through glTexSubImage2D. Pass-through (internalformat = format) works on the Adreno 730; the conversion is kept for
+// that storage / sub-upload contract, not because the driver rejects these formats. Converted with the desktop sampling semantics (alpha → 0,0,0,a;
+// luminance → v,v,v,255; luminance-alpha → v,v,v,a).
+// One legacy image converted to RGBA8. The source is read with the game's unpack state: a bound GL_PIXEL_UNPACK_BUFFER is mapped at the pointer's offset (a NULL
+// pointer is offset 0, a valid source), and the rows carry the GL_UNPACK_ALIGNMENT padding and the ROW_LENGTH / SKIP_ROWS / SKIP_PIXELS the game set. Returns a
+// tightly packed buffer, or NULL when there is no data or the map/malloc failed (the caller then passes the game's own internalformat and pointer through)
+static unsigned char *legacy_rgba(GLenum f, GLsizei w, GLsizei h, const void *src) {
+    REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void *, glMapBufferRange, GLenum, GLintptr, GLsizeiptr, GLbitfield); REAL(GLboolean, glUnmapBuffer, GLenum);
+    if (w <= 0 || h <= 0) return NULL;
+    GLint pbo = 0, align = 4, row = 0, skr = 0, skp = 0;
+    r_glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo); r_glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    r_glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row); r_glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skr); r_glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skp);
+    if (!pbo && !src) return NULL;
+    int bpp = (f == 0x190A) ? 2 : 1, al = align > 0 ? align : 1;
+    size_t stride = (size_t)(row > 0 ? row : w) * bpp;
+    stride = (stride + (size_t)al - 1) / (size_t)al * (size_t)al;
+    size_t off = (size_t)skr * stride + (size_t)skp * bpp, need = off + (size_t)(h - 1) * stride + (size_t)w * bpp;
+    const unsigned char *s = src;
+    if (pbo) { s = r_glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, (GLintptr)src, (GLsizeiptr)need, GL_MAP_READ_BIT); if (!s) return NULL; }
+    unsigned char *d = malloc((size_t)w * (size_t)h * 4);
+    if (d) {
+        { static int said; if (!said++) GLOG("legacy format %#x %dx%d -> RGBA8", f, w, h); }
+        const unsigned char *base = s + off;
+        for (GLsizei y = 0; y < h; y++) {
+            const unsigned char *r0 = base + (size_t)y * stride; unsigned char *o = d + (size_t)y * (size_t)w * 4;
+            if (f == 0x190A) for (GLsizei x = 0; x < w; x++) { unsigned char l = r0[x * 2], a = r0[x * 2 + 1]; o[x * 4] = l; o[x * 4 + 1] = l; o[x * 4 + 2] = l; o[x * 4 + 3] = a; }
+            else if (f == 0x1909) for (GLsizei x = 0; x < w; x++) { unsigned char l = r0[x]; o[x * 4] = l; o[x * 4 + 1] = l; o[x * 4 + 2] = l; o[x * 4 + 3] = 255; }
+            else for (GLsizei x = 0; x < w; x++) { o[x * 4] = 0; o[x * 4 + 1] = 0; o[x * 4 + 2] = 0; o[x * 4 + 3] = r0[x]; }
+        }
+    }
+    if (pbo) r_glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+    return d;
+}
+static int unpack_bound(void) {
+    REAL(void, glGetIntegerv, GLenum, GLint *); GLint pbo = 0;
+    r_glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo); return pbo != 0;
+}
 static uint64_t p_glTexImage2D(void *v) { args_t *x = v; REAL(void, glTexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
-    r_glTexImage2D(A(0, GLenum), A(1, GLint), A(2, GLint), A(3, GLsizei), A(4, GLsizei), A(5, GLint), A(6, GLenum), A(7, GLenum), A(8, const void *)); return 0; }
+    GLenum t = A(0, GLenum); GLint level = A(1, GLint), ifmt = A(2, GLint); GLsizei w = A(3, GLsizei), h = A(4, GLsizei); GLenum f = A(6, GLenum), ty = A(7, GLenum);
+    GLint fixed = ifmt_ok(ifmt, f, ty); const void *px = A(8, const void *); unsigned char *conv = NULL; unpack_t u; int plain = 0;
+    // Every level that carries data is converted, not only level 0: the driver would read 4 bytes a texel past the game's 1- or 2-byte buffer. A level with no data
+    // still needs the RGBA8 storage that the lower levels were uploaded into. A bound unpack buffer at offset 0 (px == NULL) is data too.
+    if (ty == GL_UNSIGNED_BYTE && GL_LEGACY_FMT(f)) {
+        if (px || unpack_bound()) {
+            conv = legacy_rgba(f, w, h, px);
+            if (conv) { fixed = GL_RGBA8; f = GL_RGBA; px = conv; unpack_plain(&u); plain = 1; }
+            else fixed = ifmt;   // the map or malloc failed: the game's own internalformat, so its format and pointer still match
+        } else { fixed = GL_RGBA8; f = GL_RGBA; }
+    }
+    r_glTexImage2D(t, level, fixed, w, h, A(5, GLint), f, ty, px);
+    if (plain) unpack_restore(&u);
+    free(conv); return 0; }
 static uint64_t p_glTexSubImage2D(void *v) { args_t *x = v; REAL(void, glTexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
-    r_glTexSubImage2D(A(0, GLenum), A(1, GLint), A(2, GLint), A(3, GLint), A(4, GLsizei), A(5, GLsizei), A(6, GLenum), A(7, GLenum), A(8, const void *)); return 0; }
+    GLenum t = A(0, GLenum), f = A(6, GLenum), ty = A(7, GLenum); GLsizei w = A(4, GLsizei), h = A(5, GLsizei); const void *px = A(8, const void *); unsigned char *conv = NULL; unpack_t u; int plain = 0;
+    // Every level, as in glTexImage2D: a mip level left as GL_ALPHA / GL_LUMINANCE into RGBA8 storage fails with GL_INVALID_OPERATION and stays empty
+    if (ty == GL_UNSIGNED_BYTE && GL_LEGACY_FMT(f)) { conv = legacy_rgba(f, w, h, px); if (conv) { f = GL_RGBA; px = conv; unpack_plain(&u); plain = 1; } }
+    r_glTexSubImage2D(t, A(1, GLint), A(2, GLint), A(3, GLint), w, h, f, ty, px);
+    if (plain) unpack_restore(&u);
+    free(conv); return 0; }
 static uint64_t p_glTexImage3D(void *v) { args_t *x = v; REAL(void, glTexImage3D, GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
-    r_glTexImage3D(A(0, GLenum), A(1, GLint), A(2, GLint), A(3, GLsizei), A(4, GLsizei), A(5, GLsizei), A(6, GLint), A(7, GLenum), A(8, GLenum), A(9, const void *)); return 0; }
+    r_glTexImage3D(A(0, GLenum), A(1, GLint), ifmt_ok(A(2, GLint), A(7, GLenum), A(8, GLenum)), A(3, GLsizei), A(4, GLsizei), A(5, GLsizei), A(6, GLint), A(7, GLenum), A(8, GLenum), A(9, const void *)); return 0; }
 static uint64_t p_glTexSubImage3D(void *v) { args_t *x = v; REAL(void, glTexSubImage3D, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *);
     r_glTexSubImage3D(A(0, GLenum), A(1, GLint), A(2, GLint), A(3, GLint), A(4, GLint), A(5, GLsizei), A(6, GLsizei), A(7, GLsizei), A(8, GLenum), A(9, GLenum), A(10, const void *)); return 0; }
 static uint64_t p_glBlitFramebuffer(void *v) { args_t *x = v; REAL(void, glBlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
@@ -226,6 +324,40 @@ GLW(glClipControl, void, GLenum origin, GLenum depth) {
 }
 GLW(glFrameTerminatorGREMEDY, void, void) {}
 GLW(glStringMarkerGREMEDY, void, GLsizei n, const void *s) { (void)n; (void)s; }
+// Opt-in (env DM_GL_STRAY_SEMI=1, a profile's env row): a ';' after a function body, `void main() {...};`, is accepted by NVIDIA's compiler but is a syntax error on Adreno's ("ERROR: 0:17: ';'
+// : Syntax error"), so the game's movie shaders failed and its frames stayed black. Each such ';' becomes a space (line numbers stay); struct and block bodies keep theirs.
+static int sp_(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static char *strip_stray_semi(const char *src, size_t n, int *hits) {
+    char *o = malloc(n + 1); if (!o) return NULL; memcpy(o, src, n); o[n] = 0;
+    int depth = 0; long open = -1;
+    for (size_t i = 0; i < n; i++) {
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '/') { while (i < n && o[i] != '\n') i++; continue; }
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '*') { i += 2; while (i + 1 < n && !(o[i] == '*' && o[i + 1] == '/')) i++; i++; continue; }
+        if (o[i] == '{') { if (depth++ == 0) open = (long)i; }
+        else if (o[i] == '}' && depth > 0 && --depth == 0) {
+            long b = open - 1; while (b >= 0 && sp_(o[b])) b--;
+            size_t j = i + 1; while (j < n && sp_(o[j])) j++;
+            if (b >= 0 && o[b] == ')' && j < n && o[j] == ';') { o[j] = ' '; (*hits)++; }
+        }
+    }
+    return o;
+}
+GLW(glShaderSource, void, GLuint sh, GLsizei count, const char *const *str, const GLint *len) {
+    REAL(void, glShaderSource, GLuint, GLsizei, const char *const *, const GLint *);
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_GL_STRAY_SEMI"); on = e && *e == '1'; }
+    if (!on || count <= 0 || !str) { r_glShaderSource(sh, count, str, len); return; }
+    char **cp = calloc((size_t)count, sizeof *cp); const char **ps = calloc((size_t)count, sizeof *ps);
+    if (!cp || !ps) { free(cp); free(ps); r_glShaderSource(sh, count, str, len); return; }
+    int hits = 0;
+    for (GLsizei i = 0; i < count; i++) {
+        size_t n = !str[i] ? 0 : (len && len[i] >= 0) ? (size_t)len[i] : strlen(str[i]);
+        cp[i] = str[i] ? strip_stray_semi(str[i], n, &hits) : NULL; ps[i] = cp[i] ? cp[i] : str[i];
+    }
+    { static int said; if (hits && !said++) GLOG("shader %u: %d stray ';' after a function body removed (DM_GL_STRAY_SEMI)", sh, hits); }
+    r_glShaderSource(sh, count, ps, len);
+    for (GLsizei i = 0; i < count; i++) free(cp[i]);
+    free(cp); free(ps);
+}
 
 // ---------- EGL ----------
 // Android's EGL objects are handed to the game as they are; the window surface is a pbuffer, and the frames reach the screen through Vulkan (below)
@@ -357,6 +489,10 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
     r_glFinish();   // the GL work is done before Vulkan reads the buffer
     int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
+    // Opt-in (env DM_GL_SWAP_INTERVAL=n, a profile's env row): the smallest swap interval used when the game sets none or a lower one. Yu-Gi-Oh! Legacy of
+    // the Duelist: Link Evolution never calls eglSwapInterval and its speed is bound to its frame rate, so it would present at 60 and run 2x fast; its profile sets 2.
+    static int minvs = -1; if (minvs < 0) { const char *e = getenv("DM_GL_SWAP_INTERVAL"); minvs = e ? atoi(e) : 0; minvs = minvs < 0 ? 0 : minvs > 4 ? 4 : minvs; if (minvs) GLOG("swap interval at least %d (DM_GL_SWAP_INTERVAL)", minvs); }
+    if (vs < minvs) vs = minvs;
     s->ticket = vk_present_vkimg(s->vk, vs / 60.0);
     G.cur = (G.cur + 1) % 3;
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented (%dx%d)", (unsigned long long)G.frames, G.w, G.h);
@@ -370,12 +506,17 @@ static void *hle_lookup(const char *name) {   // the host's import table (hle.c 
     for (unsigned long i = 0; sec && i < sz / sizeof *sec; i++) if (!strcmp(sec[i].name, name)) return sec[i].fn;
     return NULL;
 }
+// GL entry points are "gl" followed by an upper-case letter (glCreateShader, glGenTextures). "gl" alone also matches glslcCompile and
+// other gl-prefixed names that are not GL entry points; those must keep their normal unimplemented stubs.
+static int is_gl_name(const char *name) {
+    return name && name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z';
+}
 EGLB(eglGetProcAddress, void *, const char *name) {
     static int asked, found; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     if (!name) return NULL;
     void *fn = NULL;
     if (!strncmp(name, "egl", 3)) fn = hle_lookup(name);
-    else if (!strncmp(name, "gl", 2)) {
+    else if (is_gl_name(name)) {
         for (const glw_ent *e = __start_swglw; e < __stop_swglw; e++) if (!strcmp(e->name, name)) { fn = e->fn; break; }
         if (!fn) { void *d = dev_sym(name); if (d) fn = tramp(d); }
     }
@@ -383,4 +524,13 @@ EGLB(eglGetProcAddress, void *, const char *name) {
     if (asked % 200 == 0) GLOG("eglGetProcAddress: %d names asked, %d found (last %s)", asked, found, name);
     pthread_mutex_unlock(&mu);
     return fn;
+}
+// A GL name the game imports by name instead of fetching it through eglGetProcAddress: the loader asks here before it makes an unimplemented stub (hle.c resolve_import), and gets
+// the same pointer eglGetProcAddress would hand out. Layton's Mystery Journey DX imports 22 gl* entry points this way; bound to stubs, nothing was drawn (a black window) while its
+// audio and frames went on
+void *dm_gl_import(const char *name) {
+    if (!is_gl_name(name)) return NULL;
+    for (const glw_ent *e = __start_swglw; e < __stop_swglw; e++) if (!strcmp(e->name, name)) return e->fn;
+    void *d = dev_sym(name);
+    return d ? tramp(d) : NULL;
 }

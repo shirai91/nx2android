@@ -121,6 +121,14 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     return c;
 }
 static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
+// Pages of the guest range that are not mapped (gfx_vk_core's pool copy-back skips them: a memory pool over guest pages can be finalized after the game gave part of its
+// pages back, and reading them would fault; outside the alias region the reservation is mapped as a whole)
+int64_t dm_alias_unmapped(uint64_t a, size_t n) {
+    mem_init();
+    uint64_t a0 = (uint64_t)(uintptr_t)g_alias;
+    if (a < a0 || a > a0 + g_alias_cap || n > a0 + g_alias_cap - a) return 0;
+    return alias_unmapped(a - a0, n);
+}
 static pthread_mutex_t g_phys_mu = PTHREAD_MUTEX_INITIALIZER;   // mem_map_limit: the pool check and the map it allows are one step
 // The alias region and the bytes mapped in it (hle_os.c's address region counts)
 void svc_alias_range(uint8_t **base, size_t *size, uint64_t *mapped) { mem_init(); *base = g_alias; *size = g_alias_cap; *mapped = (uint64_t)atomic_load(&g_alias_mapped); }
