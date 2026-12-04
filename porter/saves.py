@@ -56,7 +56,7 @@ def _request(adb, package, file, lines, timeout=60):
     adb.shell(f'am force-stop {package}')
     body = '\n'.join([*lines, f'request={token}', 'quit']) + '\n'
     adb.shell(f'mkdir -p {shlex.quote(root)} && printf %s {shlex.quote(body)} > {shlex.quote(root + "/" + file)}')
-    try: adb.start_app(package)
+    try: adb.start_app(package, launch_game=True)
     except AdbError:
         adb.shell(f'rm -f {shlex.quote(root + "/" + file)}', check=False)
         raise

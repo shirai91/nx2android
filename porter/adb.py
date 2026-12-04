@@ -178,13 +178,14 @@ class Adb:
             self.run('uninstall', package, timeout=300, retries=1)
             self.run('install', apk, timeout=600, retries=1)
 
-    def start_app(self, package):
+    def start_app(self, package, launch_game=False):
         """Start the installed package's launcher, including optional Java activities and older ports."""
         out = self.shell(f'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {shlex.quote(package)}')
         components = [ln.strip() for ln in out.splitlines() if re.fullmatch(re.escape(package) + r'/[A-Za-z_.$][A-Za-z0-9_.$]*', ln.strip())]
         if len(components) != 1:
             raise AdbError(f'{package}: cannot resolve its launcher activity: {out.strip()}')
-        out = self.shell(f'am start -W -n {shlex.quote(components[0])} 2>&1', timeout=60)
+        extra = ' --ez org.nx2a.extra.LAUNCH_GAME true' if launch_game else ''
+        out = self.shell(f'am start -W -n {shlex.quote(components[0])}{extra} 2>&1', timeout=60)
         if re.search(r'(?im)^(?:Error|Exception)', out):
             raise AdbError(f'{package}: could not start its launcher activity: {out.strip()}')
 

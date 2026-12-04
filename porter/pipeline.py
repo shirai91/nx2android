@@ -1019,8 +1019,11 @@ class Port:
     def host(self):
         PROG.stage('host', step=f'NDK {self.tools["ndk"].name}')
         out = self.aw / ('host-debug' if self.o.debug else 'host')
+        adrenotools_flag = ['--adrenotools'] if (DM / 'third_party/libadrenotools').is_dir() else []
+        if self.o.vulkan_driver and not adrenotools_flag:
+            raise BuildError('--vulkan-driver requires nxnative/dm/third_party/libadrenotools')
         nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)] + ([] if self.o.debug else ['--release'])
-                + (['--adrenotools'] if self.o.vulkan_driver else []), self.logs / 'android_host.log', env=self.env)
+                + adrenotools_flag, self.logs / 'android_host.log', env=self.env)
         self.so = out / 'libdmhost.so'
         if not self.so.is_file(): raise BuildError(f'build.py made no {self.so}')
         ph = out / 'gen' / self.g.id / 'game_profile.h'   # the profile the host was built from, for the data pack (porter host compares it with its checkout's)
@@ -1035,36 +1038,62 @@ class Port:
         icon = self.icon()
         code = version_code(self.pkg_ver, self.o.vercode_offset)
         if self.o.vercode_offset: say(f'versionCode {code} ({self.pkg_ver} + 1 + offset {self.o.vercode_offset})')
-        external = self.external_activity() if self.o.external_display or self.o.native_keyboard else []
         driver = self.o.vulkan_driver
         if driver and driver.name != driver_lib_name(driver):   # packed under a lib*.so name (driver_lib_name), copied beside the host library
             driver = self.so.parent / driver_lib_name(driver); shutil.copyfile(self.o.vulkan_driver, driver)
             say(f'--vulkan-driver: {self.o.vulkan_driver.name} is packed as {driver.name} (Android extracts only lib*.so libraries)')
+        adrenotools_expected = (DM / 'third_party/libadrenotools').is_dir()
+        adrenotools = [self.so.parent / n for n in ADRENOTOOLS_LIBS if (self.so.parent / n).is_file()]
+        if (driver or adrenotools_expected) and len(adrenotools) != len(ADRENOTOOLS_LIBS):
+            missing = [n for n in ADRENOTOOLS_LIBS if not (self.so.parent / n).is_file()]
+            raise BuildError(f'libadrenotools hooks missing ({", ".join(missing)})')
+        if self.o.external_display or self.o.native_keyboard:
+            external = self.external_activity()
+            driver_import = ['--driver-import'] if adrenotools else []
+        elif adrenotools and self._java_toolchain():
+            external = self.external_activity()
+            driver_import = ['--driver-import']
+        else:
+            external, driver_import = [], []
+            if adrenotools:
+                say('in-app GPU driver import skipped: javac and an Android SDK with a platform and build-tools (ANDROID_HOME) are unavailable; APK stays code-less')
+        extra_sos = ([driver] if driver else []) + (adrenotools if (driver or driver_import) else [])
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
-                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
+                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + driver_import + ([] if self.o.debug else ['--release'])
                 + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
-                + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
+                + [a for f in extra_sos for a in ('--extra-so', str(f))],
                 self.logs / 'android_apk.log', env=self.env)
         self.result['apk'] = str(self.apk_path)
         PROG.end(f'{self.apk_path.name}, {self.apk_path.stat().st_size / 2**20:.1f} MB')
 
-    def external_activity(self):
+    def _java_toolchain(self):
         javac = shutil.which('javac')
         roots = toolchain._sdk_roots()
         platforms = [p for root in roots for p in (root / 'platforms').glob('android-*/android.jar')]
         d8s = [p for root in roots for p in (root / 'build-tools').glob('*/d8' + ('.bat' if os.name == 'nt' else ''))]
-        def version(p): return tuple(int(x) for x in re.findall(r'\d+', p.parent.name))
         if not javac or not platforms or not d8s:
+            return None
+        def version(p): return tuple(int(x) for x in re.findall(r'\d+', p.parent.name))
+        return javac, max(platforms, key=version), max(d8s, key=version)
+
+    def external_activity(self):
+        tc = self._java_toolchain()
+        if not tc:
             raise BuildError('--external-display / --native-keyboard needs javac and an Android SDK with a platform and build-tools (set ANDROID_HOME)')
-        platform, d8 = max(platforms, key=version), max(d8s, key=version)
+        javac, platform, d8 = tc
         out = self.aw / 'external-activity'; classes, dex = out / 'classes', out / 'dex'
         shutil.rmtree(out, ignore_errors=True); classes.mkdir(parents=True); dex.mkdir()
         sources = sorted((DM / 'android/java/org/nx2a').glob('*.java'))
         nsp.run([javac, '-source', '8', '-target', '8', '-classpath', platform, '-d', classes, *sources], self.logs / 'android_external_java.log', env=self.env)
         nsp.run([d8, '--min-api', '29', '--lib', platform, '--output', dex, *sorted(classes.rglob('*.class'))], self.logs / 'android_external_dex.log', env=self.env)
-        activity = 'KeyboardExternalActivity' if self.o.native_keyboard else 'ExternalActivity'
-        return ['--dex', dex / 'classes.dex', '--activity', 'org.nx2a.' + activity if self.o.external_display else 'org.nx2a.GameActivity']
+        if self.o.external_display:
+            activity = 'org.nx2a.' + ('KeyboardExternalActivity' if self.o.native_keyboard else 'ExternalActivity')
+        elif self.o.native_keyboard:
+            activity = 'org.nx2a.GameActivity'
+        else:
+            activity = 'org.nx2a.ImportActivity'
+        return ['--dex', dex / 'classes.dex', '--activity', activity]
 
     def theme(self):
         """The on-screen gamepad's theme: only the game's own pack goes in the APK (dm/android/themes/themes.tsv maps title IDs to packs; a game with no row
