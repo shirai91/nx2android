@@ -13,11 +13,13 @@
 #include <android/hardware_buffer.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <math.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -146,27 +148,116 @@ static void driver_row(void) {
     else snprintf(g_vk_driver, sizeof g_vk_driver, "ID %04X %u.%u.%u", vid & 0xffff, d >> 22, d >> 12 & 0x3ff, d & 0xfff);
 }
 
+static char g_vk_internal_dir[512];
+void vk_set_internal_dir(const char *path) {
+    if (path && *path) snprintf(g_vk_internal_dir, sizeof g_vk_internal_dir, "%s", path);
+}
+const char *vk_active_driver(void) { return g_vk_driver; }
+
+static int vk_valid_so_name(const char *s) {
+    if (!s) return 0;
+    size_t n = strlen(s);
+    if (n < 4 || n > 128 || strcmp(s + n - 3, ".so") || strstr(s, "..")) return 0;
+    unsigned char c0 = (unsigned char)s[0];
+    if (!((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9'))) return 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return 0;
+    }
+    return 1;
+}
+
+static int vk_valid_slot_name(const char *s) {
+    if (!s || strncmp(s, "slot-", 5)) return 0;
+    size_t n = strlen(s);
+    if (n < 6 || n > 80) return 0;
+    for (size_t i = 5; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
+    }
+    return 1;
+}
+
+// App-private GPU driver override (<internalDataPath>/gpu_driver/config.txt):
+//   0 = no override (keep bundled/system DM_VK_DRIVER behavior), 1 = explicit system override,
+//   2 = custom app-private driver (drv_dir ends with '/'), -1 = invalid/unsafe override (fall back to system).
+static int vk_read_driver_override(char *drv_dir, size_t drv_dir_sz, char *drv_name, size_t drv_name_sz) {
+    if (!g_vk_internal_dir[0]) return 0;
+    char root[576], cfg[640], slot_path[700], so_path[860];
+    struct stat st;
+    if (snprintf(root, sizeof root, "%s/gpu_driver", g_vk_internal_dir) >= (int)sizeof root) return -1;
+    if (lstat(root, &st)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode) || st.st_uid != getuid()) { VKLOG("[RED] gpu_driver: unsafe private dir; using system driver"); return -1; }
+    if (snprintf(cfg, sizeof cfg, "%s/config.txt", root) >= (int)sizeof cfg) return -1;
+    int fd = open(cfg, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != getuid() || st.st_size <= 0 || st.st_size > 4096) {
+        close(fd); VKLOG("[RED] gpu_driver: invalid private config; using system driver"); return -1;
+    }
+    FILE *f = fdopen(fd, "r");
+    if (!f) { close(fd); return -1; }
+    char mode[32] = "", slot[96] = "", lib[144] = "", line[256];
+    while (fgets(line, sizeof line, f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
+        if (!strncmp(line, "mode=", 5)) snprintf(mode, sizeof mode, "%s", line + 5);
+        else if (!strncmp(line, "slot=", 5)) snprintf(slot, sizeof slot, "%s", line + 5);
+        else if (!strncmp(line, "lib=", 4)) snprintf(lib, sizeof lib, "%s", line + 4);
+    }
+    fclose(f);
+    if (!strcmp(mode, "system")) return 1;
+    if (!strcmp(mode, "custom") && vk_valid_slot_name(slot) && vk_valid_so_name(lib)
+            && snprintf(slot_path, sizeof slot_path, "%s/%s", root, slot) < (int)sizeof slot_path
+            && snprintf(so_path, sizeof so_path, "%s/%s", slot_path, lib) < (int)sizeof so_path
+            && !lstat(slot_path, &st) && S_ISDIR(st.st_mode) && st.st_uid == getuid()
+            && !lstat(so_path, &st) && S_ISREG(st.st_mode) && st.st_uid == getuid() && (st.st_mode & 0222) == 0
+            && snprintf(drv_dir, drv_dir_sz, "%s/", slot_path) < (int)drv_dir_sz
+            && snprintf(drv_name, drv_name_sz, "%s", lib) < (int)drv_name_sz) {
+        return 2;
+    }
+    VKLOG("[RED] gpu_driver: invalid or unsafe custom driver state (mode=%s); using system driver", mode);
+    return -1;
+}
+
 void vk_init(void) {
     static int done; if (done) return; done = 1;
-    // DM_VK_DRIVER=<library>: a Vulkan driver the APK carries (Mesa's Turnip for Adreno; porter --vulkan-driver), loaded through libadrenotools (BSD-2-Clause), which the
-    // APK carries beside it with its hook libraries: a second copy of the system's loader in a linker namespace of its own, whose driver is this library. The loader keeps
-    // making the surface and the swapchain, which Turnip on Android has none of (the platform loader makes them over VK_ANDROID_native_buffer). TOTKDroid, a port of Tears
-    // of the Kingdom 1.4.3 that also replays NVN on Vulkan, measured its Great Sky Island forest at GPU 16-17 ms a frame on Turnip on an Adreno 830 (docs/FPS-2026-10-31.md),
-    // against 22-27 ms here on Qualcomm's driver. A driver that does not load, or offers no Vulkan 1.3 GPU, leaves the system's
-    const char *drv = getenv("DM_VK_DRIVER"); void *lib = NULL;
+    // DM_VK_DRIVER=<library> (or an app-private imported driver from LaunchActivity): a Vulkan driver (Mesa's Turnip for Adreno; porter --vulkan-driver or in-app ZIP),
+    // loaded through libadrenotools (BSD-2-Clause), which the APK carries with its hook libraries: a second copy of the system's loader in a linker namespace of its own,
+    // whose driver is this library. The loader keeps making the surface and the swapchain, which Turnip on Android has none of (the platform loader makes them over
+    // VK_ANDROID_native_buffer). TOTKDroid, a port of Tears of the Kingdom 1.4.3 that also replays NVN on Vulkan, measured its Great Sky Island forest at GPU 16-17 ms a
+    // frame on Turnip on an Adreno 830 (docs/FPS-2026-10-31.md), against 22-27 ms here on Qualcomm's driver. A driver that does not load, or offers no Vulkan 1.3 GPU,
+    // leaves the system's; an explicit user "system" override in app-private config overrides any baked DM_VK_DRIVER.
+    void *lib = NULL;
+    char custom_dir[720] = "", custom_lib[144] = "";
+    int ov = vk_read_driver_override(custom_dir, sizeof custom_dir, custom_lib, sizeof custom_lib);
+    const char *drv = NULL, *drv_dir = NULL, *drv_src = NULL;
+    Dl_info di; char hook_dir[512] = "", hook_dirs[520] = "";   // the APK's extracted libraries (mkapk.py: extractNativeLibs), where adrenotools finds its hooks
+    if (dladdr((void *)vk_init, &di) && di.dli_fname && strrchr(di.dli_fname, '/')) {
+        snprintf(hook_dir, sizeof hook_dir, "%.*s", (int)(strrchr(di.dli_fname, '/') - di.dli_fname), di.dli_fname);
+        snprintf(hook_dirs, sizeof hook_dirs, "%s/", hook_dir);
+    }
+    if (ov == 1) {
+        VKLOG("Vulkan driver: system driver (user override)");
+    } else if (ov == 2) {
+        drv = custom_lib; drv_dir = custom_dir; drv_src = "imported";
+    } else if (ov == 0) {
+        const char *env_drv = getenv("DM_VK_DRIVER");
+        if (env_drv && *env_drv) {
+            if (!vk_valid_so_name(env_drv)) VKLOG("[RED] DM_VK_DRIVER %s: invalid library basename; the system's driver instead", env_drv);
+            else { drv = env_drv; drv_dir = hook_dirs; drv_src = "DM_VK_DRIVER"; }
+        }
+    }
     if (drv && *drv) {
-        Dl_info di; char dir[512] = "", dirs[520] = "";   // the APK's extracted libraries (mkapk.py: extractNativeLibs), where adrenotools finds its hooks and the driver
-        if (dladdr((void *)vk_init, &di) && di.dli_fname && strrchr(di.dli_fname, '/')) {
-            snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(di.dli_fname, '/') - di.dli_fname), di.dli_fname); snprintf(dirs, sizeof dirs, "%s/", dir); }
         void *at = dlopen("libadrenotools.so", RTLD_NOW | RTLD_LOCAL);
         void *(*open_vk)(int, int, const char *, const char *, const char *, const char *, const char *, void **) =
             at ? (void *(*)(int, int, const char *, const char *, const char *, const char *, const char *, void **))dlsym(at, "adrenotools_open_libvulkan") : NULL;
-        if (!open_vk || !*dir) VKLOG("[RED] DM_VK_DRIVER %s: no libadrenotools in the APK (%s); the system's driver instead", drv, at ? "no adrenotools_open_libvulkan" : dlerror());
-        else if (!(lib = open_vk(RTLD_NOW | RTLD_LOCAL, 1 /* ADRENOTOOLS_DRIVER_CUSTOM */, NULL, dir, dirs, drv, NULL, NULL)))
-            VKLOG("[RED] DM_VK_DRIVER %s: adrenotools could not load it from %s; the system's driver instead", drv, dir);
+        if (!open_vk || !*hook_dir || !drv_dir || !*drv_dir)
+            VKLOG("[RED] %s %s: no libadrenotools in the APK (%s); the system's driver instead", drv_src, drv, at ? "no adrenotools_open_libvulkan" : dlerror());
+        else if (!(lib = open_vk(RTLD_NOW | RTLD_LOCAL, 1 /* ADRENOTOOLS_DRIVER_CUSTOM */, NULL, hook_dir, drv_dir, drv, NULL, NULL)))
+            VKLOG("[RED] %s %s: adrenotools could not load it from %s (hooks %s); the system's driver instead", drv_src, drv, drv_dir, hook_dir);
         else if (!(p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr")) || !drv_has_gpu(p_vkGetInstanceProcAddr)) {
-            VKLOG("[RED] DM_VK_DRIVER %s: no Vulkan 1.3 GPU through it; the system's driver instead", drv); lib = NULL; }   // (left loaded: a driver does not always unload cleanly)
-        else VKLOG("Vulkan driver %s through adrenotools, not the system's (%s)", drv, dir);
+            VKLOG("[RED] %s %s: no Vulkan 1.3 GPU through it; the system's driver instead", drv_src, drv); lib = NULL; }   // (left loaded: a driver does not always unload cleanly)
+        else VKLOG("Vulkan driver candidate %s (%s) opened via adrenotools (driver %s, hooks %s); actual loaded driver reported below", drv, drv_src, drv_dir, hook_dir);
     }
     if (!lib) {
         if (!(lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL))) die("[vk] libvulkan.so: %s", dlerror());
