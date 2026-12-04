@@ -87,7 +87,8 @@ BUILD_ID = d[0x40:0x50].hex()
 FS_STATE_OFF = 0
 if BUILD_ID in PATCHES['FRAME_STEP'] and NAME == 'main':
     FS_STATE_OFF = KEY_PAGE_OFF + 0x4000
-    PATCH_OFF = max(PATCH_OFF, (FS_STATE_OFF + 0x4000 + 0xFFFF) & ~0xFFFF)
+    if FAR: IMAGE_SIZE = FS_STATE_OFF + 0x4000   # patch area before the base: the state page is one more zero page of the image (the loaders map IMAGE_SIZE read-write; Astral Chain 1.0.1)
+    else: PATCH_OFF = max(PATCH_OFF, (FS_STATE_OFF + 0x4000 + 0xFFFF) & ~0xFFFF)
 cuts = list(PATCHES['CUTS'].get(BUILD_ID, []))
 for off, ob, nb, why in cuts:
     ob, nb = bytes.fromhex(ob), bytes.fromhex(nb)
@@ -925,7 +926,7 @@ for off, oid, ow, why in obs:
 FRAME_STEP = PATCHES['FRAME_STEP']
 RENDER_SCALE = 0   # 1 = the build has a render-scale stub (state +0x10): the fixups table says so (RENDER_SCALE), and the iOS launcher offers the setting (dm/games/settings.tsv)
 if BUILD_ID in FRAME_STEP and NAME == 'main':
-    assert not FAR and FS_STATE_OFF % 0x1000 == 0 and FS_STATE_OFF + 0x40 <= PATCH_OFF and not any(IMG[FS_STATE_OFF:]), 'frame step state page'
+    assert FS_STATE_OFF % 0x1000 == 0 and (FS_STATE_OFF + 0x40 <= IMAGE_SIZE if FAR else FS_STATE_OFF + 0x40 <= PATCH_OFF) and not any(IMG[FS_STATE_OFF:]), 'frame step state page'
     def fs_site(off, orig):
         ob = bytes.fromhex(orig)
         assert IMG[off:off + len(ob)] == ob, f'frame step original bytes mismatch {off:#x}: {bytes(IMG[off:off + len(ob)]).hex()}'

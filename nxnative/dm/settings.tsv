@@ -205,7 +205,7 @@ DM_PSO_RECORD	str		debug,ios	?	nvn_mtl.m
 DM_PSO_USER	str		debug,ios	?	nvn_mtl.m	
 DM_QOS_EDGES	str		debug	?	hle_thread.c	
 DM_QOS_MAP	bool		debug	?	hle_thread.c	
-DM_RENDER_SCALE	float		debug	live	hle_nvn.c loader.c	games with a render-scale stub (Tears of the Kingdom, Breath of the Wild): the 3D views at that fraction of the game's size; 1.0 gives the game's own dynamic resolution back
+DM_RENDER_SCALE	float		profile	live	hle_nvn.c loader.c	games with a render-scale stub (Tears of the Kingdom, Breath of the Wild): the 3D views at that fraction of the game's size; 1.0 gives the game's own dynamic resolution back
 DM_RES_CHECK	str		debug,ios	?	nvn_mtl.m	
 DM_ROMFS	str		porter	?	front_android.c	a RomFS folder outside the app's files folder (porter install --romfs-at)
 DM_ROMFS_OVERLAY	str		debug	?	hle_fs.c	

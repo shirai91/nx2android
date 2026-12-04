@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `01007300020FA000` |
 | Tested with nx2android | `v0.5.0` |
 | Tested build and device | 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip) |
@@ -17,6 +17,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `overlay=0` | pause menu default on first launch: on-screen gamepad shown (1) or hidden (0) |
+| `docked=0` | pause menu default on first launch: docked mode (1) or handheld mode (0) |
 | `pacing game` | frame pacing preset: DM_FPS_TARGET=0, DM_ADAPTIVE_FPS=0 |
 | `DM_VK_CUBE_ATT_1LAYER=1` | 1 = a cube render target is drawn through its first face only, not all six layers |
 | `DM_VK_VB_CROSS_COPY=1` | 1 = a vertex buffer range across a memory pool chunk's end is bound from a copy, once per submission |
@@ -33,6 +34,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - 30 fps (as on Switch).
 - On the AYN Odin 2 it holds 30 in the first mission's battles and cutscenes. GPU time is 25 to 27 ms a frame at 1600x900 (docked), with spikes to 29 ms, under the 33 ms a frame at 30 fps allows.
+- The game starts in handheld mode (1280x720). In docked mode (1600x900), the in-engine cutscenes after the boss battle hold the GPU at 99% usage. They drop to 23 or 24 fps, and the sound drifts from the picture.
 
 ## Tested devices
 
@@ -43,6 +45,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Options
 
 - The profile packs Turnip by default (`vulkan_driver turnip`; tested with KIMCHI turnip v26.0.0_R8). `--vulkan-driver system` keeps the device's own Qualcomm driver, which was not tested.
+- Lower render resolution (opt-in): the profile does not set it, because the picture looks noticeably softer. To turn it on, add the line `DM_RENDER_SCALE=0.75` to the data pack's `env.txt`, or the row `env	DM_RENDER_SCALE=0.75` to [`android.tsv`](android.tsv) before porting. Then restart the game. At 0.75, handheld renders at 960x540 and docked at 1152x648. This lowers the GPU load, for example to play docked.
 - Keep the profile's env rows. Without them the game loses the GPU in the first mission, the floor is missing after its cutscenes, and black streaks cover the truck "Shoot" section (see the comment header of [`android.tsv`](android.tsv)).
 
 ## Quirks and known issues
