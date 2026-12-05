@@ -546,6 +546,11 @@ class Port:
         ue_cached = self.ue_why and all((self.dirs[v] / 'ue_shaders/stamp').is_file() and
                                       (self.dirs[v] / 'ue_shaders/stamp').read_text() == nsp.ue_stamp(self.dirs[v]) for v in self.versions)
         self.glslc_why = src['glslc_capture'][1] if src['glslc_capture'][0] else ''
+        # A profile's glslc_capture device (game.tsv): no boot capture. The game compiles at run time on the device as usual, and a program the
+        # bundle lacks is saved by the Vulkan host (gfx_vk_shader.c vk_shader_missing) for the next port (Crash Team Racing Nitro-Fueled compiles none in a headless boot)
+        gc = self.g.get('glslc_capture', '')
+        if gc not in ('', 'device'): raise BuildError(f'{self.g.id}: glslc_capture must be device or absent: {gc}')
+        if gc == 'device': self.glslc_why = ''
         capture_needed = self.glslc_why and self.glslc_todo()[1]
         why = ('' if self.oodle_mac else self.oodle_why) or ('' if ue_cached else self.ue_why) or ('' if uel_cached else self.uel_why) or (self.glslc_why if capture_needed else '')
         if why:
@@ -561,6 +566,9 @@ class Port:
 
     # ---- shaders compiled by the game's GLSLC at boot, captured on the Android device ----
     GLSLC_SECS = 60
+    # A every 4 s from 5 s on during the capture run (DM_KEYS, as upstream's build_ipa_from_nsp.py GLSLC_KEYS): Crash Team Racing Nitro-Fueled compiles its two run-time
+    # programs only once its title screen has had a button press; the run keeps its own save and temporary storage, so whatever the presses choose is thrown away with them
+    GLSLC_KEYS = '5:A*7/4'
     GLSLC_SMALL = 16 << 20   # Preserve main's small-file startup RomFS staging.
 
     def glslc_todo(self):
@@ -581,6 +589,15 @@ class Port:
         import tempfile
         import uuid
         want, todo = self.glslc_todo()
+        # A profile's glslc_capture_route (game.tsv): seconds, DM_KEYS steps and optional DM_KBD text in separate columns, for a game that compiles after interactive setup
+        secs, keys, keyboard = self.GLSLC_SECS, self.GLSLC_KEYS, ''
+        route = self.g.get('glslc_capture_route', '')
+        if route:
+            duration, _, steps = route.partition('	')
+            keys, _, keyboard = steps.partition('	')
+            if not duration.isdecimal() or int(duration) < 1 or not keys:
+                raise BuildError(f'{self.g.id}: glslc_capture_route needs seconds, DM_KEYS and optional keyboard text in separate columns')
+            secs = int(duration)
         for v in self.versions:
             if v in todo: continue
             cached = self.dirs[v] / 'glslc_capture'; valid = nsp.glslc_done(cached)
@@ -600,14 +617,18 @@ class Port:
         log.write_text('Android shader capture started; complete device log not retrieved.\n', encoding='utf-8')
         aoc_dir = getattr(self, 'aoc', None)
         if not (aoc_dir and aoc_dir.is_dir()): aoc_dir = None
-        def stage_tree(src_root, dst_root):
+        # A profile's glslc_full_files (game.tsv): RomFS files the boot reads before it compiles its shaders, pushed whole although large.
+        # Crash Team Racing Nitro-Fueled mounts archives/update.pak over the base packs; zero-filled, its newer render passes never load
+        # and the older ones in the base packs crash in CSunOcclusionQueryRenderPass::activate
+        full = set(self.g.words('glslc_full_files', ''))
+        def stage_tree(src_root, dst_root, keep=frozenset()):
             dst_root.mkdir()
             big_files = []
             for src in sorted(src_root.rglob('*')):
                 if not src.is_file(): continue
                 rel = src.relative_to(src_root)
                 size = src.stat().st_size
-                if size > self.GLSLC_SMALL and src.suffix.lower() not in ('.nro', '.nrr'):
+                if size > self.GLSLC_SMALL and src.suffix.lower() not in ('.nro', '.nrr') and rel.as_posix() not in keep:
                     big_files.append((rel.as_posix(), size)); continue
                 dest = dst_root / rel; dest.parent.mkdir(parents=True, exist_ok=True)
                 try: os.link(src, dest)
@@ -620,7 +641,7 @@ class Port:
             adb.push_file(host / 'dmhost', f'{dev}/dmhost')
             adb.push_tree(self.patched, f'{dev}/mods')
             small = staging / 'romfs'
-            big = stage_tree(d / 'RomFS', small)
+            big = stage_tree(d / 'RomFS', small, full)
             if any(small.iterdir()): adb.push_tree(small, f'{dev}/RomFS')
             aoc_small = staging / 'aoc' if aoc_dir else None
             aoc_big = stage_tree(aoc_dir, aoc_small) if aoc_dir else []
@@ -638,9 +659,11 @@ class Port:
             if aoc_dir: env_pairs.append(('AOC_DIR', 'aoc'))
             env_pairs += [('SAVE', 'save'), ('TEMP', 'temp'), ('GLSLC_CAPTURE', 'capture'), ('NVN_SHMAP', 'shader_map.tsv')]
             env = {f'DM_{key}': f'{dev}/{value}' for key, value in env_pairs}
+            env['DM_KEYS'] = keys
+            if keyboard: env['DM_KBD'] = keyboard
             command = ' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())
             PROG.set(step='capturing run-time shaders')
-            say(f'booting {self.app_name} on the Android device to capture its run-time shaders (up to {self.GLSLC_SECS} seconds)')
+            say(f'booting {self.app_name} on the Android device to capture its run-time shaders (up to {secs} seconds)')
             # Main stops early once the profile's outputs exist. Keep that behavior inside
             # the device-side timeout, which also bounds an adb disconnect or a stuck host.
             complete = ' && '.join(f'[ -s {shlex.quote("capture/" + name)} ]' for name in sorted(want or ())) or 'false'
@@ -650,8 +673,8 @@ class Port:
                            f'while kill -0 "$p" 2>/dev/null; do if {complete}; then sleep 1; exit 0; fi; sleep 0.25; done; wait "$p"')
             # Never retry a guest execution after a transport error.
             try:
-                result = adb.shell(f'cd {dev} && chmod 755 dmhost && {command} timeout -k 5 {self.GLSLC_SECS} sh -c {shlex.quote(wait_script)}; '
-                                   'echo "NX2A_GLSLC_EXIT=$?"', timeout=self.GLSLC_SECS + 30, retries=1)
+                result = adb.shell(f'cd {dev} && chmod 755 dmhost && {command} timeout -k 5 {secs} sh -c {shlex.quote(wait_script)}; '
+                                   'echo "NX2A_GLSLC_EXIT=$?"', timeout=secs + 30, retries=1)
             except BaseException:
                 # A transient transport failure can recover before cleanup; save its diagnostic log without retrying the guest or replacing the original error.
                 try: adb.run('pull', f'{dev}/run.log', str(log), timeout=15, retries=1)
