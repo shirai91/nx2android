@@ -41,6 +41,11 @@ static const struct {
     // pipeline change or stride change did not
     {VQ_VB_REBIND, "vb_rebind", "DM_VK_QUIRK_VB_REBIND", powervr,
      "vertex buffer bindings lost between draws the bind cache sees as unchanged: every draw binds them again"},
+    // A feedback loop is undefined on every GPU, but only PowerVR has shown it so far: on the CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) Animal Crossing:
+    // New Horizons' UI colour grade sampled its target as it was before the pass, so the passport never showed. The copy adds pass breaks on other GPUs,
+    // which no device of theirs has been checked for
+    {VQ_FEEDBACK_COPY, "feedback_copy", "DM_VK_QUIRK_FEEDBACK_COPY", powervr,
+     "a draw that samples an attachment of its own pass reads what the pass drew only from a copy made before it"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 

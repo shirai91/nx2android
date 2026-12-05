@@ -1427,6 +1427,9 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
         { extern uint64_t g_order_kept, g_order_ended; static uint64_t pk, pn;   // gfx_vk_exec.c g_order_keep
           if (g_order_kept + g_order_ended > pk + pn) VKLOG("order-only barriers per frame (last 600): %.1f kept inside their pass, %.1f ended it", (g_order_kept - pk) / 600.0, (g_order_ended - pn) / 600.0);
           pk = g_order_kept; pn = g_order_ended; }
+        { extern uint64_t g_fb_draws, g_fb_copies; static uint64_t pd, pc;   // gfx_vk_exec_draws.inc fb_copy
+          if (g_fb_draws > pd) VKLOG("feedback draws per frame (last 600): %.1f sampled a copy of their pass's attachment, %.1f copies (each ended the pass)", (g_fb_draws - pd) / 600.0, (g_fb_copies - pc) / 600.0);
+          pd = g_fb_draws; pc = g_fb_copies; }
         void vk_pass_report(void); vk_pass_report();
         { int vk_oq_stats_line(char *b, size_t n, double frames); char oqb[320];   // samples-passed counting (gfx_vk_occlusion.inc): no line while the game uses no occlusion counter
           if (vk_oq_stats_line(oqb, sizeof oqb, 600) > 0) VKLOG("%s (last 600)", oqb); }

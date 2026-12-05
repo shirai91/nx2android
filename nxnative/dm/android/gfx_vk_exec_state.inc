@@ -142,6 +142,14 @@ static uint64_t g_lst_rd[48]; static int g_lst_nrd;
 // the images each stage's set was last collected with (prepare_draw: a memoized set keeps its last collection's), for the order barrier check below
 typedef struct { uint64_t pool; int64_t off, size; } stimg_t;
 static stimg_t g_stimg[3][32]; static int g_stn[3], g_coll_st = -1;
+// the images each stage's set binds, with the levels and layers of their views and whether as a storage image (tex_desc_for), for fb_mark. A set from the memo
+// brings the list it was made with (set_memo_t): the last collection belongs to another set after an rmemo hit. FB_MAX + 1: too many to keep
+enum { FB_MAX = 32 };
+typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
+static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3];
+static int fb_copy_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_FEEDBACK_COPY"); v = e && *e ? atoi(e) != 0 : vk_quirk(VQ_FEEDBACK_COPY); } return v; }   // (gfx_vk_exec_draws.inc fb_mark; after vk_init)
+static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }   // the entries of a list (fbn) that are kept: FB_MAX + 1 keeps FB_MAX
+static int g_fb_redirect;   // a draw's sets made again with its sampled attachments' twins (fb_copy): the view and set memos are not used or filled
 // Order-only barriers inside a pass (profile key order_keep; DM_VK_ORDER_KEEP=0/1, live, overrides it). Every barrier ends the pass (OP_BARRIER), and on a tiled GPU each
 // pass begun again on the same attachments stores and loads all of them: Monster Hunter Rise orders its fragments (NVN barrier 0x2, sometimes 0x1) between almost every
 // draw of its decal, transparent and effect passes on the 960x540 scene (B10G11R11 + R8 + D24S8), 98 of its 182 passes a frame begun again that way. With the key a barrier
