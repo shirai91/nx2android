@@ -74,8 +74,11 @@ static void *event_notify(void *p) {
     aout *a = p; dm_host_helper_qos(QOS_CLASS_USER_INTERACTIVE);   // the game's audio thread waits on the release event it signals
     for (;;) {
         dispatch_semaphore_wait(a->notify_sem, DISPATCH_TIME_FOREVER);
-        if (atomic_exchange_explicit(&a->notify_pending, 0, memory_order_acq_rel) && a->event)
-            hle_signal_system_event(a->event);
+        // Only while the game's event is bound: Webbed (GameMaker, main+0xac8bf4) opens its output with a local event and destroys it at once, then polls. The service holds its
+        // own end on the console, so the destroyed event is simply never waited on; binding it again here (off a guest thread) aborted. Forgotten once gone: its address is stack
+        void *ev = a->event;
+        if (atomic_exchange_explicit(&a->notify_pending, 0, memory_order_acq_rel) && ev && !hle_signal_bound_system_event(ev))
+            a->event = NULL;
         atomic_store_explicit(&a->notify_armed, 0, memory_order_release);
         if (!atomic_load_explicit(&a->notify_run, memory_order_acquire)) break;
         if (atomic_load_explicit(&a->notify_pending, memory_order_acquire) &&
@@ -336,6 +339,10 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
 }
 HLE_FORCE("_ZN2nn5audio12OpenAudioOutEPNS0_8AudioOutEPNS_2os11SystemEventEPKcRKNS0_17AudioOutParameterE", "connect to the audout service; host AudioUnit / silent sink",
           Result, h_au_Open, void *g, void *ev, const char *name, const uint8_t *param) { return au_open_at(g, ev, name, param, __builtin_return_address(0)); }
+// The named overload without an event (Webbed, GameMaker runner, SDK 12): as OpenAudioOut, no release event bound (the game polls GetReleasedAudioOutBuffer). Left to the SDK it
+// connected to audout:u itself (CreateAudioOutManagerByHipc), which the host does not serve: an abort at the first sound
+HLE_FORCE("_ZN2nn5audio12OpenAudioOutEPNS0_8AudioOutEPKcRKNS0_17AudioOutParameterE", "connect to the audout service (named device, no event); same as OpenAudioOut",
+          Result, h_au_OpenNamed0, void *g, const char *name, const uint8_t *param) { return au_open_at(g, NULL, name, param, __builtin_return_address(0)); }
 // The two default-device overloads (Engage, SDK 12): as OpenAudioOut with the default device name; the overload without an event binds no release event (the game polls GetReleasedAudioOutBuffer)
 HLE_FORCE("_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutEPNS_2os11SystemEventERKNS0_17AudioOutParameterE", "connect to the audout service (default device); same as OpenAudioOut",
           Result, h_au_OpenDef, void *g, void *ev, const uint8_t *param) { return au_open_at(g, ev, NULL, param, __builtin_return_address(0)); }
