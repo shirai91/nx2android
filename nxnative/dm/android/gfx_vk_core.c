@@ -319,6 +319,14 @@ void vk_init(void) {
                 (unsigned long long)V.tbuf_align_uniform, V.tbuf_single_uniform ? "yes" : "no",
                 (unsigned long long)V.tbuf_align_storage, V.tbuf_single_storage ? "yes" : "no",
                 (unsigned long long)V.props.limits.minTexelBufferOffsetAlignment);
+          // DM_VK_X_TBUF_SINGLE=0 (start-up): the single-texel offsets are not used, so a buffer texture at an offset under the alignment is read from a copy (gfx_vk_tex.c
+          // vk_tbuf_view), as on a driver without them. Issue #707: Fire Emblem: Three Houses' eye tables sit 32 bytes past a multiple of 64; the Adreno 830 has no single-texel
+          // offsets and reads them from the copy with clean faces, an Adreno 840 shows black squares and noise on the faces: this tells whether its direct views are the cause
+          const char *e = getenv("DM_VK_X_TBUF_SINGLE");
+          if (e && !atoi(e) && (V.tbuf_single_uniform || V.tbuf_single_storage)) {
+              V.tbuf_single_uniform = V.tbuf_single_storage = 0;
+              VKLOG("texel buffer single-texel offsets not used (DM_VK_X_TBUF_SINGLE=0): buffer textures under the alignment are read from a copy");
+          }
       }
       int ctl = v13 ? f13.subgroupSizeControl : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)[0];   // (enabled below with the rest of the chain)
       V.sg_size = sg.subgroupSize; V.sg_stages = sg.supportedStages; V.sg_ops = sg.supportedOperations; V.sg_quad_all = sg.quadOperationsInAllStages;
