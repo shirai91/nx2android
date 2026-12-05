@@ -16,8 +16,6 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `pacing game` | frame pacing preset: DM_FPS_TARGET=0, DM_ADAPTIVE_FPS=0 |
-| `DM_AUDREN_SECOND=1` | a second renderer the game opens while the first is running is driven by the same render thread, one frame after each of the first, its DeviceSink output mixed … |
-| `DM_VK_INT_ATTR_FLOAT_FETCH=1` | an integer-declared vertex input whose attribute format is not a 32-bit float or an integer format (UNORM, SNORM, half float) keeps that format, and the vertex … |
 | `DM_VK_UBO_CONST_COMPONENT=1` | 1 = uniform buffer chains whose component index is a constant hidden behind the translator's shifts and single-store function variables get that constant, and … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
