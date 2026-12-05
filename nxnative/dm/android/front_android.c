@@ -49,7 +49,8 @@ void front_screen_match(int fps) { (void)fps; }
 
 // ---------------- the app ----------------
 static ANativeActivity *g_act;
-static jmethodID g_audio_menu_method;
+static jmethodID g_audio_menu_method, g_cheat_import_method;
+int dm_menu_cheat_import_available(void) { return g_cheat_import_method != NULL; }
 int dm_menu_audio_available(void) { return g_audio_menu_method != NULL; }
 AAssetManager *dm_front_assets(void) { return g_act ? g_act->assetManager : NULL; }   // the APK's assets (overlay_theme.c: the gamepad's theme)
 static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -603,7 +604,7 @@ int dm_menu_state(void) {
     }
     return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 |
            (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 << 9 | atomic_load(&g_sv_st) << 20 | (atomic_load(&g_sv_n) & 15) << 24 | pad_labels() << 8 |
-           dm_cheats_master() << 13 | atomic_load(&g_menu_tab) << 28;
+           dm_cheats_master() << 13 | (atomic_load(&g_ch_ver) & 1) << 14 | atomic_load(&g_menu_tab) << 28;
 }
 int dm_overlay_fps(void) { return atomic_load(&g_set_fps) && !atomic_load(&g_menu); }   // gfx_vk_present.c draws the counter (not while the menu holds the game)
 static void menu_open(int hi) {
@@ -637,15 +638,27 @@ static void menu_opacity(int v) {   // the slider: a new value is drawn at once 
 }
 static void menu_tab(int t) { t = (t % OVM_TABS + OVM_TABS) % OVM_TABS; if (atomic_exchange(&g_menu_tab, t) != t) dm_haptics_android_tap(); dm_overlay_redraw(); }
 static void ed_open(void); static void sp_open(void); static void ch_open(void); static void save_export(void);
-static void menu_audio(void) {
-    if (!g_act || !g_act->vm || !g_act->clazz || !g_audio_menu_method) return;
+JNIEXPORT jstring JNICALL Java_org_nx2a_CheatImportActivity_cheatBuild(JNIEnv *e, jclass cls) {
+    (void)cls; return (*e)->NewStringUTF(e, dm_cheats_build());
+}
+JNIEXPORT jstring JNICALL Java_org_nx2a_CheatImportActivity_cheatDirectory(JNIEnv *e, jclass cls) {
+    (void)cls; return (*e)->NewStringUTF(e, dm_cheats_dir_path());
+}
+JNIEXPORT void JNICALL Java_org_nx2a_CheatImportActivity_importFinished(JNIEnv *e, jclass cls) {
+    (void)e; (void)cls;
+    dm_cheats_reload_disabled();
+    atomic_fetch_add(&g_ch_ver, 1);   // redraw the file count while the parent menu is paused
+    dm_overlay_redraw();
+}
+static void menu_java_action(jmethodID method) {
+    if (!g_act || !g_act->vm || !g_act->clazz || !method) return;
     JNIEnv *e = NULL; int attached = 0;
     if ((*g_act->vm)->GetEnv(g_act->vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) {
         if ((*g_act->vm)->AttachCurrentThread(g_act->vm, &e, NULL) != JNI_OK) return;
         attached = 1;
     }
-    (*e)->CallVoidMethod(e, g_act->clazz, g_audio_menu_method);
-    if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); LOG("[menu] audio selection is unavailable"); }
+    (*e)->CallVoidMethod(e, g_act->clazz, method);
+    if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionClear(e); LOG("[menu] Android action is unavailable"); }
     if (attached) (*g_act->vm)->DetachCurrentThread(g_act->vm);
 }
 static void menu_do(int item) {
@@ -659,8 +672,9 @@ static void menu_do(int item) {
     else if (item == OVM_OPACITY) return;   // (the slider is dragged, or stepped with left and right)
     else if (item == OVM_EXPORT) { if (atomic_load(&g_sv_st) == OVX_BUSY) return; save_export(); }
     else if (item == OVM_IMPORT) { dm_haptics_android_tap(); sp_open(); return; }
-    else if (item == OVM_AUDIO) { menu_audio(); }
+    else if (item == OVM_AUDIO) { menu_java_action(g_audio_menu_method); }
     else if (item == OVM_ENABLE_CHEATS) { dm_cheats_master_set(!dm_cheats_master()); }
+    else if (item == OVM_CHEAT_IMPORT) { menu_java_action(g_cheat_import_method); return; }
     else if (item == OVM_CHEATS) { dm_haptics_android_tap(); ch_open(); return; }
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
@@ -1540,6 +1554,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     JNIEnv *env = act->env;
     jclass activity_class = (*env)->GetObjectClass(env, act->clazz);
     if (activity_class) g_audio_menu_method = (*env)->GetMethodID(env, activity_class, "openAudioMenu", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (activity_class) g_cheat_import_method = (*env)->GetMethodID(env, activity_class, "pickCheatFile", "()V");
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) (*env)->DeleteLocalRef(env, activity_class);
     snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);

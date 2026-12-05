@@ -163,6 +163,7 @@ const char *dm_cheat_why_at(int i);   // The disabled state's reason (" (unsuppo
 int dm_cheat_kind_at(int i);          // 0 a plain row (click toggles), 1 master (always on, no toggle), 2 disabled (broken or killed at run time), 3 a label (credits, a section marker)
 int dm_cheat_on_at(int i);
 void dm_cheat_toggle(int i);          // The click on a plain row: flips the cheat (an on / off pair as one switch) and rewrites <build ID>.enabled
+void dm_cheats_reload_disabled(void); // Reload a newly imported list with manual activation.
 void dm_cheats_reload(void);          // "Reload cheats": re-reads the file (the same path), so edits during play need no re-launch
 // What the panel shows beyond the menu (hle_cheats.c header: labels and sections, the meta file of scripts/cheat_anchor.py)
 enum { DM_CHEAT_LABEL = 1, DM_CHEAT_SECTION_START = 2, DM_CHEAT_PAIR_ON = 4, DM_CHEAT_PAIR_OFF = 8,

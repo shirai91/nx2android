@@ -2089,6 +2089,18 @@ void dm_cheats_reload(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
+// Import replaces the old list. Do not carry its active switches into a file with reused entry names.
+void dm_cheats_reload_disabled(void) {
+    dm_cheats_master_set(0);
+    pthread_mutex_lock(&g_lock);
+    g_non = 0;
+    load_all();
+    for (int i = 0; i < g_ncheat; i++) g_cheat[i].on = g_cheat[i].master;
+    states_save();
+    report_build();
+    pthread_mutex_unlock(&g_lock);
+}
+
 // The dry run: what cheat i would write right now, one line per write ("main+0x… (2 bytes): 37 -> 999"), nothing written
 // and nothing turned off (static registers, never-decrease state, the failure counts and C4's previous-keys value are
 // left as they were). The cheats a pass runs before it (the masters, the enabled plain cheats earlier in the file) are
