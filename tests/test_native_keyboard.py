@@ -38,7 +38,8 @@ class NativeKeyboard(unittest.TestCase):
 
     def test_external_display_without_keyboard_keeps_native_activity(self):
         source = pipeline.DM / 'android/java/org/nx2a/ExternalActivity.java'
-        self.assertIn('extends NativeActivity', source.read_text(encoding='utf-8'))
+        self.assertIn('extends CheatImportActivity', source.read_text(encoding='utf-8'))
+        self.assertIn('extends NativeActivity', source.with_name('CheatImportActivity.java').read_text(encoding='utf-8'))
         self.assertNotIn('readKeyboard(', source.read_text(encoding='utf-8'))
 
 

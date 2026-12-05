@@ -76,6 +76,7 @@ __attribute__((weak)) int dm_overlay_stick_at(int stick, float W, float H, float
 __attribute__((weak)) int64_t dm_overlay_pressed(int ctl, uint64_t bit) { (void)ctl; (void)bit; return 0; }
 __attribute__((weak)) int dm_menu_state(void) { return -1; }
 __attribute__((weak)) int dm_menu_scroll_position(void) { return 0; }
+__attribute__((weak)) int dm_menu_cheat_import_available(void) { return 0; }
 __attribute__((weak)) int dm_menu_audio_available(void) { return 0; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
@@ -83,6 +84,8 @@ __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
 __attribute__((weak)) int dm_save_note(char *out, int cap) { if (cap > 0) out[0] = 0; return OVX_IDLE; }   // front_android.c: the save manager's rows
 __attribute__((weak)) int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]) { (void)rows; return 0; }
+__attribute__((weak)) int dm_cheat_rows(ov_srow rows[OVM_VIEW_ROWS]) { (void)rows; return 0; }
+__attribute__((weak)) int dm_cheats_ncheats(void) { return 0; }   // hle_cheats.c: how many the loaded file has (the game tab's Cheat list row)
 __attribute__((weak)) int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) { (void)layout; (void)ctl; (void)x; (void)y; *s = 1; return 0; }
 __attribute__((weak)) int dm_overlay_custom_ver(void) { return 0; }
 __attribute__((weak)) int dm_overlay_hidden(int layout, int ctl) { (void)layout; (void)ctl; return 0; }
@@ -428,6 +431,9 @@ static const char *ovm_label(int it) {
     case OVM_COLOUR: return TR("Colour", "颜色");
     case OVM_OUTLINE: return TR("Outline", "描边");
     case OVM_SIZE: return TR("Size", "大小");
+    case OVM_ENABLE_CHEATS: return TR("Enable cheats", "启用金手指");
+    case OVM_CHEATS: return TR("Cheat list", "金手指列表");
+    case OVM_CHEAT_IMPORT: return TR("Import cheat file", "导入金手指文件");
     case OVM_RESUME: return TR("Resume", "继续游戏");
     default: return "";
     }
@@ -438,6 +444,8 @@ static const char *ovm_button(int it) {
     case OVM_EXPORT: return TR("Export", "导出");
     case OVM_IMPORT: return TR("Import", "导入");
     case OVM_AUDIO: return TR("Select", "选择");
+    case OVM_CHEATS: return TR("Open", "打开");
+    case OVM_CHEAT_IMPORT: return TR("Import", "导入");
     default: return NULL;
     }
 }
@@ -453,11 +461,11 @@ static int ov_val_cur(int it, int o) { return it == OVM_POS ? fpso_pos(o) : it =
 static float ov_val_w(int it, int is) {   // the widest value's width
     float w = 0; for (int v = 0; v < ov_val_n(it); v++) w = fmaxf(w, cv_text_w(ov_val_name(it, v), is)); return w;
 }
-static int ovm_bit(int it) { return it == OVM_OVERLAY ? 0 : it == OVM_RUMBLE ? 1 : it == OVM_SR ? 23 : 3; }   // the switch's bit in dm_menu_state (overlay_layout.h)
+static int ovm_bit(int it) { return it == OVM_OVERLAY ? 0 : it == OVM_RUMBLE ? 1 : it == OVM_SR ? 23 : it == OVM_ENABLE_CHEATS ? 28 : 3; }   // the switch's bit in dm_menu_state (overlay_layout.h)
 static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, sh = rh * 0.40f, sw = sh * 1.85f;
-    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1, sel = (st >> 4 & 15) - 1, op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, 13..15: the sharpness step)
+    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1 | (st >> 27 & 1) << 2, sel = (st >> 4 & 15) - 1, op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, 13..15: the sharpness step)
     float offset = fmaxf(0, fminf(ov_menu_scroll_rows(position), ov_menu_scroll_limit(tab)));
     int is = (int)fmaxf(1, roundf(rh * 0.30f / PF_CAP));
     for (; is > 1; is--) {   // the widest row: its label, a gap and its control
@@ -466,6 +474,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             float lw = cv_text_w(ovm_label(i), is); const char *btn = ovm_button(i);
             float cw = ov_val_n(i) ? ov_val_w(i, is) + 2 * sh
                      : i == OVM_MODE || i == OVM_PAD || i == OVM_ZONE ? 2 * (fmaxf(cv_text_w(ovm_seg(i, 0), is), cv_text_w(ovm_seg(i, 1), is)) + sh)
+                     : i == OVM_CHEATS ? cv_text_w(btn, is) + 2 * sh + gap + fmaxf(cv_text_w("999", is), cv_text_w("none", is))
                      : btn ? cv_text_w(btn, is) + 2 * sh
                      : sw + gap + fmaxf(cv_text_w(TR("ON", "开"), is), cv_text_w(TR("OFF", "关"), is));
             need = fmaxf(need, i == OVM_OPACITY ? fmaxf(lw / 0.38f, cv_text_w("80%", is) / 0.14f)
@@ -521,6 +530,10 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_text(target, x1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : tc);
         } else if (btn) {   // a button
             float bw = cv_text_w(btn, is) + 2 * sh, b[4] = {x1 - bw, cy - rh * 0.30f, bw, rh * 0.60f}; cv_button(target, b, btn, 0, 0);
+            if (it == OVM_CHEATS) {   // how many the loaded file has, left of the button ("none" when there is no file)
+                char c[16]; int n = dm_cheats_ncheats(); if (n) snprintf(c, sizeof c, "%d", n); else snprintf(c, sizeof c, "%s", "none");
+                cv_text(target, b[0] - gap - cv_text_w(c, is), cy, c, is, C_DIM);
+            }
         } else if (it == OVM_MODE || it == OVM_PAD || it == OVM_ZONE) {   // two segments, the current one filled: handheld (performance) | docked (resolution); by position | by label; circle | half screen
             const char *seg[2] = {ovm_seg(it, 0), ovm_seg(it, 1)};
             int cur = it == OVM_MODE ? st >> 2 & 1 : it == OVM_PAD ? st >> 28 & 1 : dm_overlay_stick_zone() != 0;
@@ -592,26 +605,43 @@ static void ov_edit_panel(const ov_canvas *cv, int st, float W, float H) {
     for (int i = OVE_DISCARD; i <= OVE_KEEP; i++) { float b[4]; ov_ed_button(i, pr, b); cv_button(cv, b, ov_ed_word(i), i == OVE_DISCARD, i == held); }
 }
 // The save picker (overlay_layout.h OVS_*): the menu panel's rows, as front_android.c fills them (dm_save_rows); letters as the menu's (notes a little smaller),
-// each kind of row at one size: the largest at which all its rows' two texts fit
-static void ov_save_panel(const ov_canvas *cv, int st) {
-    ov_srow rows[OVM_VIEW_ROWS]; if (!dm_save_rows(rows)) return;
+// each kind of row at one size: the largest at which all its rows' two texts fit (a master cheat has a size of its own, so its long title shrinks only itself; the
+// cheat picker's rows sit a step under its title, which keeps the header the largest text on the panel)
+static void ov_rows_panel(const ov_canvas *cv, int st, const ov_srow *rows, int nrows) {
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, room = rw - rh * 0.3f; int sel = (st >> 4 & 15) - 1, is0 = (int)fmaxf(1, roundf(rh * 0.30f / PF_CAP)), size[OVS_BACK + 1];
     for (int k = 0; k <= OVS_BACK; k++) size[k] = k == OVS_NOTE ? (int)fmaxf(1, roundf(is0 * 0.8f)) : is0;
-    for (int row = 0; row < OVM_VIEW_ROWS; row++) { const ov_srow *q = &rows[row]; int *s = &size[q->style];
-        while (*s > 1 && cv_text_w(q->left, *s) + (q->right[0] ? gap + cv_text_w(q->right, *s) : 0) > room) --*s; }
+    if (st & OVC_ST) size[OVS_ITEM] = size[OVS_MASTER] = (int)fmaxf(1, roundf(is0 * 0.8f));   // the cheat picker: a cheat's name at the notes' size, the header above it
+    for (int row = 0; row < nrows; row++) { const ov_srow *q = &rows[row]; int *s = &size[q->style];
+        int floor = q->style == OVS_NOTE ? (int)fmaxf(1, roundf(is0 * 0.55f)) : 1;   // a long reason keeps readable letters (front_android.c shortens it too)
+        if ((st & OVC_ST) && (q->style == OVS_ITEM || q->style == OVS_MASTER)) floor = *s;   // the cheat picker cuts a long name to its row instead (below): one credit line must not shrink every name on the page
+        while (*s > floor && cv_text_w(q->left, *s) + (q->right[0] ? gap + cv_text_w(q->right, *s) : 0) > room) --*s; }
     cv_rrect(cv, 0, 0, p[2], p[3], rh * 0.18f, C_BG);
-    for (int row = 0; row < OVM_VIEW_ROWS; row++) {
+    for (int row = 0; row < nrows; row++) {
         const ov_srow *q = &rows[row]; ov_menu_rowrect(p, row, r); float cy = r[1] + rh / 2, x0 = r[0] + rh * 0.15f, x1 = r[0] + rw - rh * 0.15f;
         if (q->style == OVS_EMPTY) continue;
         int is = size[q->style];
         if (row == sel) cv_rrect(cv, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
         if (q->style == OVS_BACK) { cv_rrect(cv, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE); cv_text(cv, r[0] + (rw - cv_text_w(q->left, is)) / 2, cy, q->left, is, C_ACCENT); continue; }
         if (q->style == OVS_BUTTON) { float bw = fminf(rw, cv_text_w(q->left, is) + 4 * gap), b[4] = {r[0] + (rw - bw) / 2, cy - rh * 0.34f, bw, rh * 0.68f}; cv_button(cv, b, q->left, 1, row == sel); continue; }
-        cv_text(cv, x0, cy, q->left, is, q->style == OVS_TITLE || row == sel ? C_WHITE : C_DIM);
+        char left[sizeof q->left]; snprintf(left, sizeof left, "%s", q->left);
+        float lroom = room - (q->right[0] ? gap + cv_text_w(q->right, is) : 0);
+        if ((st & OVC_ST) && (q->style == OVS_ITEM || q->style == OVS_MASTER) && cv_text_w(left, is) > lroom) {   // a name too long for its row is cut (dm_cheat_rows' buffer is finite too); the pack's own file has it whole
+            while (*left && cv_text_w(left, is) + cv_text_w("\xe2\x80\xa6", is) > lroom) pf_chop(left, strlen(left));
+            size_t n = strlen(left); if (n + 3 < sizeof left && cv_text_w("\xe2\x80\xa6", is) <= lroom) memcpy(left + n, "\xe2\x80\xa6", 4);
+        }
+        cv_text(cv, x0, cy, left, is, q->style == OVS_TITLE || row == sel ? C_WHITE : C_DIM);
         if (q->right[0]) cv_text(cv, x1 - cv_text_w(q->right, is), cy, q->right, is, C_DIM);
         if (q->style == OVS_TITLE) cv_rrect(cv, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
     }
+}
+static void ov_save_panel(const ov_canvas *cv, int st) {
+    ov_srow rows[OVM_VIEW_ROWS]; if (!dm_save_rows(rows)) return;
+    ov_rows_panel(cv, st, rows, OVM_VIEW_ROWS);
+}
+static void ov_cheat_panel(const ov_canvas *cv, int st) {
+    ov_srow rows[OVM_VIEW_ROWS]; if (!dm_cheat_rows(rows)) return;
+    ov_rows_panel(cv, st, rows, OVM_VIEW_ROWS);
 }
 static void ov_panel(int st, int position) {   // the pause menu, the text entry or the layout editor, for menu state st (dm_menu_state), into the panel's rows of the upload buffer
     ov_canvas cv = {g_ov.px, g_ov.w, 0, g_ov.h + g_ov.sh, g_ov.pw, g_ov.ph};
@@ -619,6 +649,7 @@ static void ov_panel(int st, int position) {   // the pause menu, the text entry
     if (st & OVT_ST) ov_text_panel(&cv);   // a text entry is open (dm_menu_state)
     else if (st & OVE_ST) ov_edit_panel(&cv, st, (float)g_sext.width, (float)g_sext.height);
     else if (st & OVS_ST) ov_save_panel(&cv, st);
+    else if (st & OVC_ST) ov_cheat_panel(&cv, st);
     else ov_menu_panel(&cv, st, position);
 }
 // The phone window uses the same menu raster as Vulkan, independently of the external swapchain.
@@ -636,6 +667,7 @@ JNIEXPORT jintArray JNICALL Java_org_nx2a_ExternalActivity_externalMenuPixels(JN
     if (st & 0x10000) ov_text_panel(&cv);
     else if (st & OVE_ST) ov_edit_panel(&cv, st, (float)W, (float)H);
     else if (st & OVS_ST) ov_save_panel(&cv, st);
+    else if (st & OVC_ST) ov_cheat_panel(&cv, st);
     else ov_menu_panel(&cv, st, dm_menu_scroll_position());
     size_t count = (size_t)w * h; jint *argb = malloc((count + 2) * sizeof *argb);
     if (!argb) { free(pixels); return NULL; }
