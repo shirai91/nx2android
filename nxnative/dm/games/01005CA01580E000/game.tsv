@@ -39,4 +39,3 @@ shader_note	Persona 5 Royal shaders (provisional profile)
 # the rewritten modules are larger than the default 64 MB of used memory (Age of Calamity: 66.6 MB → 72 MB)
 mem_used	0x4c00000
 # a battle clears only the alpha of its scene target (mask 0x8): cleared whole, the 3D battle was black
-android_tex_clear_mask	on

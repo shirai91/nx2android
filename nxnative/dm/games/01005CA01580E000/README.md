@@ -1,0 +1,44 @@
+<!-- game facts: made by docs/gen_tables.py from android.tsv; edit android.tsv, not this block -->
+# Persona 5 Royal
+
+![Persona 5 Royal](../../../../docs/images/persona-5-royal.jpg)
+
+| | |
+|---|---|
+| Status | **playable** |
+| Title ID | `01005CA01580E000` |
+| Tested with nx2android | `v0.4.0` |
+| Tested build and device | v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
+| App package | `org.nx2a.persona5royal` |
+
+Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
+<!-- end of the game facts -->
+
+## Game version
+
+- Update 1.0.2 (v65536).
+
+## Frame rate
+
+- 30 fps, steady (33.3 ms frames) in about two hours of play. 60 fps is not tested.
+
+## Tested devices
+
+| Device | GPU | Vulkan driver | Game version | nx2android | Result |
+|---|---|---|---|---|---|
+| AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip (Mesa 26.0.0-devel) | 1.0.2 (v65536) | `v0.4.0` | playable |
+
+What was tested:
+
+- **Played from the beginning to Ryuji's awakening (Captain Kidd)**, battles included: no glitches seen.
+- About 117 minutes in one session at a steady 30 fps, with no missing shader.
+- Before the fix, frames from earlier scenes stayed on screen and overlapped the new ones from the first moments after launch. After the fix, none.
+
+## Options
+
+- Tested with the Turnip Vulkan driver: port with it (`--vulkan-driver`).
+
+## Quirks and known issues
+
+- One freeze of about 1.3 s in two hours, likely Vulkan pipelines being built the first time. They are kept for the next launch.
+- Two short audio stalls (about 0.2 s) in two hours. The sound came back each time.

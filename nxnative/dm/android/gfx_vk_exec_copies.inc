@@ -422,7 +422,6 @@ static void copy_t2t(const p_copy_t2t *c) {
     t2t_lin_back(cb, d, k.dst, df, &k);
     vk_img_barrier_all(cb);
 }
-#if DM_GAME_TEX_CLEAR_MASK
 // A texture clear of some channels only, as a draw: dm/android/shaders/maskclear.* with the mask as the colour write mask, in a pass of its own over the one level and
 // layer, cut to the clear's rectangle. Persona 5 Royal clears only the alpha of its scene target (mask 0x8) before the battle HUD: skipped, the alpha kept from the 3D
 // pass broke the HUD's leader portrait into speckles. 1 = done; 0 (no dynamic rendering, an integer format, a level or layer the view does not hold) = skipped
@@ -485,7 +484,6 @@ static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSub
     g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
     return 1;
 }
-#endif
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
     vkimg_t *im = vk_tex(c->tex); if (!im) return;
@@ -494,10 +492,9 @@ static void clear_tex(const p_clear_tex *c) {
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
-#if DM_GAME_TEX_CLEAR_MASK
         // ClearColorImage writes every channel: a clear of some channels only is a masked draw (tex_clear_masked), or skipped where that cannot be done, as the
         // Metal backend skips it (Persona 5 Royal clears only the alpha of its 1920x1080 scene target after a battle's 3D pass; cleared whole, the battle was black
-        // under the menus). game.tsv android_tex_clear_mask
+        // under the menus).
         {   // the channels the image has: a mask that keeps all of them is a whole clear (an R8 target cleared with mask 0x1)
             VkFormat x = im->fmt; uint32_t have = 0xf;
             if (x == VK_FORMAT_R8_UNORM || x == VK_FORMAT_R8_SNORM || x == VK_FORMAT_R8_UINT || x == VK_FORMAT_R8_SINT || x == VK_FORMAT_R16_UNORM || x == VK_FORMAT_R16_SFLOAT ||
@@ -510,7 +507,6 @@ static void clear_tex(const p_clear_tex *c) {
                 if (rg.layerCount == 1 && tex_clear_masked(cb, c, l)) { vk_img_barrier_all(cb); return; }
                 VKRED_ONCE(178, "texture clear of channels %#x only: skipped", c->mask); vk_img_barrier_all(cb); return; }
         }
-#endif
         VkClearColorValue v; memcpy(&v, c->c.u, 16);
         const vkfmt_t *f = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
         if (f && ((f->vk == VK_FORMAT_R8G8B8A8_SRGB && im->fmt == VK_FORMAT_R8G8B8A8_UNORM) ||
