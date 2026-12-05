@@ -1,6 +1,6 @@
 # DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition on Android (Unreal Engine 4.18, NVN; update v262144 = 1.0.4).
-# Experimental: plays from a new game through the prologue into the first field. Tested with Turnip (Mesa Turnip driver v26.0.0 - R8 by KIMCHI, Mesa 26.0.0-devel git-5ac41be677).
-status	experimental
+# Playable: played for more than 6 hours on an AYN Odin 2, through the prologue and past the first dungeon (saving, battles, exploration). Tested with Turnip (Mesa Turnip driver v26.0.0 - R8 by KIMCHI, Mesa 26.0.0-devel git-5ac41be677).
+status	playable
 package	org.nx2a.dragonquestxide
 orientation	landscape
 vulkan_driver	turnip

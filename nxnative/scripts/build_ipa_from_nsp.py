@@ -863,12 +863,34 @@ def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote t
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
 
 
+def merged_patches(log, tid):
+    """The update versions a merged dump holds for title ID tid (its update's title is tid | 0x800), from nx_extract --merged's "content meta <title ID> type Patch version <N>"
+    lines in log; None without the log"""
+    try: text = log.read_text(encoding='utf-8', errors='replace')
+    except OSError: return None
+    return sorted({int(v) for t, v in re.findall(r'content meta ([0-9a-f]{16}) type Patch version (\d+)', text) if int(t, 16) == tid | 0x800})
+
+
+def merged_note(base, name, log, g):
+    """An untagged merged dump is taken for the newest update the profile registers on its name alone (nsp_versions): say which update it really holds when that is
+    another one, so a build mismatch names its cause. Issue #699: an OCTOPATH TRAVELER 0 card dump holds update 1.0.1, the profile registers 1.0.5 (v327680), and
+    the port went on from a derived profile without the game's patches and failed on the device"""
+    if name == 'v0' or merged_version(base, name) is not None: return
+    try: tid = int(str(g.get('title_id') or ''), 16)
+    except ValueError: return
+    held = merged_patches(log, tid)
+    if held is None or (held and f'v{held[-1]}' == name): return   # no log, or the update it was taken for
+    why = (f'holds update v{held[-1]}' if held else 'holds no update') + f', not {name}: its name has no [v<N>] tag, so it was taken for {name}, the newest update the game profile registers'
+    say(f'[RED] {base.name} {why}. Put the {name} update NSP beside it (named with its [v<N>] tag) to port {name}')
+
+
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs are checked by the caller (build_mismatch)
     dst, marker, log = ex / name, g.get('romfs_marker'), logs / f'extract_{name}.log'
     if (dst / 'ExeFS' / 'main').exists() and (dst / 'RomFS' / marker).exists():
         PROG.stage(f'extract {name}')
         say(f'reusing the extracted {name}: {dst}')
         PROG.end('reused')
+        if upd == base: merged_note(base, name, log, g)
         return dst
     tmp = ex / (name + '.partial'); rmtree(tmp)
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
@@ -879,6 +901,7 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
                       # update's program and control NCAs carry the base game's title ID, so the ordinary pick could not tell them apart — and the version number selects the patch
                       # (0: none; an untagged dump: none passed, the newest patch in the dump, the build-ID check decides — merged_version)
         run(merged_args(nx, keys, base, tmp, merged_version(base, name)) + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        merged_note(base, name, log, g)
     else:
         run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
     swap_in(tmp, dst)

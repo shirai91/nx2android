@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**87 / 132 ported**
+**93 / 138 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -18,6 +18,8 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] ANIMAL WELL · `010020D01AD24000` · profile here
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
 - [ ] ASTRAL CHAIN · `01007300020FA000` · upstream profile · 60 fps target with 1.0.1
+- [x] ASTRONEER · `0100E63013E60000`
+- [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
@@ -42,6 +44,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000`
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
+- [x] Dying Light: Platinum Edition · `01008C8012920000`
 - [x] Fate/Samurai Remnant · `01003AE01AA76000` · experimental
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
@@ -78,6 +81,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Octopath Traveler II · `0100A3501946E000` · upstream profile · 60 fps with 1.1.1
 - [x] OCTOPATH TRAVELER · `010057D006492000` · profile here
 - [x] ŌKAMI HD · `0100276009872000`
+- [x] Ori and the Will of the Wisps · `01008DD013200000` · experimental; startup lock fix unavailable
 - [x] Paper Mario: The Origami King · `0100A3900C3E2000`
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
@@ -91,6 +95,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Pokémon Mystery Dungeon Rescue Team DX · `01003D200BAA2000`
 - [x] Pokémon Scarlet · `0100A3D008C5C000`
 - [x] Pokémon Shield · `01008DB008C2C000`
+- [x] Pokémon Shining Pearl · `010018E011D92000`
 - [x] Pokémon Sword · `0100ABF008968000`
 - [x] Pokémon Violet · `01008F6008C5E000`
 - [ ] Portal · `01007BB017812000` · upstream profile · Android only on NVIDIA Shield TV
@@ -134,6 +139,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Unicorn Overlord · `010069401ADB8000` · boots; saving and a full battle not tested yet
 - [x] Untitled Goose Game · `010082400BCC6000`
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
+- [x] Webbed · `0100842014E72000`
 - [ ] Xenoblade Chronicles 2 · `0100E95004038000` · upstream profile
 - [x] Xenoblade Chronicles 3 · `010074F013262000` · work in progress: some effects and models don't draw yet
 - [x] Xenoblade Chronicles X: Definitive Edition · `0100453019AA8000`

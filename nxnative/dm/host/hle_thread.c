@@ -649,7 +649,9 @@ static void yield_for(thr_t *me, uint64_t run_ns) {
 // Breath of the Wild's PlacementMgr and RadarMgr yield once per item of their batches too (a list pointer and a count move; RadarMgr's batch is 94,263 items, which the back-off
 // stretched to about 30 s): standing outdoors on the Mac, CPU energy 0.35–0.74 → 0.21–0.34 W at 60 fps, CPU 76–83% → 96–106% of a core, frame interval p99 19 → 20–21 ms.
 // With sched_yield on each such yield (about 200,000 a second) it was 108–121% of a core and 0.38–0.70 W
+static int bg_nap(int64_t ns);   // (below, with sleep_precise: in the background a yield is a nap)
 static void thr_yield(thr_t *me, const uint64_t *regs) {
+    if (bg_nap(0)) return;
     if (!me) { sched_yield(); return; }
     uint64_t y0 = now_ns(), sig = 0xcbf29ce484222325ull;
     for (int i = 19; i <= 28; i++) sig = (sig ^ regs[i]) * 0x100000001b3ull;
@@ -673,6 +675,7 @@ void dm_spin_wait(uint64_t gate, uint64_t site) {
                   if (!on) LOG("DM_SPIN=0: spin waits do not yield or sleep"); else if (p && *p) LOG("DM_SPIN_POLL: spin waits poll for %llu µs, then yield", (unsigned long long)(poll_ns / 1000)); }
     thr_t *me = pthread_getspecific(g_keythr);
     if (!me) return;
+    if (on && bg_nap(0)) return;   // (in the background a pass is a nap: dm_thread_background)
     uint64_t now = now_ns();
     if (me->srun_svc != me->nsvc || now - me->spin_ret > SPIN_GAP_NS) me->srun_t0 = now;   // a new wait
     me->srun_svc = me->nsvc; me->nspin++;
@@ -730,10 +733,34 @@ static void sleep_precise(uint64_t dl) {
         struct timespec ts = {(time_t)(s / 1000000000u), (long)(s % 1000000000u)}; nanosleep(&ts, 0);
     }
 }
+// In the background (front_android.c go_background: the game is held, its clock frozen, audio and graphics suspended) the game's threads still run. Pokemon Pokopia's
+//   pollers (two threads in SleepThread loops of about a millisecond, 4-5 nanosleeps each through sleep_precise, plus a getenv per sleep in wait_bt) kept 12.7% of a core
+//   busy on the Thor, and Android ended the app 17 minutes after HOME: "excessive cpu 6350 during 300003" (a cached app may use 2%). So there every guest sleep, yield and
+//   spin-wait pass takes at least DM_BG_SLEEP_MS (default 50; 0 = as in front) in one system call: precision means nothing while the clock is frozen. dm_thread_background
+//   is called by the front end; a sleep under way when the app comes back ends on its own time (at most the floor)
+static _Atomic int64_t g_bg_nap_ns;
+void dm_thread_background(int on) {
+    int64_t ns = 0;
+    if (on) { const char *e = getenv("DM_BG_SLEEP_MS"); long ms = e && *e ? atol(e) : 50; ns = ms > 0 ? (int64_t)ms * 1000000 : 0; }
+    if (atomic_exchange(&g_bg_nap_ns, ns) != ns && ns) LOG("in the background: guest sleeps, yields and spin waits take at least %lld ms (DM_BG_SLEEP_MS)", (long long)(ns / 1000000));
+}
+int dm_thread_in_background(void) { return atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed) != 0; }   // (host helpers slow down there too: memlog, the silent sink, DM_CTL)
+static int bg_nap(int64_t ns) {   // in the background: sleep max(ns, the floor) in one call and say so; in front: 0, nothing done
+    int64_t f = atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed); if (!f) return 0;
+    if (ns < f) ns = f;
+    struct timespec ts = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)}; nanosleep(&ts, 0);
+    return 1;
+}
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
 // call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)
 void dm_guest_sleep_ns(int64_t ns) {
     if (ns <= 0) return;
+    if (atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed)) {   // in the background (above); under the deterministic clock too, whose guest time stands still there
+        thr_t *me = pthread_getspecific(g_keythr); if (me) me->sleeping = 1;
+        bg_nap(ns);
+        if (me) me->sleeping = 0;
+        return;
+    }
     if (dm_detclock_enabled()) {
         uint64_t deadline = guest_ns() + (uint64_t)ns;
         while (guest_ns() < deadline) { struct timespec ts = {0, 1000000}; nanosleep(&ts, 0); }
@@ -759,10 +786,16 @@ int svc_thread(int num, uint64_t *regs) {
 }
 // DM_SLEEP_BT=<min ms>[-<max ms>] (live, a DM_CTL env line): the next 64 sleeps and timed waits (SleepThread, condition variables, WaitForAddress,
 // WaitSynchronization) whose time lies in that range, with their backtraces: who paces a game that holds a frame rate with no present interval (a frame limiter)
+// The switch is read at most every 250 ms: a getenv on every sleep and timed wait took 8% of a polling thread's time on the Thor (Pokopia in the background, simpleperf)
 static void wait_bt(const char *what, int64_t ns, uint64_t fp) {
-    static char last[32]; static double lo, hi; static _Atomic int nbt; const char *e = getenv("DM_SLEEP_BT");
-    if (!e || !*e) return;
-    if (strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); char *d; lo = strtod(e, &d); hi = *d == '-' ? strtod(d + 1, NULL) : 1e9; atomic_store(&nbt, 0); }
+    static char last[32]; static double lo, hi; static _Atomic int nbt, on; static _Atomic uint64_t next;
+    uint64_t t = now_ns();
+    if (t >= atomic_load_explicit(&next, memory_order_relaxed)) {
+        atomic_store_explicit(&next, t + 250000000ull, memory_order_relaxed);
+        const char *e = getenv("DM_SLEEP_BT"); atomic_store(&on, e && *e);
+        if (e && *e && strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); char *d; lo = strtod(e, &d); hi = *d == '-' ? strtod(d + 1, NULL) : 1e9; atomic_store(&nbt, 0); }
+    }
+    if (!atomic_load_explicit(&on, memory_order_relaxed)) return;
     if (lo > 0 && ns >= (int64_t)(lo * 1e6) && ns <= (int64_t)(hi * 1e6) && atomic_fetch_add(&nbt, 1) < 64) { void dm_backtrace(uint64_t fp); LOG("%s %.2f ms", what, ns / 1e6); dm_backtrace(fp); }
 }
 static int svc_thread_impl(int num, uint64_t *regs) {

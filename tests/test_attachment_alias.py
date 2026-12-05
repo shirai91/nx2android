@@ -35,6 +35,7 @@ static VkRenderingAttachmentInfo P_ca[8];static VkRenderingInfo P_ri;static int 
 static struct {unsigned folded;} g_vkst;
 typedef struct {int w;} vkimg_t;static vkimg_t g_s0_image;static struct {vkimg_t *im;} P_att[8];
 static void vk_end_pass(void) {ended++;S.pass_open=0;}
+static void fb_wrote(vkimg_t *im) {(void)im;}
 static int begin_pass(void) {return 1;}
 static int pass_commit(void) {return 1;}
 static int clear_masked(const p_clear_color *c,VkRect2D r) {(void)c;(void)r;return 0;}
