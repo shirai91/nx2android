@@ -48,6 +48,11 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
 
         private static int PackCbufInfo(int slot, int offset)
         {
+            if ((uint)slot > CbufSlotMask || (uint)offset >= (1u << CbufSlotLsb))
+            {
+                throw new ArgumentOutOfRangeException((uint)slot > CbufSlotMask ? nameof(slot) : nameof(offset), "Constant buffer slot or offset exceeds its packed field.");
+            }
+
             return (slot << CbufSlotLsb) | offset;
         }
 

@@ -1,0 +1,10 @@
+# Mortal Kombat 11, update 1.0.26 (v1703936), SDK 9.3.1 (NVN).
+# Experimental: an earlier author reported playable gameplay on an unidentified Adreno A8xx device with patched Turnip Gen8 V39.
+# Kept experimental without a tested row because the exact device is unidentified and this cleaned PR tree has not been rebuilt or device-tested.
+# DM_FPS_PIN=60 is a frame-rate target, not a measurement; DM_VK_DISPLAY_STORAGE=1 and DM_VK_STORAGE_USAGE=1 are preserved from the author's local profile.
+status	experimental
+package	org.nx2a.t0100f2200c984000
+orientation	landscape
+env	DM_FPS_PIN=60
+env	DM_VK_DISPLAY_STORAGE=1
+env	DM_VK_STORAGE_USAGE=1
