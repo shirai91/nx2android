@@ -10,4 +10,4 @@ vulkan_driver	turnip
 # NVN RGBA4 (0x39) as VK_FORMAT_A4B4G4R4_UNORM_PACK16, not the truncated table value: without it every string is a dark box
 env	DM_VK_FMT_4444=1
 readme_image	docs/images/star-ocean-first-departure-r.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.0
