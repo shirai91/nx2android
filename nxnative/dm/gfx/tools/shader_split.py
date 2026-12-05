@@ -36,6 +36,8 @@
 #   · Octane zips (Digital Eclipse's Octane engine, Toy Story 3 Complete Edition): deflate members behind a leading end-of-central-directory record; the .tfx effects hold, after the D3D9
 #       bytecode of the PC build, each NVN stage as its code area immediately followed by its control section, see octane_members and octane_shaders; read only for a profile
 #       with shader_octane on (game.tsv), so no other game's split changes
+#   · Alchemy IGA archives (Crash Team Racing Nitro-Fueled: archives/*.pak, IGA version 13): members stored or in LZMA1 chunks of 0x8000 bytes; the GLSLC outputs in its members
+#       (shaders_nx.pak) are read, see iga_members; read only for a profile with shader_iga on (game.tsv), so no other game's split changes
 # Code area: 0x30 header + (graphics) 0x50 SPH + instructions; header magic 0x12345678 for graphics, 0x12345679 for compute. The control section starts with 0x98761234, +0x704 = code area length,
 #   +0x700 = start of the c1 constant segment within the code area; for compute +0x748 thread group xyz (u32 ×3), +0x754 shared memory bytes (checked one by one against PC reflection on D2R's 22 compute shaders).
 # Stage: BNSH uses the stage slot; BAHS uses bits 10..13 of SPH word 0 (1 vertex 2 hull 3 domain 4 geometry 5 pixel), and a compute header means compute.
@@ -54,6 +56,7 @@ GAME = _game.load()   # the current game profile (DM_GAME, required): source gro
 GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
 LOOSE_MONO = tuple(GAME.words('shader_loose_monolith', ''))   # extensions of loose Monolith files that carry HCPS shader archives (Xenoblade Chronicles: Definitive Edition: .wishp .wismt .wismda .wiefb .wimdo); empty: none are scanned
 OCTANE = GAME.get('shader_octane', 'off') == 'on'   # Octane zips are read (octane_members / octane_shaders; Toy Story 3 Complete Edition); off: such files go the way they always did
+IGA_ON = GAME.get('shader_iga', 'off') == 'on'   # Alchemy IGA archives are read (iga_members; Crash Team Racing Nitro-Fueled); off: such files go the way they always did
 STAGE5 = GAME.get('shader_stage5_compute', 'off')   # stage 5 of an SLCT program with no code-area header is read as compute (Xenoblade Chronicles X: Definitive Edition's sts.ard; Xenoblade Chronicles: Definitive Edition gets the same from shader_loose_monolith): on / off
 if STAGE5 not in ('on', 'off'): sys.exit(f'{GAME.id}: shader_stage5_compute must be on or off: {STAGE5}')
 STAGE5_CS = bool(LOOSE_MONO) or STAGE5 == 'on'
@@ -1750,6 +1753,39 @@ def var_pairs(found):
     return {(v['vs'], v['ps']) for v in var.values() if 'vs' in v and 'ps' in v}
 
 BND2 = b'bnd2'
+IGA = b'IGA\x1a'   # an Alchemy IGA archive starts with it
+def iga_members(d, label):
+    """Alchemy IGA archive (version 13, Crash Team Racing Nitro-Fueled) → (name, bytes) per member. d: the file (a mmap: update.pak is 4 GB).
+    Header: +0xc member count, +0x10 sector size, +0x1c / +0x20 large / medium block table lengths, +0x28 name table offset, +0x30 its size (u32 each). Then at 0x38 one u32 hash per member,
+    then 16-byte entries {offset, ordinal, length, mode}, then the block tables (large u32, medium u16, small u8): the table follows the member length (up to 0x7f sectors small, up to 0x7fff medium).
+    mode 0xffffffff: stored at offset; otherwise its low 28 bits index the member's first block, one block per 0x8000 bytes; a block value with the table's top bit set is an LZMA1 chunk at
+    offset + (value & mask) × sector (u32 packed size, 5 property bytes, raw stream), else 0x8000 stored bytes there."""
+    import lzma
+    ver, n, ss = struct.unpack_from('<I', d, 4)[0], struct.unpack_from('<I', d, 0xc)[0], struct.unpack_from('<I', d, 0x10)[0]
+    if ver != 13: red(f'{label}: IGA version {ver}, only 13 is known')
+    nlarge, nmed = struct.unpack_from('<II', d, 0x1c)
+    nto, ntsz = struct.unpack_from('<I', d, 0x28)[0], struct.unpack_from('<I', d, 0x30)[0]
+    nt = d[nto:nto + ntsz]
+    e0 = 0x38 + n * 4; lt = e0 + n * 16; mt = lt + nlarge * 4; st = mt + nmed * 2
+    for i in range(n):
+        nm = nt[struct.unpack_from('<I', nt, i * 4)[0]:].split(b'\0', 1)[0].decode('utf-8', 'replace')
+        off, _, ln, mode = struct.unpack_from('<4I', d, e0 + i * 16)
+        if mode == 0xffffffff: yield nm, bytes(d[off:off + ln]); continue
+        if mode >> 28 not in (0, 2): red(f'{label}/{nm}: IGA compression {mode >> 28}, only LZMA (2) is known')
+        bi, out = mode & 0xfffffff, bytearray()
+        for j in range((ln + 0x7fff) // 0x8000):
+            if ln <= 0x7f * ss: v, flag, mask = d[st + bi + j], 0x80, 0x7f
+            elif ln <= 0x7fff * ss: v, flag, mask = struct.unpack_from('<H', d, mt + (bi + j) * 2)[0], 0x8000, 0x7fff
+            else: v, flag, mask = struct.unpack_from('<I', d, lt + (bi + j) * 4)[0], 0x80000000, 0x7fffffff
+            p, want = off + (v & mask) * ss, min(0x8000, ln - j * 0x8000)
+            if v & flag:
+                cs, props = struct.unpack_from('<I', d, p)[0], d[p + 4:p + 9]
+                r = props[0] // 9
+                dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA1, 'lc': props[0] % 9, 'lp': r % 5, 'pb': r // 5, 'dict_size': struct.unpack_from('<I', props, 1)[0]}])
+                out += dec.decompress(bytes(d[p + 9:p + 9 + cs]), want)[:want]
+            else: out += d[p:p + want]
+        if len(out) != ln: red(f'{label}/{nm}: IGA member is {len(out)} bytes, the entry says {ln}')
+        yield nm, bytes(out)
 OCTZIP = b'PK\x05\x06'   # an Octane zip starts with its end-of-central-directory record (octane_members)
 
 def octane_members(d, label):
@@ -2017,6 +2053,12 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == b'\0\0\2\0' and path.endswith('.gz') and (z := kt_gz(open(path, 'rb').read(), 0x20000)) is not None:   # Ultra Kaiju Monster Rancher's chunked zlib files (128 KB chunks): taken only when the whole file parses as one; anything else reads raw as before
         kt_shaders(z, '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if IGA_ON and head[:4] == IGA:   # an Alchemy IGA archive (iga_members): the GLSLC outputs in its members. Only for a profile with shader_iga on
+        import mmap
+        with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            for nm, d in iga_members(m, '/' + rel):
+                if b'\x91\x68\x86\x19' in d: found += glslc_shaders(d, f'/{rel}/{nm}', need=False)
         return rel, uniq_keys(found), var_pairs(found), trees
     if OCTANE and head[:4] == OCTZIP:   # an Octane zip (octane_members): the NVN stages in its .tfx effects (octane_shaders); other members hold no shaders. Only for a profile with shader_octane on
         for nm, m in octane_members(open(path, 'rb').read(), '/' + rel):

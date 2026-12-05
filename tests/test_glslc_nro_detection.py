@@ -115,7 +115,7 @@ class GlslcNroDetectionTests(unittest.TestCase):
                 dirs={'v0': ver_dir},
                 versions=['v0'],
                 pkg_ver='v0',
-                g=SimpleNamespace(id='0100000000000000', table=lambda n: shmap),
+                g=SimpleNamespace(id='0100000000000000', table=lambda n: shmap, get=lambda k, d=None: d, words=lambda k, d=None: []),
                 tools={'adb': 'adb', 'ndk': 'ndk'},
                 o=SimpleNamespace(device='', debug=False, jobs=1),
                 cfg={},
@@ -128,6 +128,7 @@ class GlslcNroDetectionTests(unittest.TestCase):
                 env={},
                 aoc=aoc_dir if has_aoc else None,
                 GLSLC_SECS=Port.GLSLC_SECS,
+                GLSLC_KEYS=Port.GLSLC_KEYS,
                 GLSLC_SMALL=10,
                 glslc_todo=lambda: (None, ['v0']),
             )
