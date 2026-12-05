@@ -11,6 +11,7 @@ enum vk_quirk {
     VQ_GS_SPLIT,     // geometry-shader split draws (gfx_vk_gs_split.c) run on this GPU when a profile asks (DM_VK_GS_SPLIT=1)
     VQ_ZC_FLUSH,     // zero-copy pools' CPU writes cleaned to memory before each submission (gfx_vk_core.c vk_pools_sync_): CPU-cached hardware buffers not IO-coherent
     VQ_ZC_UNCACHED,  // zero-copy hardware buffers allocated for rare CPU access (gfx_vk_core.c zc_cpu_usage): the gralloc maps them uncached, so CPU writes need no cleaning
+    VQ_S2F_MASK,     // float(select(b, -1, 0)) rewritten as a float select at shader load (gfx_vk_shader.c spv_s2f_mask): the driver converts it as +1
     VQ_COUNT
 };
 
