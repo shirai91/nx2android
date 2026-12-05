@@ -25,6 +25,7 @@ static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, u
 int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
+int dm_menu_assignment_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -118,6 +119,10 @@ int main(void) {
     int offset = ov_menu_scroll_limit(1);
     assert(ov_menu_scroll_rowrect(panel, 1, offset, 7, hit));
     assert(ov_menu_scroll_row_at(hit[0]+hit[2]/2, hit[1]+hit[3]/2, 1280, 720, 1, offset) == 7);
+    assert(ov_menu_item(0, 9) == OVM_ASSIGN && OVM_VIEW_ROWS == 7);
+    offset = ov_menu_scroll_limit(0);
+    assert(ov_menu_scroll_rowrect(panel, 0, offset, 9, hit));
+    assert(ov_menu_scroll_row_at(hit[0]+hit[2]/2, hit[1]+hit[3]/2, 1280, 720, 0, offset) == 9);
     extra_available = 0;
     const float screens[][2] = {{915, 412}, {1216, 760}, {2400, 1080}, {1080, 2400}};
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
