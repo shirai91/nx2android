@@ -21,9 +21,10 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, ui_zh;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, ui_zh, folder_state;
 int dm_ui_zh(void) { return ui_zh; }
 int dm_menu_audio_available(void) { return audio_available; }
+int dm_menu_folder_state(void) { return folder_state; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
@@ -93,20 +94,32 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Seven rows a tab: the gamepad's settings (Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's
+    // Eight rows a tab at most: the gamepad's settings (Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's
+    // (Show FPS, Super resolution, Sharpness, Mode); the Save tab export, import and erase, and in an app with the Java save bridge the sync folder's rows: with no
+    // folder its button and the line that says so, with one its button, the two lines of text (which a controller skips) and Stop. A row not shown now is -1
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 6) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_MODE && ov_menu_item(1, 5) == -1);
     assert(ov_menu_item(0, 3) == OVM_EDIT && ov_menu_item(0, 4) == OVM_ZONE && ov_menu_item(0, 5) == OVM_RUMBLE);
     audio_available = 0;
-    assert(ov_menu_item(0, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(0, 7) == -1 && ov_menu_body_count(0) == 6);
     audio_available = 1;
-assert(ov_menu_item(0, OVM_ROWS - 2) == OVM_AUDIO && ov_menu_item(0, OVM_ROWS - 3) == OVM_PAD);
+    assert(ov_menu_item(0, 7) == OVM_AUDIO && ov_menu_item(0, 6) == OVM_PAD && ov_menu_body_count(0) == 7);
+    for (folder_state = 0; folder_state < 3; folder_state++) {
+        const int want[3][OVM_PER_TAB] = {{OVM_EXPORT, OVM_IMPORT, OVM_ERASE, -1, -1, -1, -1, -1}, {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, OVM_SYNC_OFF, -1, -1, -1},
+                                          {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, -1, OVM_SYNC_WITH, OVM_SYNC_PATH, OVM_SYNC_STOP}};
+        for (int row = 1; row < OVM_ROWS - 1; row++) assert(ov_menu_item(OVM_TAB_SAVE, row) == want[folder_state][row - 1]);
+        assert(ov_menu_body_count(OVM_TAB_SAVE) == (folder_state == 2 ? 7 : folder_state == 1 ? 5 : 3));
+        assert(ov_menu_scroll_limit(OVM_TAB_SAVE) == (folder_state == 2 ? 2 : 0));   // (five rows show: a folder's two more scroll)
+    }
+    folder_state = 0;
+    assert(ov_menu_selectable(OVM_SYNC) && ov_menu_selectable(OVM_SYNC_STOP) && ov_menu_selectable(OVM_ERASE) && !ov_menu_selectable(OVM_SYNC_OFF) && !ov_menu_selectable(OVM_SYNC_WITH) && !ov_menu_selectable(OVM_SYNC_PATH));
+    assert(OVM_ROWS <= 14);   // (bits 4..7 of dm_menu_state: the highlighted row + 1)
     ui_zh = 0;
-    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
+    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Save") && !strcmp(OVM_TAB_NAMES[3], "Counter") && !strcmp(OVM_TAB_NAMES[4], "Style"));
     assert(!strcmp(FPSO_POS_NAMES[0], "Top left") && !strcmp(FPSO_SIZE_NAMES[3], "Extra large"));
     assert(!strcmp(TR("Resume", "继续游戏"), "Resume"));
     ui_zh = 1;
-    assert(!strcmp(OVM_TAB_NAMES[0], "手柄") && !strcmp(OVM_TAB_NAMES[1], "游戏") && !strcmp(OVM_TAB_NAMES[2], "计数") && !strcmp(OVM_TAB_NAMES[3], "样式"));
+    assert(!strcmp(OVM_TAB_NAMES[0], "手柄") && !strcmp(OVM_TAB_NAMES[1], "游戏") && !strcmp(OVM_TAB_NAMES[2], "存档") && !strcmp(OVM_TAB_NAMES[3], "计数") && !strcmp(OVM_TAB_NAMES[4], "样式"));
     assert(!strcmp(FPSO_POS_NAMES[0], "左上") && !strcmp(FPSO_SIZE_NAMES[3], "特大"));
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;

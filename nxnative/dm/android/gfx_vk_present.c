@@ -83,6 +83,8 @@ __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
 __attribute__((weak)) int dm_save_note(char *out, int cap) { if (cap > 0) out[0] = 0; return OVX_IDLE; }   // front_android.c: the save manager's rows
 __attribute__((weak)) int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]) { (void)rows; return 0; }
+__attribute__((weak)) int dm_menu_folder(char *out, int cap) { if (cap > 0) out[0] = 0; return 0; }   // front_android.c: the save folder's rows
+__attribute__((weak)) int dm_menu_folder_state(void) { return 0; }
 __attribute__((weak)) int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) { (void)layout; (void)ctl; (void)x; (void)y; *s = 1; return 0; }
 __attribute__((weak)) int dm_overlay_custom_ver(void) { return 0; }
 __attribute__((weak)) int dm_overlay_hidden(int layout, int ctl) { (void)layout; (void)ctl; return 0; }
@@ -401,7 +403,8 @@ static void cv_button(const ov_canvas *cv, const float b[4], const char *l, int 
     cv_text(cv, b[0] + (b[2] - cv_text_w(l, s)) / 2, b[1] + b[3] / 2, l, s, C_WHITE);
 }
 // The pause menu (overlay_layout.h: the rows, the tabs, the slider's track), in the raster's panel rectangle. Its letters are as large as a row allows (0.30 of
-// its height, about 2.7 mm on a 6.7" phone and 3.6 mm on the 8.8" tablet) and smaller only when the widest row would not fit beside its control
+// its height, about 2.7 mm on a 6.7" phone and 3.6 mm on the 8.8" tablet) and smaller only when the widest row would not fit beside its control. A tab with
+// more rows than the panel shows draws them scrolled (overlay_layout.h ov_menu_scroll_rowrect), cut at the tabs' row and at Resume, with a scrollbar on the right
 static const char *ovm_label(int it) {
     switch (it) {
     case OVM_OVERLAY: return TR("Show gamepad", "显示手柄");
@@ -412,8 +415,13 @@ static const char *ovm_label(int it) {
     case OVM_SR: return TR("Super resolution", "超级分辨率");
     case OVM_SHARP: return TR("Sharpness", "锐度");
     case OVM_MODE: return TR("Mode", "模式");
-    case OVM_EXPORT: return TR("Export save", "导出存档");
-    case OVM_IMPORT: return TR("Import save", "导入存档");
+    case OVM_EXPORT: return TR("Export to a file", "导出存档到文件");
+    case OVM_IMPORT: return TR("Import from a file", "从文件导入存档");
+    case OVM_ERASE: return TR("Erase and start over", "清除存档并重新开始");
+    case OVM_SYNC: return TR("Sync folder", "同步文件夹");
+    case OVM_SYNC_OFF: return TR("Off: the save stays only in the app.", "已关闭：存档仅保存在应用内。");
+    case OVM_SYNC_WITH: return TR("Syncing with:", "正在同步到：");
+    case OVM_SYNC_STOP: return TR("Stop syncing", "停止同步");
     case OVM_PAD: return TR("Face buttons", "按键布局");
     case OVM_AUDIO: return TR("Audio output", "音频输出");
     case OVM_ZONE: return TR("Stick area", "摇杆区域");
@@ -435,6 +443,9 @@ static const char *ovm_button(int it) {
     case OVM_EDIT: return TR("Edit", "编辑");
     case OVM_EXPORT: return TR("Export", "导出");
     case OVM_IMPORT: return TR("Import", "导入");
+    case OVM_ERASE: return TR("Erase", "清除");
+    case OVM_SYNC: { char q[8]; return dm_menu_folder(q, sizeof q) == 2 ? TR("Change", "更改") : TR("Choose", "选择"); }
+    case OVM_SYNC_STOP: return TR("Stop", "停止");
     case OVM_AUDIO: return TR("Select", "选择");
     default: return NULL;
     }
@@ -455,12 +466,13 @@ static int ovm_bit(int it) { return it == OVM_OVERLAY ? 0 : it == OVM_RUMBLE ? 1
 static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, sh = rh * 0.40f, sw = sh * 1.85f;
-    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1, sel = (st >> 4 & 15) - 1, op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, 13..15: the sharpness step)
+    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1 | (st >> 27 & 1) << 2, sel = (st >> 4 & 15) - 1, op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, 13..15: the sharpness step)
     float offset = fmaxf(0, fminf(ov_menu_scroll_rows(position), ov_menu_scroll_limit(tab)));
     int is = (int)fmaxf(1, roundf(rh * 0.30f / PF_CAP));
     for (; is > 1; is--) {   // the widest row: its label, a gap and its control
         float need = 0;
         for (int i = 0; i < OVM_RESUME; i++) {
+            if (ov_menu_note(i)) continue;   // (a line of text shrinks on its own row)
             float lw = cv_text_w(ovm_label(i), is); const char *btn = ovm_button(i);
             float cw = ov_val_n(i) ? ov_val_w(i, is) + 2 * sh
                      : i == OVM_MODE || i == OVM_PAD || i == OVM_ZONE ? 2 * (fmaxf(cv_text_w(ovm_seg(i, 0), is), cv_text_w(ovm_seg(i, 1), is)) + sh)
@@ -485,17 +497,26 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         if (it < 0) continue;
         if (row == sel) cv_rrect(target, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
         if (it == OVM_TAB) {   // the tabs: a segmented bar, the open one filled
-            float th = rh * 0.62f, tw = rw / OVM_TABS;
+            float th = rh * 0.62f, tw = rw / OVM_TAB_N;
             cv_rrect(target, r[0], cy - th / 2, r[0] + rw, cy + th / 2, th / 2, C_OFF);
             cv_rrect(target, r[0] + tab * tw, cy - th / 2, r[0] + (tab + 1) * tw, cy + th / 2, th / 2, C_ACCENT);
             int ts = is;
-            for (int k = 0; k < OVM_TABS; k++)
+            for (int k = 0; k < OVM_TAB_N; k++)
                 while (ts > 1 && cv_text_w(OVM_TAB_NAMES[k], ts) > tw - sh) ts--;
-            for (int k = 0; k < OVM_TABS; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_DIM);
+            for (int k = 0; k < OVM_TAB_N; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_DIM);
             cv_rrect(target, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
             continue;
         }
         if (it == OVM_RESUME) { const char *w = ovm_label(OVM_RESUME); cv_rrect(target, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE); cv_text(target, r[0] + (rw - cv_text_w(w, is)) / 2, cy, w, is, C_ACCENT); continue; }
+        if (ov_menu_note(it)) {   // a line of text, no control: what the sync folder is now. The folder's path in white, smaller when it is long, and its end when it is longer still
+            char path[512]; dm_menu_folder(path, sizeof path);
+            const char *txt = it == OVM_SYNC_PATH ? path : ovm_label(it); float room = rw - rh * 0.3f;
+            int fs = is, lo = (int)fmaxf(1, floorf(is * 0.55f)); while (fs > lo && cv_text_w(txt, fs) > room) fs--;
+            char cut[520]; snprintf(cut, sizeof cut, "%s", txt); const char *tail = txt;
+            while (*tail && cv_text_w(cut, fs) > room) { pf_next(&tail); snprintf(cut, sizeof cut, "...%s", tail); }
+            cv_text(target, r[0] + rh * 0.15f, cy, cut, fs, it != OVM_SYNC_PATH ? C_DIM : !strncmp(path, "No access", 9) ? C_ACCENT : C_WHITE);
+            continue;
+        }
         const char *lbl = ovm_label(it), *btn = ovm_button(it);
         cv_text(target, r[0] + rh * 0.15f, cy, lbl, is, row == sel ? C_WHITE : C_DIM);
         if (it == OVM_OPACITY || it == OVM_SHARP) {   // a slider: its track, filled to the value, the knob and the percent
@@ -508,7 +529,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_disc(target, t[0] + f * t[2], t[1], kr, C_WHITE);
             char v[8]; snprintf(v, sizeof v, "%d%%", val); cv_text(target, x1 - cv_text_w(v, is), cy, v, is, C_WHITE);
         } else if (it == OVM_EXPORT && (st >> 20 & 7) != OVX_IDLE) {   // the export's outcome in place of its button: its name, or why there is none
-            char nm[64], v[80]; int x = dm_save_note(nm, sizeof nm), vs = is;
+            char nm[160], v[170]; int x = dm_save_note(nm, sizeof nm), vs = is;
             snprintf(v, sizeof v, "%s", x == OVX_BUSY ? TR("Exporting...", "导出中...") : x == OVX_DONE ? nm : x == OVX_NOSAVE ? TR("No save yet", "还没有存档") : TR("Failed", "失败"));
             while (vs > 1 && cv_text_w(v, vs) > rw - cv_text_w(lbl, is) - gap - rh * 0.3f) vs--;
             cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, x == OVX_FAILED ? C_ACCENT : C_WHITE);
