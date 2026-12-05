@@ -93,23 +93,26 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Eight rows a tab: the gamepad's settings (Touch input after Show gamepad, Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's
+// Eight rows a tab: the gamepad's settings (Touch input after Show gamepad, Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's and the save's, the Cheats tab its master switch and picker
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 6) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 3) == -1);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_MODE && ov_menu_item(1, 5) == OVM_EXPORT && ov_menu_item(1, 6) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 3) == -1);
     assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 4) == OVM_EDIT && ov_menu_item(0, 5) == OVM_ZONE && ov_menu_item(0, 6) == OVM_RUMBLE);
+    assert(ov_menu_item(2, 1) == OVM_ENABLE_CHEATS && ov_menu_item(2, 2) == OVM_CHEATS && ov_menu_item(2, 3) == -1 && ov_menu_item(2, OVM_ROWS - 2) == -1 && ov_menu_item(2, OVM_ROWS - 1) == OVM_RESUME);
     audio_available = 0;
     assert(ov_menu_item(0, OVM_ROWS - 2) == -1);
     audio_available = 1;
     assert(ov_menu_item(0, OVM_ROWS - 2) == OVM_AUDIO && ov_menu_item(0, OVM_ROWS - 3) == OVM_PAD);
-    ui_zh = 0;
-    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
+ui_zh = 0;
+    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Cheats") && !strcmp(OVM_TAB_NAMES[3], "Counter") && !strcmp(OVM_TAB_NAMES[4], "Style"));
     assert(!strcmp(FPSO_POS_NAMES[0], "Top left") && !strcmp(FPSO_SIZE_NAMES[3], "Extra large"));
     assert(!strcmp(TR("Resume", "继续游戏"), "Resume"));
     ui_zh = 1;
-    assert(!strcmp(OVM_TAB_NAMES[0], "手柄") && !strcmp(OVM_TAB_NAMES[1], "游戏") && !strcmp(OVM_TAB_NAMES[2], "计数") && !strcmp(OVM_TAB_NAMES[3], "样式"));
+    assert(!strcmp(OVM_TAB_NAMES[0], "手柄") && !strcmp(OVM_TAB_NAMES[1], "游戏") && !strcmp(OVM_TAB_NAMES[2], "金手指") && !strcmp(OVM_TAB_NAMES[3], "计数") && !strcmp(OVM_TAB_NAMES[4], "样式"));
     assert(!strcmp(FPSO_POS_NAMES[0], "左上") && !strcmp(FPSO_SIZE_NAMES[3], "特大"));
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;
+    float tp[4], tr[4]; ov_menu_rect(2400, 1080, tp); ov_menu_rowrect(tp, 0, tr);
+    assert(ov_menu_tab_at(tr[0] + tr[2] * 0.10f, tp) == 0 && ov_menu_tab_at(tr[0] + tr[2] * 0.50f, tp) == 2 && ov_menu_tab_at(tr[0] + tr[2] * 0.90f, tp) == 4);
     const float screens[][2] = {{915, 412}, {1216, 760}, {2400, 1080}, {1080, 2400}};
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
         float W = screens[s][0], H = screens[s][1], step = H / OVE_GRID_ROWS, p[4];
