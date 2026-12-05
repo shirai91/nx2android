@@ -1,0 +1,7 @@
+# Mortal Kombat 1 update 1.29.0 reached playable on NX809J in an experiment.
+# The current exact core and profile pair has not been phone-tested; the pre-fight dip remains open.
+status	experimental
+package	org.nx2a.mk1
+orientation	landscape
+vulkan_driver	turnip
+env	DM_ADAPTIVE_FPS=0
