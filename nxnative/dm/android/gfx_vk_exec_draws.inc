@@ -337,6 +337,19 @@ static int prepare_draw(int prim, int indexed) {
     // shader ha_post_effects variation 4, washed the whole picture out; the validation layer named it). Such a pipeline takes the fragment shader's dual-source variant
     #define SRC1F(x) ((x) >= 0x10 && (x) <= 0x13)
     k.dual = (k.blend_en & 1) && S.sh[1] && !k.raster_discard && (SRC1F(k.bl[0].src) || SRC1F(k.bl[0].dst) || SRC1F(k.bl[0].srca) || SRC1F(k.bl[0].dsta));
+    // A fragment shader with a single colour output under SRC1_* factors (Mario + Rabbids Kingdom Battle's sky pass fd260ce50f4a5625: src*SRC_ALPHA + dst*(1-SRC1_ALPHA)
+    // onto the 1600x900 scene colour and a 256x256 copy): the shader has no second output, so its dual-source variant does not exist and what the blend reads as the
+    // second source is undefined (additive on the Adreno 740: the lit scene over-exposed, the target's alpha saturated). The game has no second output to read, so
+    // the second source is the first: the SRC1_* factors become their SRC_* counterparts and the pipeline is a plain blend. DM_VK_X_DUAL_SINGLE=0 (start-up)
+    // keeps the dual-source pipeline
+    if (k.dual && S.sh[1]->out_locs == 1) {
+        static int xds = -1; if (xds < 0) { const char *e = getenv("DM_VK_X_DUAL_SINGLE"); xds = e ? atoi(e) : 1; }
+        if (xds) {
+            int *f[4] = { &k.bl[0].src, &k.bl[0].dst, &k.bl[0].srca, &k.bl[0].dsta };
+            for (int i = 0; i < 4; i++) if (SRC1F(*f[i])) *f[i] -= 0x10 - 3;   // SRC1_COLOR → SRC_COLOR (3), 1-SRC1_COLOR → 4, SRC1_ALPHA → SRC_ALPHA (5), 1-SRC1_ALPHA → 6
+            k.dual = 0;
+        }
+    }
     #undef SRC1F
     // NVN's alpha test (nvnColorStateSetAlphaTest, nvnCommandBufferSetAlphaRef) discards fragments whose output-0 alpha fails the comparison; Vulkan has none, so the
     // pipeline takes the fragment shader's alpha-test variant (gfx_vk_shader.c spv_alpha_test). Game profiles turn it on: Astral Chain's motorcycle-chase blood
