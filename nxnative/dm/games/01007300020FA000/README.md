@@ -20,7 +20,6 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `docked=0` | pause menu default on first launch: docked mode (1) or handheld mode (0) |
 | `pacing game` | frame pacing preset: DM_FPS_TARGET=0, DM_ADAPTIVE_FPS=0 |
 | `DM_VK_CUBE_ATT_1LAYER=1` | 1 = a cube render target is drawn through its first face only, not all six layers |
-| `DM_VK_VB_CROSS_COPY=1` | 1 = a vertex buffer range across a memory pool chunk's end is bound from a copy, once per submission |
 | `DM_VK_ALPHA_TEST=1` | 1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).

@@ -374,7 +374,6 @@ DM_VK_UBWC	int	3	profile	start	gfx_vk_tex.c	framebuffer compression mode bits (A
 DM_VK_VALIDATE	str		debug	start	gfx_vk_core.c	Khronos validation layer; its messages go to the log. The APK must carry it (`mkapk.py --extra-so <libVkLayer_khronos_validation.so>`; built copy in `tools/vvl`)
 DM_VK_VATTR_LOG	hex		debug	start	gfx_vk_exec.c	once, the vertex inputs that shader's first draw really has: location, NVN format, stream, offset, stride, divisor, buffer address
 DM_VK_VBOUND	hex		debug	live	gfx_vk_exec.c	a direct draw whose last vertex reads past its vertex stream's bound size reads on into the pool, as before (default: the stream is bound as a copy padded with zeros, as Maxwell reads zeros there; Super Mario Odyssey's agl full-screen passes draw 9 vertices from a 36-byte stream)
-DM_VK_VB_CROSS_COPY	bool	0	profile	start	gfx_vk_exec.c	1 = a vertex buffer range across a memory pool chunk's end is bound from a copy, once per submission
 DM_VK_WATCH	str		debug	live	gfx_vk_exec.c	log the next n uses of images at that pool offset (attachment, sampled, copy) with present and pass numbers: who writes what a pass reads
 DM_VK_WINDOW_GAME_RATE	bool	0	profile	live	gfx_vk_present.c	1 = the display rate vote follows the game's rate
 DM_VK_XFB	bool		debug	?	gfx_vk_exec.c	

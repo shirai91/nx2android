@@ -17,7 +17,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Animal Crossing: New Horizons · `01006F8002326000`
 - [ ] ANIMAL WELL · `010020D01AD24000` · profile here
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
-- [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 60 fps target with 1.0.1
+- [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
