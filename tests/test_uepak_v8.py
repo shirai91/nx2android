@@ -115,7 +115,7 @@ class UnrealV8(unittest.TestCase):
                 self.assertTrue(row.endswith(f'/Game-Switch.pak#{ARCHIVE}#UE0'), row)
                 self.assertTrue((root / 'pkg/vs_game.bin').read_bytes().startswith(b'BTCDBTCD'))
 
-    def test_legacy_labels_preserve_v4_windows_profile_paths(self):
+    def test_legacy_labels_are_the_same_on_every_host(self):   # a split on Windows once wrote ..\..\..\-labels, OCTOPATH TRAVELER's shader_groups matched none
         spec = importlib.util.spec_from_file_location('shader_split_legacy_labels', SPLIT)
         split = importlib.util.module_from_spec(spec)
         with mock.patch.dict(os.environ, {'DM_GAME': '0100000000010000'}):
@@ -132,10 +132,7 @@ class UnrealV8(unittest.TestCase):
                         output = []
                         split.ue_legacy_shaders(str(pak), pak.name, [ARCHIVE], output)
                     label, stage, control, code = output[0]
-                    expected = '../../../' + ARCHIVE if version == 4 and paths is ntpath else ARCHIVE
-                    if version == 4 and paths is ntpath:
-                        expected = expected.replace('/', '\\')
-                    self.assertEqual(label, f'/Game-Switch.pak#{expected}#UE{4 if version == 4 else 0}')
+                    self.assertEqual(label, f'/Game-Switch.pak#{ARCHIVE}#UE{4 if version == 4 else 0}')   # the host's os.path plays no part
                     self.assertEqual(stage, 'vs')
                     self.assertEqual(len(control), 0x880)
                     self.assertEqual(len(code), 0x70)
