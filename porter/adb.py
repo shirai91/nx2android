@@ -308,8 +308,13 @@ class Adb:
                 part, by = small[i:i + 32], {}
                 for r, p, s in part: by.setdefault(os.path.dirname(r), []).append(p)
                 for d, ps in by.items():
+                    dst = f'{remote}/{d}/' if d else f'{remote}/'
                     with short_paths(ps) as qs:
-                        self.run('push', '-Z', *qs, f'{remote}/{d}/' if d else f'{remote}/', timeout=max(self.timeout, 600))
+                        if all(q.isascii() for q in qs): self.run('push', '-Z', *qs, dst, timeout=max(self.timeout, 600))
+                        # adb.exe makes a pushed file's name in a device folder from its local path with a length off by that path's extra UTF-8 bytes, so a folder
+                        # named Pokémon cut one character off every name (issue #670: mods/main.fixups.ts; #74: six). A push to the full device name keeps it whole
+                        else:
+                            for p, q in zip(ps, qs): self.run('push', '-Z', q, dst + Path(p).name, timeout=max(self.timeout, 600))
                 done += sum(s for _, _, s in part)
                 if progress: progress(done, total, f'{len(part)} files')
         for rel, p, size in [(r, p, s) for r, p, s in todo if s > chunk]:
