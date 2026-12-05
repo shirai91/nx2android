@@ -7,6 +7,12 @@
 #include "hle.h"
 #include <mach/mach.h>
 #include "front.h"
+#ifdef DM_FIELD_CHECKPOINT
+#include "checkpoint/save_commit.h"
+#include "checkpoint_android.h"
+#else
+#define dm_checkpoint_save_baseline(commit) (commit)
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -40,12 +46,28 @@ static mount_t g_mnt[MAX_MOUNT];   // commit non-empty = transactional save moun
 static int g_nmnt;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_path_lock = PTHREAD_MUTEX_INITIALIZER;
-static void path_unlock(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
+static void path_unlock(pthread_mutex_t **m) { if (*m) pthread_mutex_unlock(*m); }
 #define PATH_LOCK() pthread_mutex_t *path_guard __attribute__((cleanup(path_unlock))) = &g_path_lock; pthread_mutex_lock(path_guard)
 static uint8_t g_fmode[65536];              // fd → open mode
 static uint8_t g_fsave[65536];              // fd → whether it is on a transactional save mount (the save write injection point only counts these)
 static _Atomic int g_save_writes;           // number of writes on the save mount (shared by the injection point and the commit log)
 static _Atomic uint64_t g_txn_first_ns;     // time of this transaction's first save write (used by the commit log to report timing; cleared to 0 at commit)
+#ifdef DM_FIELD_CHECKPOINT
+// Path operations already take g_path_lock. Serialize writes on open save handles
+// with the restored session's three-way commit as well.
+static void expire_save_conflict(void) {
+    if (dm_checkpoint_discard_conflict()) dm_checkpoint_notify(DM_CHECKPOINT_CONFLICT_EXPIRED);
+}
+static pthread_mutex_t *lock_restored_write(uint64_t fd) {
+    if (!g_fsave[fd & 0xffff] || !dm_checkpoint_save_mount(getenv("DM_SAVE"))) return NULL;
+    pthread_mutex_lock(&g_path_lock);
+    expire_save_conflict();
+    return &g_path_lock;
+}
+#define RESTORED_WRITE_LOCK(fd) pthread_mutex_t *guard __attribute__((cleanup(path_unlock))) = lock_restored_write(fd)
+#else
+#define RESTORED_WRITE_LOCK(fd) ((void)0)
+#endif
 // Write failures are refused per transaction: on the real device save space is reserved when the save is created, overwrites cannot fail, and the game does not check the return values of WriteFile / SetFileSize either, it Commits as usual after a failure
 // (after injecting a failure on the 1st write, the committed save file was 0 bytes). When a host write fails (disk full etc., really possible on iOS):
 // if any save write / set-size failed between the last Commit and this Commit, this Commit is refused -- the committed version is unchanged, the working directory is discarded and re-cloned from the committed version,
@@ -402,9 +424,16 @@ static Result err_res(const char *op, const char *path) {
 // Name resolution shares one lock with create/rename/enumerate, aliases and xattr are published to the guest together.
 #define HP_EX(path, create) PATH_LOCK(); char hp[1024]; int ro = 0; if (!host_path_ex(path, hp, sizeof hp, &ro, create)) return err_res("path", path)
 #define HP(path) HP_EX(path, 0)
-#define RW() if (ro) { LOG("fs write to a read-only mount: %s", hp); return RES_FAIL; }
-// Create directory / create file: if the target exists, answer "already exists" as a writable mount would -- that is the only failure the game understands (the original save storage never fails to write); with a generic failure it carries on with a null handle
-#define RW_CREATE() if (ro) { if (!access(hp, F_OK)) return RES_PATH_EXISTS; LOG("fs write to a read-only mount: %s", hp); return RES_FAIL; }
+#ifdef DM_FIELD_CHECKPOINT
+static void check_pending_save(const char *path) {
+    if (dm_checkpoint_conflict_id() && in_txn_dir(path)) expire_save_conflict();
+}
+#else
+#define check_pending_save(path) ((void)0)
+#endif
+#define RW() do { if (ro) { LOG("fs write to a read-only mount: %s", hp); return RES_FAIL; } check_pending_save(hp); } while (0)
+// Answer "already exists" on a read-only mount the same way a writable mount would.
+#define RW_CREATE() do { if (ro && !access(hp, F_OK)) return RES_PATH_EXISTS; RW(); } while (0)
 
 // ---------- Mount ----------
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
@@ -607,10 +636,23 @@ HLE_FORCE("_ZN2nn2fs20ExtendDeviceSaveDataEll", "fsp-srv; extend device save dat
 HLE_FORCE("_ZN2nn2fs22GetSaveDataRestoreFlagEPbPKc", "fsp-srv; save data restored from a backup: never", Result, h_fs_RestoreFlag, uint8_t *out, const char *name) { (void)name; *out = 0; return RES_OK; }
 static _Atomic uint64_t g_save_commits;   // number of successful commits (used by the front end when going to background to wait for "the game's current save has been committed")
 uint64_t dm_fs_commit_count(void) { return atomic_load(&g_save_commits); }
+#ifdef DM_FIELD_CHECKPOINT
+int dm_fs_resolve_checkpoint_conflict(uint64_t ticket, int overwrite) {
+    PATH_LOCK();
+    pthread_mutex_lock(&g_lock);
+    int rc = dm_checkpoint_resolve_conflict(ticket, overwrite);
+    if (!rc && overwrite) atomic_fetch_add(&g_save_commits, 1);
+    pthread_mutex_unlock(&g_lock);
+    return rc;
+}
+#endif
 // Both Commit overloads share this transaction engine. Caller holds the path
 // and mount locks; front-end failure notification is delivered after unlocking.
 static Result commit_mount_locked(int i, int *notify_error) {
     uint64_t tc1 = clock_gettime_nsec_np(CLOCK_MONOTONIC), tw0 = atomic_exchange(&g_txn_first_ns, 0);
+#ifdef DM_FIELD_CHECKPOINT
+    expire_save_conflict(); // Includes poisoned, empty and failed commits, on either save mount.
+#endif
     int perr = atomic_exchange(&g_save_poison, 0);
     if (perr) {                                                         // a write failed in this transaction: refuse the commit, discard the working directory
         char torn[512] = ""; size_t tl = 0; DIR *d0 = opendir(g_mnt[i].dir); struct dirent *e0;   // record files truncated to 0 bytes (the damage that would enter the save if committed as usual)
@@ -628,7 +670,7 @@ static Result commit_mount_locked(int i, int *notify_error) {
         // (the next commit is refused again and recloning is retried); the committed version is unchanged (before, the work directory was deleted first and then recloned, and a failed clone called die, so with a full disk the process exited and the work directory was gone)
         char re[1100]; snprintf(re, sizeof re, "%s.re", g_mnt[i].dir); int rerr = 0;
         if (!access(re, F_OK) && rm_tree(re)) rerr = errno ? errno : EIO;
-        else if (dm_fs_test_fail("reclone") || clonefile(g_mnt[i].commit, re, 0)) { rerr = errno ? errno : EIO; rm_tree(re); }
+        else if (dm_fs_test_fail("reclone") || clonefile(dm_checkpoint_save_baseline(g_mnt[i].commit), re, 0)) { rerr = errno ? errno : EIO; rm_tree(re); }
         else if (renamex_np(re, g_mnt[i].dir, RENAME_SWAP)) { rerr = errno ? errno : EIO; rm_tree(re); }
         else rm_tree(re);                                               // the swapped-out tainted work directory
         if (rerr) { save_poison(perr); LOG("[RED] save transaction: recloning the work directory failed errno=%d -- the work directory is left as it is and stays tainted (the next commit is refused again and retries), the committed version is unchanged", rerr); }
@@ -638,13 +680,25 @@ static Result commit_mount_locked(int i, int *notify_error) {
     }
     char neu[1100]; snprintf(neu, sizeof neu, "%s.new", g_mnt[i].commit);
     Result r = RES_OK;
-    if (!access(neu, F_OK)) rm_tree(neu);
-    if (clonefile(g_mnt[i].dir, neu, 0)) { LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
-    else if (renamex_np(neu, g_mnt[i].commit, RENAME_SWAP)) { LOG("[RED] save commit: atomic swap failed errno=%d (committed version unchanged)", errno); rm_tree(neu); r = RES_FAIL; }
-    else rm_tree(neu);                                                  // the old version that was swapped out
+#ifdef DM_FIELD_CHECKPOINT
+    if (dm_checkpoint_save_mount(g_mnt[i].commit)) {
+        int rc = dm_checkpoint_save_commit(g_mnt[i].dir);
+        if (rc) {
+            LOG("[snapshot] game save commit refused (%d)", rc);
+            dm_checkpoint_notify(rc == -ESTALE ? DM_CHECKPOINT_SAVE_CONFLICT : DM_CHECKPOINT_WRITE_FAILED);
+            return RES_FAIL;
+        }
+    } else
+#endif
+    {
+        if (!access(neu, F_OK)) rm_tree(neu);
+        if (clonefile(g_mnt[i].dir, neu, 0)) { LOG("[RED] save commit: clonefile %s failed errno=%d (committed version unchanged)", neu, errno); r = RES_FAIL; }
+        else if (renamex_np(neu, g_mnt[i].commit, RENAME_SWAP)) { LOG("[RED] save commit: atomic swap failed errno=%d (committed version unchanged)", errno); rm_tree(neu); r = RES_FAIL; }
+        else rm_tree(neu);                                              // the old version that was swapped out
+    }
     // Timing readouts (integer microseconds, no floating point): how long the clone + atomic swap took; how long in total from this transaction's first save write to the end of the commit (the game writing files + the commit; 0 = no save write in this transaction)
     static int n; if (r == RES_OK) { uint64_t tc2 = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-        LOG("save commit #%d: %s swapped atomically into %s (%d save writes so far) (clone + swap %llu us, since this transaction's first write %llu us)", ++n, g_mnt[i].dir, g_mnt[i].commit, atomic_load(&g_save_writes),
+        LOG("save commit #%d: %s committed (mount %s) (%d save writes so far) (clone + swap %llu us, since this transaction's first write %llu us)", ++n, g_mnt[i].dir, g_mnt[i].commit, atomic_load(&g_save_writes),
             (unsigned long long)((tc2 - tc1) / 1000), (unsigned long long)(tw0 ? (tc2 - tw0) / 1000 : 0)); atomic_fetch_add(&g_save_commits, 1);
     }
     return r;
@@ -691,11 +745,33 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKcRKNS0_12CommitOptionE", "fsp-srv; same as Commit 
 HLE_FORCE("_ZN2nn2fs14CommitSaveDataEPKc", "fsp-srv; same as Commit (SDK 11's old name)", Result, h_fs_CommitSaveData, const char *name) { return h_fs_Commit(name); }
 HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; the mount table is permanent, unmounting is a no-op", void, h_fs_Unmount, const char *name) { (void)name; }
 
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+// A cold process has its own bionic descriptors. Preserve the integers the
+// game already has, without closing an unrelated descriptor at that number.
+static _Atomic int restored_fd[65536];  // guest ID -> real fd + 1
+static uint64_t fs_fd(uint64_t guest) {
+    int fd = guest < 65536 ? atomic_load(&restored_fd[guest]) : 0;
+    return fd ? (uint64_t)(fd - 1) : guest;
+}
+static int avoid_restored_id(int fd) {
+    while (fd >= 0 && fd < 65536 && atomic_load(&restored_fd[fd])) {
+        int next = fcntl(fd, F_DUPFD_CLOEXEC, fd + 1), saved = errno;
+        close(fd); fd = next; errno = saved;
+    }
+    return fd;
+}
+#else
+#define fs_fd(h) (h)
+#endif
+
 // ---------- Files ----------
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
     HP(path);
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
     int fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    fd = avoid_restored_id(fd);
+#endif
     if (fd < 0) return err_res("open", hp);
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
@@ -715,6 +791,7 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", Result, h_fs_ReadFile, size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) {
+    h = fs_fd(h);
     if (!h) { *out = 0; return RES_FAIL; }   // a file handle is an fd; 0 is stdin and never a file the game opened: the null handle the game keeps using after a failed open
     size_t got = 0; int reprep = 0;
     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
@@ -758,7 +835,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp-srv → pwrite(2)", Result, h_fs_WriteFile, uint64_t h, int64_t off, const void *buf, size_t sz, const void *opt) {
+    h = fs_fd(h);
     if (!h) return RES_FAIL;
+    RESTORED_WRITE_LOCK(h);
     (void)opt; size_t put = 0;
     if (g_fsave[(int)h & 0xffff]) {                                     // Save write injection point (for deterministic regression; only writes on the save mount are counted)
         static int cfg = -1, kill_n, fail_n, fail_e;
@@ -780,6 +859,7 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) {
+    h = fs_fd(h);
     if (!h) return RES_FAIL;
 #if defined(__ANDROID__)
     if (zon() && ZF(h)) { *out = (int64_t)ZF(h)->raw; return RES_OK; }   // a packed RomFS file: the original's size
@@ -788,17 +868,23 @@ HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", 
     *out = st.st_size; return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)", Result, h_fs_SetFileSize, uint64_t h, int64_t sz) {
+    h = fs_fd(h);
     if (!h) return RES_FAIL;
+    RESTORED_WRITE_LOCK(h);
     if (!ftruncate((int)h, sz)) return RES_OK;
     if (g_fsave[(int)h & 0xffff]) save_poison(errno);
     return err_res("ftruncate", "fd");
 }
 HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are already in the page cache, flushing is a no-op", Result, h_fs_FlushFile, uint64_t h) { (void)h; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) {
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    int real = h < 65536 ? atomic_exchange(&restored_fd[h], 0) : 0;
+    if (real) h = real - 1;
+#endif
     if (!h) return;   // the null handle after a failed open (see ReadFile): do not touch fd 0
     g_fmode[(int)h & 0xffff] = 0; g_fsave[(int)h & 0xffff] = 0; if (zon()) zf_close((int)h);
     close((int)h); }
-HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) { return g_fmode[(int)h & 0xffff]; }
+HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) { return g_fmode[(int)fs_fd(h) & 0xffff]; }
 
 // ---------- Path operations ----------
 HLE_FORCE("_ZN2nn2fs10CreateFileEPKcl", "fsp-srv → open(O_CREAT|O_EXCL)+ftruncate", Result, h_fs_CreateFile, const char *path, int64_t sz) {
@@ -974,3 +1060,20 @@ HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", "fsp-srv; save dat
 HLE_FORCE("_ZN2nn2fs26SetPriorityOnCurrentThreadENS0_8PriorityE", "fsp-srv; file read priority, ignored by the host", void, h_fs_SetPrio, int prio) { (void)prio; }
 HLE_FORCE("_ZN2nn2fs6detail18IsEnabledAccessLogEj", "fsp-srv; access log always off (returns bool)", unsigned, h_fs_AccessLogMask, unsigned mask) { (void)mask; return 0; }
 HLE_FORCE("_ZN2nn2fs6detail18IsEnabledAccessLogEv", "fsp-srv; access log always off (returns bool)", unsigned, h_fs_AccessLog, void) { return 0; }
+
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+// The coordinator holds all guest callers. Report the handles a cold process
+// must reopen before resuming the game, without reading their file contents.
+void dm_checkpoint_report_files(void) {
+    unsigned readers = 0, writers = 0, saves = 0;
+    for (unsigned i = 0; i < sizeof g_fmode; ++i) if (g_fmode[i]) {
+        if (g_fmode[i] & (MODE_WRITE | MODE_APPEND)) ++writers; else ++readers;
+        saves += !!g_fsave[i];
+    }
+    LOG("[snapshot] FS mounts=%d open read-only=%u write-capable=%u save-files=%u", g_nmnt, readers, writers, saves);
+}
+#endif
+
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+#include "../android/checkpoint_files.inc"
+#endif

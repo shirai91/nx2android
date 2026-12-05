@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "game_profile.h"   // constants of the current game profile (generated from dm/games/<id>/game.tsv, chosen by the Makefile's GAME)
+#ifdef DM_CHECKPOINT_HEAP_CTORS
+extern int dm_checkpoint_native_heap;
+#else
+#define dm_checkpoint_native_heap 0
+#endif
 
 #define MAX_MOD 128   // the profile's modules (up to 8) and the NROs a game loads at run time (Super Smash Bros. Ultimate: 98)
 // Seconds since process start, the same origin the fs read log uses (hle_fs.c's g_t0_ns), so log.txt and fslog.tsv line up. g_t0_ns is set once by
@@ -115,6 +120,11 @@ int dm_detclock_enabled(void);
 void dm_guest_clock_advanced(void);
 void guest_clock_freeze(int on);
 void guest_clock_freeze_for(int reason, int on);   // Freeze by reason (1 background, 2 system keyboard); see hle_os.c
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+void guest_clock_frame_wait(uint64_t *regs, uint64_t orig);
+#else
+#define guest_clock_frame_wait(regs, orig) guest_clock_read_wait()
+#endif
 void guest_clock_read_wait(void);     // A guest read of the system counter: waits while the app is in the background (hle_os.c)
 void dm_guest_frame_tick(void);        // Called on every present (hle_nvn.c): when DM_DETCLOCK is on, advances the guest clock by one fixed step
 uint64_t dm_nvn_frame_count(void);

@@ -22,7 +22,13 @@ ap.add_argument('-O', default='2')
 ap.add_argument('--gfx', default='vk', choices=('vk', 'null'), help='graphics backend: Vulkan or the null device')
 ap.add_argument('--release', action='store_true', help='a build to keep installed: no debug information, stripped, no DM_CTL')
 ap.add_argument('--adrenotools', action='store_true', help='also libadrenotools.so and its hooks (third_party/libadrenotools), which the APK carries with a custom Vulkan driver')
+ap.add_argument('--field-checkpoint', action='store_true', help='experimental Android NVN runtime checkpoints')
+ap.add_argument('--checkpoint-build', help='exact 32-character lowercase main Build ID required by --field-checkpoint')
 a = ap.parse_args()
+if a.field_checkpoint and (a.gfx != 'vk' or not a.lib or a.exe):
+    ap.error('--field-checkpoint requires a Vulkan shared library (--lib)')
+if a.field_checkpoint != (a.checkpoint_build is not None) or (a.checkpoint_build and not re.fullmatch('[0-9a-f]{32}', a.checkpoint_build)):
+    ap.error('--field-checkpoint and --checkpoint-build require each other and a 32-character lowercase hexadecimal Build ID')
 if not (a.exe or a.lib): a.exe = a.lib = True
 
 def host_dir(base, tool):
@@ -96,6 +102,40 @@ INC = ['-include', str(DM / 'android/compat/include/darwin_compat.h'), '-include
 CFLAGS = [TARGET, f'-O{a.O}'] + DBG + ['-fPIC', '-fno-omit-frame-pointer', '-ffixed-x18', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unused-but-set-variable',
           '-Wno-format', '-Wno-deprecated-declarations', '-Wno-gnu-folding-constant', '-Werror=implicit-function-declaration', '-Werror=return-type',
           '-Werror=incompatible-pointer-types', '-Werror=int-conversion', '-D_GNU_SOURCE', '-DDM_ANDROID=1', '-fno-strict-aliasing', '-fvisibility=hidden'] + (['-DDM_RELEASE=1'] if a.release else [])
+if a.field_checkpoint:
+    CFLAGS += ['-DDM_MANUAL_CHECKPOINT=1', '-DDM_FIELD_CHECKPOINT=1', f'-DDM_CHECKPOINT_BUILDS="{a.checkpoint_build}"']
+    PORT.remove(DM / 'android/checkpoint_android.c')
+    PORT += srcs('android/checkpoint/*.c')
+    # A derived profile can reuse its upstream constructor rows. The loader
+    # selects by the actual main build ID before reserving any guest memory.
+    sys.path.insert(0, str(DM / 'games'))
+    from game import find_dir
+    filename = 'checkpoint_heap.tsv'
+    table = find_dir(a.game) / filename
+    if not table.exists(): table = DM / 'games' / a.game / filename
+    if table.is_file():
+        rows = []
+        for line in table.read_text().splitlines():
+            if not line or line.startswith('#'): continue
+            build, offset, opcode = line.split('\t')
+            if not re.fullmatch('[0-9a-f]{32}', build): raise ValueError(f'{table}: invalid build ID')
+            offset, opcode = int(offset, 0), int(opcode, 0)
+            if offset < 0 or offset % 4 or opcode >> 26 != 0x25:
+                raise ValueError(f'{table}: invalid constructor call')
+            rows.append(f'{{"{build}",{offset:#x},{opcode:#x}}}')
+        if rows: CFLAGS.append('-DDM_CHECKPOINT_HEAP_CTORS=' + ','.join(rows))
+    # SDK builds can be shared by unrelated games. Match the module at restore.
+    table = DM / 'games/checkpoint_sdk_clock.tsv'
+    if table.is_file():
+        clocks = []
+        for line in table.read_text(encoding='utf-8').splitlines():
+            if not line or line.startswith('#'): continue
+            build, slot, tick = line.split('\t')
+            slot, tick = int(slot, 0), int(tick, 0)
+            if not re.fullmatch('[0-9a-f]{32}', build) or not (0 < slot < 2**32 and 0 < tick < 2**32) or slot % 8 or tick % 4:
+                raise ValueError(f'{table}: invalid SDK clock location')
+            clocks.append(f'{{"{build}",{slot:#x},{tick:#x}}}')
+        if clocks: CFLAGS.append('-DDM_CHECKPOINT_SDK_CLOCKS=' + ','.join(clocks))
 VPX_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', f'-I{DM / "third_party/libvpx"}', f'-I{DM / "third_party/libvpx/config"}', '-w']
 ZSTD_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', '-fvisibility=hidden', '-DZSTDLIB_VISIBLE=', '-DZSTDERRORLIB_VISIBLE=', '-w']   # its API stays inside libdmhost.so
 

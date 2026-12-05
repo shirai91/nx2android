@@ -9,6 +9,11 @@
 // Every implementation gets a compile-time signature check against the prototypes in nvn_protos.h (NVNboolean parameters are received as uint32_t, only the low 8 bits are looked at).
 // Environment switches: DM_NVN_FRAMES=N prints the call table per frame for the first N frames (default 3); DM_NVN_TSV=path writes the per-frame call table and timing to a TSV (DM_NVN_TSV_CALLS=0 writes timing only); DM_SLOWFRAME=1 writes only the per-frame breakdown of dropped frames to the log; DM_NVN_LOG=1 logs object creation.
 #include "../../host/hle.h"
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+#include "../../android/checkpoint_memory.h"
+#include "../../android/checkpoint_descriptor_pools.h"
+#include "../../android/checkpoint_io.h"
+#endif
 #include "../../host/dm_pacing.h"   // the frame-pacing policy
 #include "nvn_protos.h"
 #include "nvn_count.h"
@@ -74,7 +79,8 @@ typedef struct { const char *name; void *fn; } nvn_impl;
     static ret h_##name(__VA_ARGS__)
 
 static int g_log;
-uint64_t nvn_new_serial(void) { static _Atomic uint64_t n; return ++n; }
+static _Atomic uint64_t g_nvn_serial;
+uint64_t nvn_new_serial(void) { return ++g_nvn_serial; }
 static unsigned g_nsem;                          // Number of semantic implementations (filled by nvn_init_slots)
 #define OLOG(...) do { if (g_log) LOG("[nvn] " __VA_ARGS__); } while (0)
 
@@ -106,7 +112,13 @@ static void nvn_prof_install(void) {
 static void *nvn_lookup(const char *name) {
     nvn_init_slots(); nvn_prof_install();
     for (unsigned i = 0; i < NVN_NFUNC; i++)
-        if (!strcmp(nvn_names[i], name)) return nvn_thunk[i];
+        if (!strcmp(nvn_names[i], name)) {
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+            void *stable = dm_checkpoint_nvn_slot(i);
+            if (stable) return stable;
+#endif
+            return nvn_thunk[i];
+        }
     LOG("[RED] NVN address lookup of an unknown name: %s", name ? name : "(null)");
     return NULL;
 }
@@ -251,6 +263,29 @@ enum { NDPOOL = 16 };
 static struct dpool_base { const void *pool; int base; } g_tpb[NDPOOL], g_spb[NDPOOL];
 static int g_ntpb, g_nspb, g_tnext, g_snext;
 static pthread_mutex_t g_dpool_mu = PTHREAD_MUTEX_INITIALIZER;
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+void dm_checkpoint_descriptor_pools(checkpoint_descriptor_pools pools[2], int restore) {
+    _Static_assert(NDPOOL == CHECKPOINT_DESCRIPTOR_POOLS, "checkpoint descriptor pool capacity");
+    for (int k = 0; k < 2; ++k) {
+        struct dpool_base *table = k ? g_spb : g_tpb;
+        int *count = k ? &g_nspb : &g_ntpb, *next = k ? &g_snext : &g_tnext;
+        checkpoint_descriptor_pools *p = &pools[k];
+        if (restore) {
+            *count = p->count;
+            *next = p->next;
+            for (int i = 0; i < *count; ++i)
+                table[i] = (struct dpool_base){(void *)(uintptr_t)p->entry[i].address, p->entry[i].base};
+        } else {
+            p->count = *count;
+            p->next = *next;
+            for (int i = 0; i < *count; ++i) {
+                p->entry[i].address = (uintptr_t)table[i].pool;
+                p->entry[i].base = table[i].base;
+            }
+        }
+    }
+}
+#endif
 static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, int n, const char *kind) {   // → the pool's base (assigned at its first Initialize)
     pthread_mutex_lock(&g_dpool_mu);
     int i = 0; while (i < *nt && t[i].pool != pool) i++;
@@ -1323,7 +1358,7 @@ __attribute__((weak)) void dm_vk_drain(void) {}   // dm/gfx/vk/hle_vk.m: wait fo
 __attribute__((weak)) void dm_gl_drain(void) {}   // dm/gfx/gl/hle_gl.m: the same for the GL layer
 void dm_gfx_suspend(int on) {
     pthread_mutex_lock(&g_susp_mu);
-    g_susp = on != 0;
+    g_susp = (g_susp & ~1) | (on != 0);
     if (on) while (g_inflight_api) pthread_cond_wait(&g_susp_cv, &g_susp_mu);
     else pthread_cond_broadcast(&g_susp_cv);
     pthread_mutex_unlock(&g_susp_mu);
@@ -1392,10 +1427,20 @@ static int job_wait(uint64_t id, uint64_t timeout_ns) {
     pthread_mutex_unlock(&g_job_mu); return 1;
 }
 // The fence a sync takes now: the last job queued, or the last commit when replay is synchronous
-static uint64_t nvn_fence_now(void) { return nvn_async() ? ASYNC_FENCE | g_job_enq : mtl_last_fence(); }
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+static uint64_t checkpoint_device_fence, checkpoint_done_job;
+uint64_t dm_checkpoint_guest_fence(uint64_t physical) { return checkpoint_device_fence + physical; }
+#define NVN_FENCE_BASE checkpoint_device_fence
+#else
+#define NVN_FENCE_BASE UINT64_C(0)
+#endif
+static uint64_t nvn_fence_now(void) { return nvn_async() ? ASYNC_FENCE | g_job_enq : NVN_FENCE_BASE + mtl_last_fence(); }
 // mtl_wait for a fence nvn_fence_now gave: first the job's replay, then its commit fence on the GPU (a job too old for the ring has long been replayed: the latest fence covers it)
 static int nvn_fence_wait(uint64_t f, uint64_t timeout_ns) {
-    if (!(f & ASYNC_FENCE)) return mtl_wait(f, timeout_ns);
+    if (!(f & ASYNC_FENCE)) return f <= NVN_FENCE_BASE || mtl_wait(f - NVN_FENCE_BASE, timeout_ns);
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    if ((f & ~ASYNC_FENCE) <= checkpoint_done_job) return 1;
+#endif
     uint64_t id = f & ~ASYNC_FENCE, t0 = now_ns();
     if (job_wait(id, timeout_ns) < 0) return 0;
     pthread_mutex_lock(&g_job_mu); uint64_t real = g_job_done - id < JOB_RING ? g_job_fence[id % JOB_RING] : mtl_last_fence(); pthread_mutex_unlock(&g_job_mu);
@@ -1406,6 +1451,9 @@ static int nvn_fence_wait(uint64_t f, uint64_t timeout_ns) {
         if (g_tl_n == 300) { LOG("[timeline] per frame: game gap %.1f ms, queue delay %.1f, replay %.1f, GPU tail %.1f; %.1f jobs", g_tl_sum[0] / 3e8, g_tl_sum[1] / 3e8, g_tl_sum[2] / 3e8, g_tl_sum[3] / 3e8, g_tl_jobs / 300.0); memset(g_tl_sum, 0, sizeof g_tl_sum); g_tl_n = 0; g_tl_jobs = 0; } }
     return r;
 }
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+#include "../../android/checkpoint/graphics_timeline.inc"
+#endif
 static void nvn_drain(void) { if (nvn_async()) job_wait(g_job_enq, ~0ull); }   // every job queued so far replayed
 static int nvn_jobs_wait_queued(uint64_t timeout_ns) { return job_wait(g_job_enq, timeout_ns); }   // the same for a SyncWait: the fence of a command buffer waits only until the replay thread reaches it
 static void replay_lock(void) { if (nvn_async()) pthread_mutex_lock(&g_sub_mu); }
@@ -1565,6 +1613,9 @@ uint64_t dm_nvn_frame_count(void) { return g_frame; }
 extern uint64_t g_t0_ns;   // Host process start point (main.c; same base as the UIMSG timestamps)
 NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsync *s, int *idx) {
     win_t *o = (win_t *)w;
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    checkpoint_reset_window_pace(o);
+#endif
     *idx = o->ntex ? o->next++ % o->ntex : 0;
     // Vsync blocks here (real-device NVN: when all textures in the swapchain are waiting for display, wait for the next one to be released), not in present -- the game often calls present while holding a lock
     uint64_t at = *idx < 4 ? o->avail[*idx] : 0, now = dm_detclock_enabled() ? guest_ns() : now_ns(), wait = at > now ? at - now : 0, pace_ns = 0;
@@ -2058,6 +2109,9 @@ static void engine_dyn_tick(uint64_t presents) {
 }
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     (void)q; win_t *o = (win_t *)w; o->presents++; SEQ("present %d", idx);
+#if defined(__ANDROID__) && defined(DM_MANUAL_CHECKPOINT)
+    checkpoint_reset_window_pace(o);
+#endif
     dm_fps_lock_tick();
     if (dm_fps_state) { static int was; int c = fps_step_cap(); if (c != was) { LOG("[nvn] frame step cap %d → %d fps at present %llu%s", was, c, (unsigned long long)o->presents, c == 30 && was == 60 ? " (prerendered movie)" : ""); was = c; } }
     if (dm_fps_state) dyn_scale_tick(o->presents);

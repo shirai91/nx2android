@@ -37,7 +37,11 @@ static void rm_tree(const char *p) {
     struct stat st; if (lstat(p, &st)) return;
     if (S_ISDIR(st.st_mode)) {
         DIR *d = opendir(p); struct dirent *e;
-        while (d && (e = readdir(d))) { if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue; char c[1200]; snprintf(c, sizeof c, "%s/%s", p, e->d_name); rm_tree(c); }
+        while (d && (e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char *child;
+            if (asprintf(&child, "%s/%s", p, e->d_name) >= 0) { rm_tree(child); free(child); }
+        }
         if (d) closedir(d);
         rmdir(p);
     } else unlink(p);
@@ -58,9 +62,13 @@ static int copy_tree(const char *src, const char *dst, long *files, long long *b
     if (mkdir(dst, 0770) && errno != EEXIST) { int e = errno; snprintf(err, (size_t)ecap, "%s", dst); return -e; }
     DIR *d = opendir(src); if (!d) { int e = errno; snprintf(err, (size_t)ecap, "%s", src); return -e; }
     struct dirent *e; int r = 0;
-    while (!r && (e = readdir(d))) {
+    while (!r) {
+        errno = 0; e = readdir(d);
+        if (!e) { r = -errno; break; }
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char a[1200], b[1200]; struct stat st; snprintf(a, sizeof a, "%s/%s", src, e->d_name); snprintf(b, sizeof b, "%s/%s", dst, e->d_name);
+        char a[1200], b[1200]; struct stat st;
+        if (snprintf(a, sizeof a, "%s/%s", src, e->d_name) >= (int)sizeof a ||
+            snprintf(b, sizeof b, "%s/%s", dst, e->d_name) >= (int)sizeof b) { r = -ENAMETOOLONG; break; }
         if (lstat(a, &st)) { r = -errno; snprintf(err, (size_t)ecap, "%s", a); }
         else if (S_ISDIR(st.st_mode)) r = copy_tree(a, b, files, bytes, err, ecap);
         else if (S_ISREG(st.st_mode)) { if ((r = copy_file(a, b))) snprintf(err, (size_t)ecap, "%s", b); else { ++*files; *bytes += st.st_size; } }
@@ -98,22 +106,146 @@ void dm_saves_paths(const char *files_root) {
 }
 const char *dm_saves_dir(void) { return g_dir; }
 
-int dm_saves_export(const char *suffix, char *name, int cap, char *err, int ecap) {
+// A save commit atomically exchanges the committed directory. Its identity is sufficient to tell the
+// next launch whether the live save is still the checkpoint's commit, without copying anything back.
+typedef struct { uint64_t dev, ino; int64_t sec, nsec; } save_identity;
+
+static int checkpoint_identity(save_identity ids[2]) {
+    const char *const path[] = {g_save, g_dev};
+    memset(ids, 0, 2 * sizeof *ids);
+    for (int i = 0; i < 2; ++i) {
+        struct stat st;
+        if (lstat(path[i], &st)) {
+            if (i == 1 && errno == ENOENT) continue;
+            return -errno;
+        }
+        if (!S_ISDIR(st.st_mode)) return -ENOTDIR;
+        ids[i] = (save_identity){st.st_dev, st.st_ino, st.st_ctim.tv_sec, st.st_ctim.tv_nsec};
+    }
+    return 0;
+}
+
+static int sync_checkpoint_dirs(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) return -errno;
+    struct dirent *entry;
+    int result = 0;
+    while (!result && (entry = readdir(dir))) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        char child[1200];
+        struct stat st;
+        if (snprintf(child, sizeof child, "%s/%s", path, entry->d_name) >= (int)sizeof child) result = -ENAMETOOLONG;
+        else if (lstat(child, &st)) result = -errno;
+        else if (S_ISDIR(st.st_mode)) result = sync_checkpoint_dirs(child);
+    }
+    if (!result && fsync(dirfd(dir))) result = -errno;
+    closedir(dir);
+    return result;
+}
+
+static int checkpoint_record(const char *path, const void *data, size_t size) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return -errno;
+    int result = write(fd, data, size) == (ssize_t)size && !fsync(fd) ? 0 : -EIO;
+    if (close(fd) && !result) result = -errno;
+    return result;
+}
+
+int dm_saves_checkpoint_capture(const char *staging, const char *files_root) {
+    const char *const roots[] = {g_save, g_dev}, *const dirs[] = {"save", "device"};
+    save_identity before[2], after[2];
+    uint64_t commit = dm_fs_commit_count();
+    int result = checkpoint_identity(before);
+    if (result) return result;
+    if (!has_entries(g_save) && !has_entries(g_dev)) return -ENOENT;
+    if (mkdir(staging, 0700)) return -errno;
+
+    char from[1200], to[1200], error[600];
+    long count = 0;
+    long long bytes = 0;
+    for (int i = 0; !result && i < 2; ++i) {
+        if (!before[i].ino) continue;
+        snprintf(to, sizeof to, "%s/%s", staging, dirs[i]);
+        result = copy_tree(roots[i], to, &count, &bytes, error, sizeof error);
+    }
+    if (result) return result;
+    if (!count || checkpoint_identity(after) || memcmp(before, after, sizeof before) || commit != dm_fs_commit_count()) return -EAGAIN;
+
+    snprintf(from, sizeof from, "%s/nx2a-data.json", files_root);
+    snprintf(to, sizeof to, "%s/nx2a-data.json", staging);
+    result = copy_file(from, to);
+    if (result) return result;
+    snprintf(from, sizeof from, "%s/settings.txt", files_root);
+    snprintf(to, sizeof to, "%s/settings.txt", staging);
+    result = copy_file(from, to);
+    if (result == -ENOENT) result = checkpoint_record(to, "", 0);
+    if (result) return result;
+    snprintf(to, sizeof to, "%s/identity", staging);
+    result = checkpoint_record(to, before, sizeof before);
+    return result ? result : sync_checkpoint_dirs(staging);
+}
+
+static int same_manifest(const char *a, const char *b) {
+    FILE *left = fopen(a, "rb"), *right = fopen(b, "rb");
+    int equal = left && right;
+    if (equal) {
+        char x[4096], y[4096];
+        size_t n, m;
+        do {
+            n = fread(x, 1, sizeof x, left);
+            m = fread(y, 1, sizeof y, right);
+            equal = n == m && !memcmp(x, y, n) && !ferror(left) && !ferror(right);
+        } while (equal && n == sizeof x);
+    }
+    if (left) fclose(left);
+    if (right) fclose(right);
+    return equal;
+}
+
+int dm_saves_checkpoint_matches(const char *slot, const char *files_root) {
+    char path[1200], live[1200];
+    save_identity saved[2], actual[2];
+    snprintf(path, sizeof path, "%s/identity", slot);
+    FILE *record = fopen(path, "rb");
+    if (!record) return 0;
+    int good = fread(saved, sizeof saved, 1, record) == 1 && fgetc(record) == EOF && !ferror(record);
+    fclose(record);
+    if (!good || checkpoint_identity(actual) || memcmp(saved, actual, sizeof saved)) return 0;
+    snprintf(path, sizeof path, "%s/settings.txt", slot);
+    if (access(path, R_OK)) return 0;
+    snprintf(path, sizeof path, "%s/nx2a-data.json", slot);
+    snprintf(live, sizeof live, "%s/nx2a-data.json", files_root);
+    return same_manifest(path, live);
+}
+
+void dm_saves_checkpoint_remove(const char *path) { rm_tree(path); }
+
+static int export_save(const char *suffix, char *name, int cap, char *err, int ecap, dm_save_verify_copy verify) {
     err[0] = 0;
     if (!g_save[0]) { snprintf(err, (size_t)ecap, "DM_SAVE is not set"); return -EINVAL; }
     int dev = is_dir(g_dev) && has_entries(g_dev);
-    if (!has_entries(g_save) && !dev) { snprintf(err, (size_t)ecap, "the game has not saved yet"); return -ENOENT; }
+    if (verify) {
+        struct stat st;
+        if (!lstat(g_dev, &st)) {
+            if (!S_ISDIR(st.st_mode)) return -ENOTDIR;
+            dev = 1; // A complete backup includes even an empty device save.
+        } else if (errno != ENOENT) return -errno;
+    }
+    if (!verify && !has_entries(g_save) && !dev) { snprintf(err, (size_t)ecap, "the game has not saved yet"); return -ENOENT; }
     mkdir(g_dir, 0770);
     char stamp[64], fin[700]; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
     snprintf(name, (size_t)cap, "%s%s", stamp, suffix);
     for (int k = 2; snprintf(fin, sizeof fin, "%s/%s", g_dir, name), is_dir(fin) && k < 100; k++) snprintf(name, (size_t)cap, "%s%s-%d", stamp, suffix, k);
     char part[700], partd[720], find[720]; snprintf(part, sizeof part, "%s/.%s.part", g_dir, name); snprintf(partd, sizeof partd, "%s.device", part); snprintf(find, sizeof find, "%s.device", fin);
+    if (verify && (!access(fin, F_OK) || !access(find, F_OK))) return -EEXIST;
     long files = 0; long long bytes = 0; int r = -EAGAIN;
     for (int attempt = 0; attempt < 3 && r == -EAGAIN; attempt++) {   // a commit swaps the tree being copied: copy it again
         uint64_t c0 = dm_fs_commit_count(); files = 0; bytes = 0; err[0] = 0;
         rm_tree(part); rm_tree(partd);
         r = copy_tree(g_save, part, &files, &bytes, err, ecap);
         if (!r && dev) r = copy_tree(g_dev, partd, &files, &bytes, err, ecap);
+        if (!r && verify) r = verify(g_save, part);
+        if (!r && verify && dev) r = verify(g_dev, partd);
         if (dm_fs_commit_count() != c0) r = -EAGAIN;
     }
     if (!r && dev && rename(partd, find)) { r = -errno; snprintf(err, (size_t)ecap, "%s", find); }
@@ -124,6 +256,15 @@ int dm_saves_export(const char *suffix, char *name, int cap, char *err, int ecap
         LOG("[RED] [saves] export failed: %s", err); return r; }
     LOG("[saves] exported the save to %s: %ld files, %lld bytes%s", fin, files, bytes, dev ? " (with the device save)" : "");
     return 0;
+}
+
+int dm_saves_export(const char *suffix, char *name, int cap, char *err, int ecap) {
+    return export_save(suffix, name, cap, err, ecap, NULL);
+}
+
+int dm_saves_backup_before_overwrite(dm_save_verify_copy verify) {
+    char name[64], err[600];
+    return export_save("-before-overwrite", name, sizeof name, err, sizeof err, verify);
 }
 
 static int by_newest(const void *a, const void *b) {
