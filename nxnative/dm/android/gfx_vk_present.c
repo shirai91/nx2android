@@ -76,6 +76,7 @@ __attribute__((weak)) int dm_overlay_stick_at(int stick, float W, float H, float
 __attribute__((weak)) int64_t dm_overlay_pressed(int ctl, uint64_t bit) { (void)ctl; (void)bit; return 0; }
 __attribute__((weak)) int dm_menu_state(void) { return -1; }
 __attribute__((weak)) int dm_menu_scroll_position(void) { return 0; }
+__attribute__((weak)) int dm_menu_cheat_import_available(void) { return 0; }
 __attribute__((weak)) int dm_menu_audio_available(void) { return 0; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
@@ -432,6 +433,7 @@ static const char *ovm_label(int it) {
     case OVM_SIZE: return TR("Size", "大小");
     case OVM_ENABLE_CHEATS: return TR("Enable cheats", "启用金手指");
     case OVM_CHEATS: return TR("Cheat list", "金手指列表");
+    case OVM_CHEAT_IMPORT: return TR("Import cheat file", "导入金手指文件");
     case OVM_RESUME: return TR("Resume", "继续游戏");
     default: return "";
     }
@@ -443,6 +445,7 @@ static const char *ovm_button(int it) {
     case OVM_IMPORT: return TR("Import", "导入");
     case OVM_AUDIO: return TR("Select", "选择");
     case OVM_CHEATS: return TR("Open", "打开");
+    case OVM_CHEAT_IMPORT: return TR("Import", "导入");
     default: return NULL;
     }
 }

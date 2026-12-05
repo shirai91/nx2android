@@ -702,6 +702,10 @@ int main(void) {
     fresh("nofile", "[R]\n04000000 000043F8 00000001\n");
     load_all(); dm_cheat_toggle(at("R", 0));
     CHECK(!strcmp(get("1111111111111111.enabled"), "R\n"), "a cheat on: its toggle is saved");
+    dm_cheats_reload_disabled();
+    CHECK(!dm_cheats_master() && !dm_cheat_on_at(at("R", 0)), "a replacement with the same names loads off");
+    dm_cheats_reload();
+    CHECK(!dm_cheat_on_at(at("R", 0)), "opening the list does not restore the old toggle");
     rm("1111111111111111.txt"); load_all();
     CHECK(!dm_cheats_found(), "a reload that finds no file loads nothing: no cheat runs now");
 

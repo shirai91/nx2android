@@ -100,6 +100,8 @@ An import replaces the save the game has; the app exports that one first on the 
 
 ## Cheats
 
+With an APK built using `porter port --cheat-import`, choose **Cheats → Import cheat file** on the phone and select the running build’s `<16-digit build ID>.txt`. This optional activity requires the Android SDK and JDK when packing. Keyboard and external-display APKs also include the picker. Replacing a list asks for confirmation. After import, choose entries in **Cheat list** and turn on **Enable cheats** when ready.
+
 Atmosphère cheat files (the `.txt` files cheat sites share, named by the game's build ID) are the player's, and the porter only copies one onto the device: the desktop app's **Cheats** tab, or `python -m porter cheats install <file>`, pushes it into the app's `cheats/` folder for the installed port. The pause menu's **Cheats** tab has the master switch, **Enable cheats**, and a **Cheat list** of the file's entries, each turned on and off by touching it. Every launch starts with Enable cheats off — the saved toggles still show, but nothing runs until the switch is turned on, so a set that breaks the game cannot lock the next launch out — and turning it off again puts back the game's own code the cheats patched. A game update changes the build ID, so it starts with every cheat off. Code cheats apply on Android too; one that would overwrite an instruction the port's rewriter changed stays off and shows as unsupported.
 
 ## For developers

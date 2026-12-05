@@ -234,21 +234,21 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_ENABLE_CHEATS, OVM_CHEATS, OVM_RESUME, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_ENABLE_CHEATS, OVM_CHEATS, OVM_CHEAT_IMPORT, OVM_RESUME, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone);
             // OVM_ROW_*: the counter's rows on or off; OVM_POS .. OVM_SIZE: its corner, colour, outline and size, one value on with each press (fpso_step below);
-            // OVM_EDIT: the layout editor; OVM_MODE: handheld (performance) or docked (resolution); OVM_EXPORT, OVM_IMPORT: the save manager (saves_android.c);
             // OVM_SR: Super resolution (the present pass upscales the game's picture into a larger window); OVM_SHARP: its Sharpness slider (0 to 100 percent by 25);
             // OVM_PAD: a controller's face buttons by their position or by their label (front_android.c pad_labels);
             // OVM_TOUCH: every touch is the game's own touch screen and the gamepad is not drawn (front_android.c g_set_touch, settings.txt touch=);
-            // OVM_ENABLE_CHEATS: the cheats master switch, OVM_CHEATS: the cheat list (both hle_cheats.c)
+            // OVM_ENABLE_CHEATS: the cheats master switch, OVM_CHEATS: the cheat list (both hle_cheats.c), OVM_CHEAT_IMPORT: the Android document picker
+            // (front_android.c pickCheatFile; an APK packed with porter port --cheat-import has it, one without the row)
 #define OVM_TABS 5   // (not a power of two: ov_menu_item takes the tab modulo)
 #define OVM_TAB_CHEATS 2   // (the Cheats tab's index: its Enable cheats row and the picker's state bit, front_android.c)
 #define OVM_TAB_COUNTER 3   // (the Counter tab's index: from it on the panel shows the counter's own changes, front_android.c dm_overlay_fps)
 #define OVM_PER_TAB 8   // (a tab's rows: as many for every tab, the panel keeps its size; Audio output sits with the gamepad's settings)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {{OVM_OVERLAY, OVM_TOUCH, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO},
                                                          {OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, -1, -1},
-                                                         {OVM_ENABLE_CHEATS, OVM_CHEATS, -1, -1, -1, -1, -1, -1},
+                                                         {OVM_ENABLE_CHEATS, OVM_CHEATS, OVM_CHEAT_IMPORT, -1, -1, -1, -1, -1},
                                                          {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1},
                                                          {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1}};
 static const char *const OVM_TAB_NAMES_EN[OVM_TABS] = {"Gamepad", "Game", "Cheats", "Counter", "Style"};
@@ -279,8 +279,10 @@ static inline int fpso_step(int o, int item) {   // the options after a press on
     return fpso_pack(r, p, c, l, z);
 }
 int dm_menu_audio_available(void);
+int dm_menu_cheat_import_available(void);
 static inline int ov_menu_item(int tab, int row) {
     int item = row == 0 ? OVM_TAB : row == OVM_ROWS - 1 ? OVM_RESUME : row > 0 && row < OVM_ROWS - 1 ? OVM_TAB_ITEMS[tab % OVM_TABS][row - 1] : -1;
+    if (item == OVM_CHEAT_IMPORT && !dm_menu_cheat_import_available()) return -1;
     return item == OVM_AUDIO && !dm_menu_audio_available() ? -1 : item;
 }
 #define OV_MENU_ROW 0.115f   // row height, of the window's height
@@ -291,8 +293,8 @@ static inline int ov_menu_item(int tab, int row) {
 // what the menu shows (-1 = closed): bit 0 the gamepad is on, bit 1 rumble is on, bit 2 docked, bit 3 the frame rate shown, bits 4..7 the highlighted row + 1
 // (0 = none), bit 8 the open tab's first bit, bit 19 its second and bit 27 its third (five tabs), bits 9..12 the opacity as steps of 5 from OV_OPACITY_MIN,
 // bits 13..15 the sharpness in 25 percent steps, bit 23 the super resolution is on, bits 20..22 the last export's outcome (OVX_*), bits 24..26 a count of
-// exports (its name changes with each), bit 28 the face buttons by label (Gamepad tab) or the cheats master switch (Cheats tab), bit 29 a count of the counter
-// options' changes (dm_fps_opts: the panel shows them); bit 31 is never set (a negative state reads as "no menu", which is how a closed one is named). Bit 16:
+// exports (its name changes with each), bit 28 the face buttons by label (Gamepad tab) or the cheats master switch (Cheats tab), bit 29 a redraw token (the
+// counter options' changes and an imported cheat list: the panel shows them); bit 31 is never set (a negative state reads as "no menu", which is how a closed one is named). Bit 16:
 // the text entry's panel instead (its edit count below); bit 17: the layout editor (OVE_ST_* below); bit 18: the save picker (OVS_ST); bit 30: the cheats picker
 #define OVT_ST 0x10000   // the mode bits of dm_menu_state, one each: OVT_ST the text entry, OVE_ST the layout editor, OVS_ST the save picker, OVC_ST the cheats picker (tests/test_menu_bits.py)
 int dm_menu_state(void);
