@@ -43,6 +43,9 @@ def _parser():
     po.add_argument('--shared-font', default=None, metavar='FILE',
                     help='a TrueType font (.ttf, one font, not a collection) to pack as the system font the game asks for, instead of the device\'s Roboto: one with CJK '
                          'characters shows the Chinese and Korean text of a game that draws it with the system font (DM_SHARED_FONT in env.txt); never shipped with the tool')
+    po.add_argument('--pipelines', default=None, metavar='FILE',
+                    help='a starter list of pipelines to build before they are met (vk_pipelines.seed.bin in the data pack): the distinct records of other runs, '
+                         'made by devtools/pipeline_seed.py from devices\' vk_pipelines.bin; the app\'s own record still grows as it plays')
     po.add_argument('--firmware', default=None, metavar='DIR',
                     help="a folder of your console's system content files (.nca: its firmware dump, NAND SYSTEM Contents/registered) for a game that reads system data "
                          "(android.tsv sysdata: Mario Kart 8 Deluxe's Mii heads come from MiiModel); never shipped with the tool (default: the configured one)")
