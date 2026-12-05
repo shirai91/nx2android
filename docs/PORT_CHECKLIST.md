@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**89 / 134 ported**
+**90 / 135 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -93,6 +93,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Pokémon Mystery Dungeon Rescue Team DX · `01003D200BAA2000`
 - [x] Pokémon Scarlet · `0100A3D008C5C000`
 - [x] Pokémon Shield · `01008DB008C2C000`
+- [x] Pokémon Shining Pearl · `010018E011D92000`
 - [x] Pokémon Sword · `0100ABF008968000`
 - [x] Pokémon Violet · `01008F6008C5E000`
 - [ ] Portal · `01007BB017812000` · upstream profile · Android only on NVIDIA Shield TV
