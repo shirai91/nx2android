@@ -156,6 +156,92 @@ static int spv_is_vec4(const uint32_t *w, uint32_t fn, uint32_t t) {   // a vec4
         if (w[found + 3] != 4) return 0; for (i = 5; i < fn;) { if ((w[i] & 0xffff) == 22 && w[i + 1] == w[found + 2]) return w[i + 2] == 32; i += w[i] >> 16; } return 0; }
     return 0;
 }
+// VQ_S2F_MASK: each OpConvertSToF of an OpSelect between the integer constants -1 and 0 becomes an OpSelect between the float constants -1.0 and 0.0 of
+// the module's 32-bit float type (added before the first function where the module lacks them). Conversions to other types (the translator declares
+// Float64 in every shader; vectors) stay. → NULL when the module has none
+static uint32_t *spv_s2f_mask(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *sites) {
+    uint32_t bound = w[3], ftype = 0, fneg = 0, fzero = 0, n = 0, first_fn = 0;   // ftype: OpTypeFloat 32
+    uint8_t *kind = calloc(bound, 1);   // 1: the constant -1, 2: the constant 0, 3: select(c, -1, 0), 4: select(c, 0, -1), 5: a conversion to rewrite
+    uint32_t *cond = calloc(bound, sizeof *cond);
+    if (!kind || !cond) { free(kind); free(cond); return NULL; }
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff; if (!k || i + k > nw) { n = 0; break; }
+        if (op == 54 && !first_fn) first_fn = i;   // OpFunction
+        if (op == 22 && k == 3 && w[i + 2] == 32 && !first_fn) ftype = w[i + 1];   // OpTypeFloat
+        if (op == 43 && k == 4 && w[i + 2] < bound && (w[i + 3] == 0xFFFFFFFFu || w[i + 3] == 0)) kind[w[i + 2]] = w[i + 3] ? 1 : 2;   // OpConstant
+        if (op == 169 && k == 6 && w[i + 2] < bound && w[i + 4] < bound && w[i + 5] < bound) {   // OpSelect
+            uint8_t a = kind[w[i + 4]], b = kind[w[i + 5]];
+            if ((a == 1 && b == 2) || (a == 2 && b == 1)) { kind[w[i + 2]] = a == 1 ? 3 : 4; cond[w[i + 2]] = w[i + 3]; } }
+        if (op == 111 && k == 4 && w[i + 2] < bound && w[i + 3] < bound && kind[w[i + 3]] >= 3 && kind[w[i + 3]] <= 4 && ftype && w[i + 1] == ftype) {   // OpConvertSToF
+            kind[w[i + 2]] = 5; n++; }
+        i += k; }
+    for (uint32_t i = 5; n && i < first_fn;) { uint32_t k = w[i] >> 16;   // the float constants the module has
+        if ((w[i] & 0xffff) == 43 && k == 4 && w[i + 1] == ftype) { if (w[i + 3] == 0xBF800000u) fneg = w[i + 2]; else if (!w[i + 3]) fzero = w[i + 2]; }
+        i += k; }
+    uint32_t *o = n && first_fn ? malloc((size_t)(nw + 8 + 2 * n) * 4) : NULL, no = 5;
+    if (!o) { free(kind); free(cond); return NULL; }
+    memcpy(o, w, 5 * 4);
+    uint32_t add_neg = !fneg, add_zero = !fzero;
+    if (add_neg) fneg = bound++;
+    if (add_zero) fzero = bound++;
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+        if (i == first_fn) {
+            if (add_neg) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fneg; o[no++] = 0xBF800000u; }
+            if (add_zero) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fzero; o[no++] = 0; } }
+        if (op == 111 && k == 4 && w[i + 2] < w[3] && kind[w[i + 2]] == 5) {
+            uint32_t s = w[i + 3], t = kind[s] == 3;
+            o[no++] = 6u << 16 | 169; o[no++] = w[i + 1]; o[no++] = w[i + 2]; o[no++] = cond[s]; o[no++] = t ? fneg : fzero; o[no++] = t ? fzero : fneg;
+        } else { memcpy(&o[no], &w[i], (size_t)k * 4); no += k; }
+        i += k; }
+    o[3] = bound; *onw = no; *sites = n; free(kind); free(cond); return o;
+}
+// A vertex or tessellation evaluation shader may write ViewportIndex with the translator's capability (ShaderViewportIndexLayerEXT) only where the device has
+// VK_EXT_shader_viewport_index_layer; the translator writes it wherever Maxwell's shader does. Super Smash Bros. Ultimate's last draw of every frame, its copy into the window texture
+// (vertex shader 5d5d42775abf6b19), stores InstanceIndex − BaseInstance (0) there, and the PowerVR CXTP-48-1536 (Pixel 11 Pro), which lacks the feature, drew
+// nothing: a black screen over a correct picture. The variable becomes Private, written and never output, so every primitive goes to viewport 0.
+// NULL with *why empty when the module writes no ViewportIndex variable. NULL with *why naming the reason when it does but is not in the translator's form (a
+// scalar int Output variable, no initializer, only loaded and stored through), or also writes Layer, which shares the capability: the module stays invalid there
+static uint32_t *spv_strip_vpi(const uint32_t *w, uint32_t nw, uint32_t *onw, const char **why) {
+    uint32_t bound = w[3], fn = 0, var = 0, vtype = 0, pointee = 0, scalar = 0; int layer = 0;
+    *why = "";
+    for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) return NULL;
+        if (op == 54) { fn = i; break; }
+        if (op == 15 && n < 4) return NULL;   // OpEntryPoint: execution model, function and a name at least
+        if (op == 71 && n == 4 && w[i + 2] == 11) { if (w[i + 3] == 10) var = w[i + 1]; else if (w[i + 3] == 9) layer = 1; }   // OpDecorate BuiltIn ViewportIndex / Layer
+        if (op == 72 && n == 5 && w[i + 3] == 11 && (w[i + 4] == 10 || w[i + 4] == 9)) { *why = "a block member"; return NULL; }
+        i += n; }
+    if (!fn || !var) return NULL;
+    if (layer) { *why = "beside a Layer output"; return NULL; }
+    for (uint32_t i = 5; i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 59 && w[i + 2] == var) {   // OpVariable
+        if ((w[i] >> 16) != 4 || w[i + 3] != 3) { *why = "not a plain Output variable"; return NULL; }
+        vtype = w[i + 1]; }
+    for (uint32_t i = 5; vtype && i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 32 && w[i + 1] == vtype) pointee = w[i + 3];
+    for (uint32_t i = 5; pointee && i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 21 && w[i + 1] == pointee) scalar = 1;   // OpTypeInt
+    if (!scalar) { *why = "not a scalar int"; return NULL; }
+    for (uint32_t i = fn; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) return NULL;
+        // uses of a pointer other than OpLoad / OpStore through it would keep its Output type: access chains, copies, calls, atomics, OpSelect / OpPhi, pointer compares
+        int ptr_use = op == 57 || op == 63 || op == 64 || op == 65 || op == 66 || op == 67 || op == 70 || op == 83 || op == 169 || op == 245 || (op >= 227 && op <= 242) || (op >= 401 && op <= 403);
+        for (uint32_t j = i + 1; ptr_use && j < i + n; j++) if (w[j] == var) { *why = "used other than by OpLoad and OpStore"; return NULL; }
+        if (op == 62 && n >= 3 && w[i + 2] == var) { *why = "stored as a value"; return NULL; }
+        i += n; }
+    uint32_t privp = bound++;   // a pointer the module may declare already can come after the variable (the translator orders declarations by id), so always a new one
+    uint32_t *o = malloc(((size_t)nw + 4) * 4), no = 5; if (!o) return NULL;
+    memcpy(o, w, 5 * 4);
+    for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (i < fn) {
+            if (op == 17 && n == 2 && w[i + 1] == 5254) { i += n; continue; }   // OpCapability ShaderViewportIndexLayerEXT
+            if (op == 10 && n == 10 && !memcmp(&w[i + 1], "SPV_EXT_shader_viewport_index_layer", 36)) { i += n; continue; }   // OpExtension
+            if (op == 71 && n == 4 && w[i + 1] == var && w[i + 2] == 11) { i += n; continue; }
+            if (op == 15 && w[1] < 0x10400) {   // OpEntryPoint: its interface lists only Input and Output variables before SPIR-V 1.4
+                uint32_t j = i + 3; while (j < i + n) { uint32_t x = w[j++]; if (!(x & 0xff) || !(x & 0xff00) || !(x & 0xff0000) || !(x >> 24)) break; }   // past the name
+                uint32_t at = no; memcpy(&o[no], &w[i], (size_t)(j - i) * 4); no += j - i;
+                for (; j < i + n; j++) if (w[j] != var) o[no++] = w[j];
+                o[at] = (no - at) << 16 | 15; i += n; continue; }
+            if (op == 59 && w[i + 2] == var) {
+                o[no++] = 4u << 16 | 32; o[no++] = privp; o[no++] = 6; o[no++] = pointee;
+                o[no++] = 4u << 16 | 59; o[no++] = privp; o[no++] = var; o[no++] = 6; i += n; continue; } }
+        memcpy(&o[no], &w[i], (size_t)n * 4); no += n; i += n; }
+    o[3] = bound; *onw = no; return o;
+}
 static void spv_io_locs(const uint32_t *w, uint32_t nw, uint32_t *in, uint32_t *out) {
     *in = *out = 0; uint32_t fn = nw;
     for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16; if (!n) return; if ((w[i] & 0xffff) == 54) { fn = i; break; } i += n; }
@@ -343,6 +429,9 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
       if (w2) { free(w); w = w2; nw = n2; VKLOG("shader %016llx (stage %d): subgroups of one invocation (the device's subgroup operations in this stage: %#x)", (unsigned long long)key, stage, ops); }
       else if (why[0]) VKLOG("[RED] shader %016llx (stage %d) uses subgroup operations the device lacks in this stage (it has %#x), and %s is not covered by the one-invocation rewrite: left as it is", (unsigned long long)key, stage, ops, why); }
     if (stage == 0) { uint32_t n2 = 0, *w2 = spv_vs_init(w, nw, &n2); if (w2) { free(w); w = w2; nw = n2; } }
+    if ((stage == 0 || stage == 4) && !V.has_vp_out) { uint32_t n2 = 0; const char *why; uint32_t *w2 = spv_strip_vpi(w, nw, &n2, &why);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: ViewportIndex outputs dropped, every primitive to viewport 0 (no VK_EXT_shader_viewport_index_layer; first: shader %016llx)", (unsigned long long)key); }
+        else if (why[0]) VKLOG("[RED] shader %016llx writes ViewportIndex, which the device does not allow (no VK_EXT_shader_viewport_index_layer), and its ViewportIndex output is %s: left as it is, so it may draw nothing", (unsigned long long)key, why); }
     // Maxwell's FMNMX returns the operand that is a number when the other is NaN, and its saturate turns NaN into 0 (IEEE minNum / maxNum, as Metal's fmin / fmax).
     // The translator emits GLSL.std.450 FMin / FMax / FClamp, whose result is undefined for a NaN operand, and Adreno passes the NaN on: their NaN-aware forms NMin /
     // NMax / NClamp give Maxwell's results. Xenoblade Chronicles 3's fur pixel shaders (4fd6e9e891e821cf, f8cc7339c930dc07) take max(0, sqrt(1 - x² - y²)) of
@@ -355,6 +444,8 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           else if (op == 12 && n >= 5 && glsl && w[i + 3] == glsl) { uint32_t *x = &w[i + 4];   // OpExtInst: FMin 37 → NMin 79, FMax 40 → NMax 80, FClamp 43 → NClamp 81
               if (*x == 37) *x = 79; else if (*x == 40) *x = 80; else if (*x == 43) *x = 81; }
           i += n; } }
+    if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;
