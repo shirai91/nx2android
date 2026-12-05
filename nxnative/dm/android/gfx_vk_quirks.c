@@ -36,6 +36,11 @@ static const struct {
     // fragment shaders: tree canopies, plants) took its front faces for back faces and turned their normals away: canopies lost the moonlight and its self-shadow
     {VQ_S2F_MASK, "s2f_mask", "DM_VK_QUIRK_S2F_MASK", powervr,
      "the shader compiler converts a select of -1 and 0 to float as +1 and 0: such conversions become float selects of -1.0 and 0.0"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024) with Animal Crossing: New Horizons: on the island every world draw of the depth pre-pass, shadow map
+    // and G-buffer drew nothing (depth stayed 1.0); binding the vertex buffers at every draw (DM_VK_X_NOBC_MASK=8) drew them, while binding them again at each
+    // pipeline change or stride change did not
+    {VQ_VB_REBIND, "vb_rebind", "DM_VK_QUIRK_VB_REBIND", powervr,
+     "vertex buffer bindings lost between draws the bind cache sees as unchanged: every draw binds them again"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
