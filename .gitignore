@@ -21,6 +21,9 @@ title.keys
 # Game dumps: NSPs decompressed from NSZ, the ports made from them (APK, data pack, build folders); one folder per game, .gamedump/<game>/
 /.gamedump/
 
+# One PC's own Claude Code notes (download folder, device, OS quirks): CLAUDE.md says what goes there
+/CLAUDE.local.md
+
 # Python environment (python -m venv .venv)
 /.venv/
 

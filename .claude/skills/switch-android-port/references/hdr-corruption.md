@@ -49,8 +49,8 @@ HDR colour is three-channel. Colour crop coordinates do not crop depth readback.
 The reusable offline analyzer validates that evidence and reports non-finites,
 finite extrema/mean and bounded example coordinates:
 
-```powershell
-.\.venv\Scripts\python.exe devtools/hdr_probe.py dumps .gamedump/<App>/case/dump.log --output .gamedump/<App>/case/hdr.json
+```bash
+python devtools/hdr_probe.py dumps .gamedump/<App>/case/dump.log --output .gamedump/<App>/case/hdr.json
 ```
 
 Coordinates are relative to each captured image; add the logged crop origin.
@@ -95,8 +95,8 @@ Unsupported formats/sample counts/coordinates are not captured. Ordinary pass
 dumps cannot run concurrently. `kind` is 1 colour clear, 2 depth/stencil clear,
 3 array draw, 4 indexed draw. `prepared=1` does not prove a GPU draw was issued.
 
-```powershell
-.\.venv\Scripts\python.exe devtools/hdr_probe.py history .gamedump/<App>/case/pixel_history.tsv --output .gamedump/<App>/case/history.json
+```bash
+python devtools/hdr_probe.py history .gamedump/<App>/case/pixel_history.tsv --output .gamedump/<App>/case/history.json
 ```
 
 Inspect depth changes, retained HDR words and candidate matching vertex/index
