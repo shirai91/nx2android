@@ -234,6 +234,69 @@ static int blit_draw(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, const vkfmt_t *
     static uint64_t nd; if (!nd++) VKLOG("texture blits between formats are drawn (the first: %dx%d format %d -> %dx%d format %d, filter %s; DM_VK_BLIT_DRAW=0: transfer images)", c->sr.width, c->sr.height, sf->vk, c->dr.width, c->dr.height, df->vk, lin ? "linear" : "nearest");
     return 1;
 }
+// A texture clear of some channels only, as a draw: dm/android/shaders/maskclear.* with the mask as the colour write mask, in a pass of its own over the one level and
+// layer, cut to the clear's rectangle. Persona 5 Royal clears only the alpha of its scene target (mask 0x8) before the battle HUD: skipped, the alpha kept from the 3D
+// pass broke the HUD's leader portrait into speckles. 1 = done; 0 (no dynamic rendering, an integer format, a level or layer the view does not hold) = skipped
+// Migrated from seedds nxnative: its Metal backend clears a channel mask with a triangle for every game (nvn_mtl.m clear_tex_tri); this is the Vulkan form.
+static struct { VkFormat f[16]; uint32_t s[16], m[16]; VkPipeline p[16]; int n; } g_tcm;
+static VkPipeline tcm_pipeline(VkFormat fmt, uint32_t samples, uint32_t mask) {
+    for (int i = 0; i < g_tcm.n; i++) if (g_tcm.f[i] == fmt && g_tcm.s[i] == samples && g_tcm.m[i] == mask) return g_tcm.p[i];
+    if (g_mc.bad || g_tcm.n == 16) return VK_NULL_HANDLE;
+    if (!g_mc.pl) {
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &pr};
+        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
+        fi.codeSize = sizeof maskclear_frag_spv; fi.pCode = maskclear_frag_spv;
+        if (vkCreatePipelineLayout(V.dev, &li, NULL, &g_mc.pl) || vkCreateShaderModule(V.dev, &vi, NULL, &g_mc.vs) || vkCreateShaderModule(V.dev, &fi, NULL, &g_mc.fs)) { g_mc.bad = 1; return VK_NULL_HANDLE; }
+    }
+    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_mc.vs, "main", NULL},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_mc.fs, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
+    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, (VkSampleCountFlagBits)samples, 0, 0, NULL, 0, 0};
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba; memset(&cba, 0, sizeof cba); cba.colorWriteMask = mask & 0xf;   // NVN's mask bits R G B A are Vulkan's
+    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
+    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cbs, &dy, g_mc.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(179, "masked texture clear pipeline failed: skipped"); p = VK_NULL_HANDLE; }
+    vk_pipeline_cache_changed();
+    g_tcm.f[g_tcm.n] = fmt; g_tcm.s[g_tcm.n] = samples; g_tcm.m[g_tcm.n] = mask; g_tcm.p[g_tcm.n++] = p; return p;
+}
+static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSubresourceLayers l) {
+    if (!V.has_dynrender) return 0;
+    const vkfmt_t *tf = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
+    if (!tf || tf->is_int || tf->compressed) return 0;
+    vkimg_t *im; VkImageView v = vk_tex_view(c->tex, c->has_view ? &c->view : NULL, 0xff, 0, 1, &im);
+    if (!v || !im) return 0;
+    uint32_t lv0 = c->has_view && c->view.set_levels ? c->view.base_level : 0, ly0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
+    if (lv0 != l.mipLevel || ly0 != l.baseArrayLayer || (vk_view_layers ? vk_view_layers : 1) != 1) return 0;   // (the view is the clear's one level and layer)
+    VkFormat vf = vk_view_fmt;
+    VkPipeline p = tcm_pipeline(vf, im->samples ? im->samples : 1, c->mask); if (!p) return 0;
+    int32_t w = (int32_t)(im->w >> l.mipLevel ? im->w >> l.mipLevel : 1), h = (int32_t)(im->h >> l.mipLevel ? im->h >> l.mipLevel : 1);
+    int32_t x0 = c->r.xoffset > 0 ? c->r.xoffset : 0, y0 = c->r.yoffset > 0 ? c->r.yoffset : 0, x1 = c->r.xoffset + c->r.width, y1 = c->r.yoffset + c->r.height;
+    if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x1 <= x0 || y1 <= y0) return 1;
+    float rgba[4]; memcpy(rgba, c->c.f, 16);
+    if ((tf->vk == VK_FORMAT_R8G8B8A8_SRGB || tf->vk == VK_FORMAT_B8G8R8A8_SRGB) && vf != tf->vk)   // the shader's value is stored as is in a UNORM view: encoded here, as clear_tex does
+        for (int i = 0; i < 3; i++) { float x = fminf(fmaxf(rgba[i], 0.0f), 1.0f); rgba[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f; }
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; ca.imageView = v; ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRect2D r = {{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, r, 1, 0, 1, &ca, NULL, NULL};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    VkViewport vp = {0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
+    vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, rgba);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
+    return 1;
+}
 enum { CF_MIRROR_X = 4, CF_MIRROR_Y = 8 };   // NVNcopyFlags (copy_t2t)
 // Transfer commands interpret image formats, not views. Family images are UNORM,
 // so an sRGB resolve/blit needs a temporary image in the texture's logical format.
@@ -421,68 +484,6 @@ static void copy_t2t(const p_copy_t2t *c) {
     }
     t2t_lin_back(cb, d, k.dst, df, &k);
     vk_img_barrier_all(cb);
-}
-// A texture clear of some channels only, as a draw: dm/android/shaders/maskclear.* with the mask as the colour write mask, in a pass of its own over the one level and
-// layer, cut to the clear's rectangle. Persona 5 Royal clears only the alpha of its scene target (mask 0x8) before the battle HUD: skipped, the alpha kept from the 3D
-// pass broke the HUD's leader portrait into speckles. 1 = done; 0 (no dynamic rendering, an integer format, a level or layer the view does not hold) = skipped
-static struct { VkFormat f[16]; uint32_t s[16], m[16]; VkPipeline p[16]; int n; } g_tcm;
-static VkPipeline tcm_pipeline(VkFormat fmt, uint32_t samples, uint32_t mask) {
-    for (int i = 0; i < g_tcm.n; i++) if (g_tcm.f[i] == fmt && g_tcm.s[i] == samples && g_tcm.m[i] == mask) return g_tcm.p[i];
-    if (g_mc.bad || g_tcm.n == 16) return VK_NULL_HANDLE;
-    if (!g_mc.pl) {
-        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
-        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &pr};
-        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
-        fi.codeSize = sizeof maskclear_frag_spv; fi.pCode = maskclear_frag_spv;
-        if (vkCreatePipelineLayout(V.dev, &li, NULL, &g_mc.pl) || vkCreateShaderModule(V.dev, &vi, NULL, &g_mc.vs) || vkCreateShaderModule(V.dev, &fi, NULL, &g_mc.fs)) { g_mc.bad = 1; return VK_NULL_HANDLE; }
-    }
-    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_mc.vs, "main", NULL},
-                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_mc.fs, "main", NULL}};
-    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
-    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
-    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
-    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, (VkSampleCountFlagBits)samples, 0, 0, NULL, 0, 0};
-    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    VkPipelineColorBlendAttachmentState cba; memset(&cba, 0, sizeof cba); cba.colorWriteMask = mask & 0xf;   // NVN's mask bits R G B A are Vulkan's
-    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
-    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
-    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
-    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cbs, &dy, g_mc.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
-    VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(179, "masked texture clear pipeline failed: skipped"); p = VK_NULL_HANDLE; }
-    vk_pipeline_cache_changed();
-    g_tcm.f[g_tcm.n] = fmt; g_tcm.s[g_tcm.n] = samples; g_tcm.m[g_tcm.n] = mask; g_tcm.p[g_tcm.n++] = p; return p;
-}
-static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSubresourceLayers l) {
-    if (!V.has_dynrender) return 0;
-    const vkfmt_t *tf = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
-    if (!tf || tf->is_int || tf->compressed) return 0;
-    vkimg_t *im; VkImageView v = vk_tex_view(c->tex, c->has_view ? &c->view : NULL, 0xff, 0, 1, &im);
-    if (!v || !im) return 0;
-    uint32_t lv0 = c->has_view && c->view.set_levels ? c->view.base_level : 0, ly0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
-    if (lv0 != l.mipLevel || ly0 != l.baseArrayLayer || (vk_view_layers ? vk_view_layers : 1) != 1) return 0;   // (the view is the clear's one level and layer)
-    VkFormat vf = vk_view_fmt;
-    VkPipeline p = tcm_pipeline(vf, im->samples ? im->samples : 1, c->mask); if (!p) return 0;
-    int32_t w = (int32_t)(im->w >> l.mipLevel ? im->w >> l.mipLevel : 1), h = (int32_t)(im->h >> l.mipLevel ? im->h >> l.mipLevel : 1);
-    int32_t x0 = c->r.xoffset > 0 ? c->r.xoffset : 0, y0 = c->r.yoffset > 0 ? c->r.yoffset : 0, x1 = c->r.xoffset + c->r.width, y1 = c->r.yoffset + c->r.height;
-    if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x1 <= x0 || y1 <= y0) return 1;
-    float rgba[4]; memcpy(rgba, c->c.f, 16);
-    if ((tf->vk == VK_FORMAT_R8G8B8A8_SRGB || tf->vk == VK_FORMAT_B8G8R8A8_SRGB) && vf != tf->vk)   // the shader's value is stored as is in a UNORM view: encoded here, as clear_tex does
-        for (int i = 0; i < 3; i++) { float x = fminf(fmaxf(rgba[i], 0.0f), 1.0f); rgba[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f; }
-    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; ca.imageView = v; ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRect2D r = {{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
-    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, r, 1, 0, 1, &ca, NULL, NULL};
-    vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
-    VkViewport vp = {0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
-    vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, rgba);
-    vkCmdDraw(cb, 3, 1, 0, 0);
-    vkCmdEndRendering(cb);
-    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
-    return 1;
 }
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
