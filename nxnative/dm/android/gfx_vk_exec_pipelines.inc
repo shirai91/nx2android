@@ -272,7 +272,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     if (stg[0]) for (uint32_t a = 0; a < k->nattr; a++) {
         uint32_t l = k->attr[a].loc; int kind = vertex_integer_kind((VkFormat)k->attr[a].fmt);
         if ((kind == 2 && (stg[0]->local[1] >> l & 1)) || (kind == 1 && (stg[0]->local[2] >> l & 1))) vi_flip |= 1u << l;
-        else if (!kind && l < 16 && int_attr_float_fetch() && ((stg[0]->local[1] | stg[0]->local[2]) >> l & 1)) vi_flip |= 1ull << (l + 48);   // float fetch, bitcast to the int input
+        else if (!kind && l < 16 && ((stg[0]->local[1] | stg[0]->local[2]) >> l & 1)) vi_flip |= 1ull << (l + 48);   // float fetch, bitcast to the int input
 
     }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
