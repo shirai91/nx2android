@@ -329,6 +329,13 @@ static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescrip
         if (g_ubolog_key && s->key == g_ubolog_key && g_ubolog_n > 0) { g_ubolog_n--; VKLOG("ubo: present %llu pass %d stage %d c%d %#llx +%llu: in no memory pool, zeros bound", (unsigned long long)g_tex_frame, g_sub_pass - 1, st, b->reg, (unsigned long long)(u ? u->addr : 0), (unsigned long long)(u ? u->size : 0)); }
         *bi = (VkDescriptorBufferInfo){vk_zero_buffer(), 0, 65536}; return; }
     buf = p->buf; off = u->addr - p->lo;
+    // DM_VK_X_UBO_COPY (default on; =0 at start-up binds in place as before): a constant buffer whose start is not aligned for a descriptor is snapshotted from
+    // CPU memory into this submission's scratch, its own bytes at offset 0. Bound in place, the start rounds down to the alignment boundary (the last line of
+    // this function), so the shader reads the bytes before its own: Mario + Rabbids Kingdom Battle's title-page castle lit only its edges and left every wall black
+    { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_X_UBO_COPY"); on = !(e && !atoi(e)); }
+      if (on && (p->boff + off) % V.props.limits.minUniformBufferOffsetAlignment) {
+          uint8_t *d = vk_scratch(n, V.props.limits.minUniformBufferOffsetAlignment, &buf, &off); vk_ubd_read(u->addr, n, d);
+          ubo_log(s, st, b->reg, u->addr, n); *bi = (VkDescriptorBufferInfo){buf, off, n}; return; } }
     if (off + n > p->hi - p->lo) {
         if (p->hi < p->end && u->addr + n <= p->end) {   // into the pool's next chunk (vk_cross): the whole range from CPU memory, one copy per submission
             static struct { uint64_t a, n, ep, gen; VkBuffer b; VkDeviceSize o; } cc[16]; unsigned k = (unsigned)(u->addr >> 8) % 16;
