@@ -78,6 +78,7 @@ __attribute__((weak)) int dm_menu_state(void) { return -1; }
 __attribute__((weak)) int dm_menu_scroll_position(void) { return 0; }
 __attribute__((weak)) int dm_menu_audio_available(void) { return 0; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)
+__attribute__((weak)) int dm_menu_external_size_available(void) { return 0; }
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
 __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c: the pause menu's Super resolution (settings.txt sr=)
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
@@ -416,6 +417,7 @@ static const char *ovm_label(int it) {
     case OVM_EXPORT: return TR("Export save", "导出存档");
     case OVM_IMPORT: return TR("Import save", "导入存档");
     case OVM_PAD: return TR("Face buttons", "按键布局");
+    case OVM_EXTERNAL_SIZE: return TR("External resolution", "外屏分辨率");
     case OVM_AUDIO: return TR("Audio output", "音频输出");
     case OVM_ZONE: return TR("Stick area", "摇杆区域");
     case OVM_TOUCH: return TR("Touch input", "触控输入");
@@ -437,6 +439,7 @@ static const char *ovm_button(int it) {
     case OVM_EDIT: return TR("Edit", "编辑");
     case OVM_EXPORT: return TR("Export", "导出");
     case OVM_IMPORT: return TR("Import", "导入");
+    case OVM_EXTERNAL_SIZE:
     case OVM_AUDIO: return TR("Select", "选择");
     default: return NULL;
     }
@@ -1310,13 +1313,17 @@ static int shot_wanted(uint64_t n) {
     for (const char *p = e; *p;) { char *end; unsigned long long v = strtoull(p, &end, 10); if (end == p) break; if (v == n) return 1; p = *end == ',' ? end + 1 : end; }
     return 0;
 }
-static void shot(vkimg_t *im, uint64_t n) {
+// crop: only that part of the image (x, y, w, h), as it is shown; NULL for all of it (a GL game's 1920x1080 slot holds a 1280x720 frame in handheld mode)
+static void shot(vkimg_t *im, const int crop[4], uint64_t n) {
     void mtl_sub_begin(void); uint64_t mtl_sub_commit(void); int mtl_wait(uint64_t, uint64_t);
-    uint32_t w = im->w, h = im->h; VkBuffer sb; VkDeviceSize so;
+    uint32_t x0 = 0, y0 = 0, w = im->w, h = im->h; VkBuffer sb; VkDeviceSize so;
+    if (crop && crop[2] > 0 && crop[3] > 0 && crop[0] >= 0 && crop[1] >= 0 && crop[0] + crop[2] <= (int)im->w && crop[1] + crop[3] <= (int)im->h) {
+        x0 = (uint32_t)crop[0]; y0 = (uint32_t)crop[1]; w = (uint32_t)crop[2]; h = (uint32_t)crop[3];
+    }
     mtl_sub_begin();
     uint8_t *p = vk_scratch((VkDeviceSize)w * h * 4, 16, &sb, &so);
     VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-    VkBufferImageCopy c = {so, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
+    VkBufferImageCopy c = {so, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {(int32_t)x0, (int32_t)y0, 0}, {w, h, 1}};
     vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sb, 1, &c);
     mtl_wait(mtl_sub_commit(), ~0ull);
     const char *dir = getenv("DM_VK_SHOT_DIR"); if (!dir) dir = getenv("DM_ROOT"); if (!dir) dir = ".";
@@ -1453,7 +1460,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     if (!im) { no_img++; return present_enqueue(NULL, NULL, n, period); }
     if (im->layout != VK_IMAGE_LAYOUT_GENERAL) { undrawn++; return present_enqueue(NULL, NULL, n, period); }   // never drawn into: nothing to show yet
     shown++; atomic_fetch_add(&g_fps_frames, 1); fg_note();
-    if (shot_wanted(n)) shot(im, n);
+    if (shot_wanted(n)) shot(im, NULL, n);
     { void vk_pass_dump_poll(uint64_t done); uint64_t vk_fence_done(void); vk_pass_dump_poll(vk_fence_done()); void vk_pass_frame(void); vk_pass_frame(); void vk_tex_sweep(void); vk_tex_sweep(); }
     if (n % 1800 == 0) {   // every ~30 s: the pipeline cache to disk on a thread of its own (an Android app can be killed without any exit path)
         void vk_pipeline_cache_save(void); pthread_t th; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
@@ -1489,15 +1496,15 @@ vkimg_t *vk_image_from_ahb(AHardwareBuffer *ahb, uint32_t w, uint32_t h) {
     VKLOG("GL frame buffer %ux%u imported (memory type %u, %llu bytes)", w, h, mt, (unsigned long long)ap.allocationSize);
     return im;
 }
-uint64_t vk_present_vkimg(vkimg_t *im, double period) {
+uint64_t vk_present_vkimg(vkimg_t *im, const int crop[4], double period) {   // crop: the part of the image to show (x, y, w, h), NULL for all of it
     vk_init();
     dm_perf_frame(period);
     uint64_t n = ++g_presents;
     { int disp = V.has_dtiming && dm_front_window() && (n <= 240 || g_pres_recorded); struct timespec ts; if (!disp) clock_gettime(CLOCK_MONOTONIC, &ts);
       present_time_begin(n, disp ? 0 : (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec); }
     atomic_fetch_add(&g_fps_frames, 1); fg_note();
-    if (shot_wanted(n) && im->layout == VK_IMAGE_LAYOUT_GENERAL) shot(im, n);
-    return present_enqueue(im, NULL, n, period);
+    if (shot_wanted(n) && im->layout == VK_IMAGE_LAYOUT_GENERAL) shot(im, crop, n);
+    return present_enqueue(im, crop, n, period);
 }
 void mtl_present_wait(uint64_t tk) {   // NVN acquire: the window texture's last present has been blitted (the game may draw into it again)
     if (!tk) return;
