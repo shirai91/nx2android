@@ -62,6 +62,9 @@ class TextureTransfers(unittest.TestCase):
     def test_clear_encodes_rgb_once_and_preserves_alpha(self):
         self.check_case('clear')
 
+    def test_partial_channel_clear_is_a_masked_draw(self):
+        self.check_case('clear_mask')
+
     def test_scaled_mirrored_and_converting_blits(self):
         self.check_case('blit')
 

@@ -68,6 +68,8 @@ static void vkDestroyImage(VkDevice dev,VkImage im,const VkAllocationCallbacks *
 static void vk_defer_free_image(VkImage im,VkDeviceMemory m) {assert((uintptr_t)im>2 && m);retired++;direct_retired++;}
 static void vk_defer_free_image_sub(VkImage im,void *sub) {assert((uintptr_t)im>2 && sub==&slot_cookie);retired++;pooled_retired++;}
 static int depth_scale(VkCommandBuffer cb,vkimg_t *s,vkimg_t *d,VkImageSubresourceLayers ss,VkImageSubresourceLayers ds,const p_copy_t2t *c) {(void)cb;(void)s;(void)d;(void)ss;(void)ds;(void)c;abort();}
+static int masked_clears;   // tex_clear_masked is a draw (a pipeline and a pass): counted here, its draw is not run
+static int tex_clear_masked(VkCommandBuffer cb,const p_clear_tex *c,VkImageSubresourceLayers l) {(void)cb;(void)c;(void)l;masked_clears++;return 1;}
 static void vkCmdCopyImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageCopy *r) {
     (void)cb;(void)sl;(void)dl;assert(n==1);copies++;last_copy=*r;last_copy_src=s;last_copy_dst=d;
 }
@@ -148,7 +150,7 @@ int main(int argc,char **argv) {
             setup(fmt[f],srgb[f/2],unorm[f/2]);
             int linear=f<2?NVN_FORMAT_RGBA8:NVN_FORMAT_BGRA8;
             dst.d.format=srgb_view?linear:fmt[f];
-            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.c.f={0.5f,0.25f,0.75f,0.25f},.has_view=1,.view={.set_format=1,.format=srgb_view?fmt[f]:linear}};
+            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.mask=0xf,.c.f={0.5f,0.25f,0.75f,0.25f},.has_view=1,.view={.set_format=1,.format=srgb_view?fmt[f]:linear}};
             clear_tex(&c);assert(fabsf(last_clear.float32[0]-(srgb_view?0.73535698f:0.5f))<0.00001f && last_clear.float32[3]==0.25f);
             // A dormant view format must not override the texture's format.
             c.view.set_format=0;clear_tex(&c);assert(fabsf(last_clear.float32[0]-(srgb_view?0.5f:0.73535698f))<0.00001f);
@@ -156,10 +158,16 @@ int main(int argc,char **argv) {
         }
         if(!strcmp(argv[1],"clear")) for(int shared=0;shared<2;shared++) {
             setup(fmt[f],srgb[f/2],shared?unorm[f/2]:srgb[f/2]);
-            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.c.f={0.5f,0.0031308f,1.0f,0.25f}};clear_tex(&c);
+            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.mask=0xf,.c.f={0.5f,0.0031308f,1.0f,0.25f}};clear_tex(&c);
             assert(fabsf(last_clear.float32[0]-(shared?0.73535698f:0.5f))<0.00001f);
             assert(fabsf(last_clear.float32[1]-(shared?0.04044994f:0.0031308f))<0.00001f);
             assert(fabsf(last_clear.float32[2]-1.0f)<0.00001f && last_clear.float32[3]==0.25f);
+        }
+        if(!strcmp(argv[1],"clear_mask")) {   // a clear of some channels only (Persona 5 Royal's alpha-only clear, mask 0x8) is the masked draw, not ClearColorImage
+            setup(fmt[f],srgb[f/2],srgb[f/2]);masked_clears=0;last_clear=(VkClearColorValue){{-1,-1,-1,-1}};
+            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.mask=0x8,.c.f={0,0,0,1}};clear_tex(&c);
+            assert(masked_clears==1 && last_clear.float32[0]==-1);
+            c.mask=0xf;clear_tex(&c);assert(masked_clears==1 && last_clear.float32[3]==1);
         }
         if(!strcmp(argv[1],"blit")) for(int mirror=0;mirror<2;mirror++) {
             p_copy_t2t c=setup(fmt[f],unorm[f/2],unorm[f/2]);if(mirror)c.flags=8;else c.dr.width=c.dr.height=8;copy_t2t(&c);
