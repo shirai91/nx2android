@@ -101,3 +101,152 @@ done:
     if (!res) *nsites = 0;
     return res;
 }
+
+// DM_VK_UBO_CONST_COMPONENT: the same chains, when the component index is in fact a constant. The translator computes a constant buffer read at byte offset
+// x as vector (x >> 2) >> 2 and component (x >> 2) & 3, with x = (bone index * 48) + a constant: the low bits come from the constant alone, but the driver
+// cannot see that through the shifts and the function variables the values pass through, so every component is its own scalar load at a run-time offset.
+// Crash Team Racing Nitro-Fueled's skinning vertex shader aa6513a5485a1bc5 makes 322 such loads per vertex, ~42 ms of a ~48 ms frame on the Odin 2 (Turnip).
+// Each integer is followed as (R >> s) + c, R an id whose low bits are known zero (a product by a constant, a left shift), through OpIAdd and OpISub by a
+// constant, OpShiftRightLogical, OpBitwiseAnd with 2^t - 1, OpBitcast, OpCopyObject, and function variables stored once (in the entry block or the load's
+// block). A chain whose last index is then a constant gets that constant, and its vector index becomes (R >> s) + c written out before the chain, so loads
+// of one row share a base and differ by constants. R is used only where it dominates the chain: defined in the entry block or the chain's own block.
+enum { FVAR = 1, FVAR_BAD = 2, INT32 = 4, HAS = 8, KCONST = 16 };
+typedef struct { uint32_t r, c; uint8_t s; } aff_t;   // value = (r >> s) + c; r == 0: the constant c
+
+
+uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *nsites) {
+    *nsites = 0;
+    if (nw < 5 || w[0] != 0x07230203) return NULL;
+    uint32_t bound = w[3];
+    uint8_t *flag = calloc(bound, 1), *fl = calloc(bound, 1), *align = calloc(bound, 1); aff_t *a = calloc(bound, sizeof *a);
+    uint32_t *type = calloc(bound, 4), *ptr_sc = calloc(bound, 4), *ptr_to = calloc(bound, 4), *aux = calloc(bound, 4), *rtype = calloc(bound, 4), *blk = calloc(bound, 4);
+    uint32_t *nstore = calloc(bound, 4), *sval = calloc(bound, 4), *sblk = calloc(bound, 4);
+    uint32_t (*kt)[3] = NULL; uint32_t nk = 0, ck = 0;   // integer constants: type, value, id (the module's, then new ones)
+    out_t f = {0}, o = {0}; uint32_t *res = NULL, first_fn = 0, nb = bound, nnew = 0, sites = 0;
+    if (!flag || !fl || !align || !a || !type || !ptr_sc || !ptr_to || !aux || !rtype || !blk || !nstore || !sval || !sblk) goto done;
+#define KPUT(t, v, id) do { if (nk == ck) { ck = ck ? ck * 2 : 256; void *p = realloc(kt, (size_t)ck * sizeof *kt); if (!p) goto done; kt = p; } \
+                            kt[nk][0] = (t); kt[nk][1] = (v); kt[nk][2] = (id); nk++; } while (0)
+    for (uint32_t i = 5; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) goto done;
+        if (op == 54 && !first_fn) first_fn = i;
+        if (!first_fn) {
+            if (op == 71 && n >= 3 && w[i + 2] == 2 && w[i + 1] < bound) flag[w[i + 1]] |= BLOCK;
+            else if (op == 32 && n == 4 && w[i + 1] < bound) { ptr_sc[w[i + 1]] = w[i + 2]; ptr_to[w[i + 1]] = w[i + 3]; }
+            else if (op == 21 && n == 4 && w[i + 1] < bound && w[i + 2] == 32) fl[w[i + 1]] |= INT32;
+            else if (op == 23 && n == 4 && w[i + 1] < bound) flag[w[i + 1]] |= VEC;
+            else if ((op == 28 || op == 29) && n >= 3 && w[i + 1] < bound) { flag[w[i + 1]] |= ARR; aux[w[i + 1]] = w[i + 2]; }
+            else if (op == 30 && n >= 2 && w[i + 1] < bound) { flag[w[i + 1]] |= STRUCT; aux[w[i + 1]] = i; }
+            else if (op == 59 && n >= 4 && w[i + 2] < bound && w[i + 1] < bound) {
+                type[w[i + 2]] = w[i + 1];
+                if (w[i + 3] == 2 && ptr_sc[w[i + 1]] == 2 && ptr_to[w[i + 1]] < bound && flag[ptr_to[w[i + 1]]] & BLOCK) flag[w[i + 2]] |= UBO; }
+            if (is_const(op) && n >= 3 && w[i + 2] < bound) {
+                flag[w[i + 2]] |= CONST; rtype[w[i + 2]] = w[i + 1];
+                if (op == 43 && n == 4 && w[i + 1] < bound && fl[w[i + 1]] & INT32) { aux[w[i + 2]] = w[i + 3]; fl[w[i + 2]] |= KCONST | HAS; a[w[i + 2]].c = w[i + 3]; KPUT(w[i + 1], w[i + 3], w[i + 2]); }
+            }
+        } else {   // function variables: forwarded only when stored once, directly, and otherwise only loaded
+            if (op == 59 && n >= 4 && w[i + 3] == 7 && w[i + 2] < bound) fl[w[i + 2]] |= FVAR;
+            else if (op == 62 && n >= 3 && w[i + 1] < bound) nstore[w[i + 1]]++;
+            for (uint32_t k = 1; k < n; k++) {
+                uint32_t x = w[i + k]; if (x >= bound || !(fl[x] & FVAR)) continue;
+                if (!((op == 61 && k == 3) || (op == 62 && k == 1) || (op == 59 && k == 2))) fl[x] |= FVAR_BAD;
+            }
+        }
+        i += n;
+    }
+    if (!first_fn) goto done;
+    uint32_t cur = 0, entry = 0;
+#define AFF(x) ((x) < bound && fl[x] & HAS ? a[x] : (aff_t){(x), 0, 0})
+#define ROOT(id, al) do { a[id] = (aff_t){(id), 0, 0}; align[id] = (uint8_t)((al) > 31 ? 31 : (al)); fl[id] |= HAS; } while (0)
+#define OK(r) (!(r) || blk[r] == entry || blk[r] == cur)
+#define TZ(v) ((v) ? (uint32_t)__builtin_ctz(v) : 32u)
+    for (uint32_t i = first_fn; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (op == 54) entry = 0;
+        if (op == 248 && n == 2) { cur = i; if (!entry) entry = cur; }   // a block: the offset of its label
+        // [op, result type, result id, ...]; the instructions without a result that have 3+ words are left out, and a definition comes before its uses
+        int nores = op == 62 || op == 63 || op == 246 || op == 247 || op == 250 || op == 251 || op == 8 || op == 99 || op == 224 || op == 225 || op == 248;
+        uint32_t id = n >= 3 && !nores ? w[i + 2] : 0;
+        if (id && id < bound && !blk[id] && !rtype[id]) { blk[id] = cur; rtype[id] = w[i + 1]; }
+        if (op == 62 && n >= 3 && w[i + 1] < bound) { sval[w[i + 1]] = w[i + 2]; sblk[w[i + 1]] = cur; }
+        int isint = id && id < bound && w[i + 1] < bound && fl[w[i + 1]] & INT32;
+        if (isint && op == 61 && n >= 4) {
+            uint32_t p = w[i + 3];
+            if (p < bound && (fl[p] & (FVAR | FVAR_BAD)) == FVAR && nstore[p] == 1 && sval[p] && (sblk[p] == entry || sblk[p] == cur)) {
+                aff_t v = AFF(sval[p]); if (OK(v.r)) { a[id] = v; fl[id] |= HAS; } else ROOT(id, 0);
+            } else ROOT(id, 0);
+        } else if (isint && (op == 124 || op == 83) && n == 4) {   // OpBitcast, OpCopyObject
+            uint32_t x = w[i + 3]; aff_t v = AFF(x);
+            if (x < bound && fl[x] & HAS && (!v.r || (rtype[v.r] < bound && fl[rtype[v.r]] & INT32))) { a[id] = v; fl[id] |= HAS; } else ROOT(id, 0);
+        } else if (isint && (op == 128 || op == 130) && n == 5) {   // OpIAdd, OpISub
+            aff_t x = AFF(w[i + 3]), y = AFF(w[i + 4]);
+            if (!y.r) { a[id] = (aff_t){x.r, op == 128 ? x.c + y.c : x.c - y.c, x.s}; fl[id] |= HAS; }
+            else if (!x.r && op == 128) { a[id] = (aff_t){y.r, x.c + y.c, y.s}; fl[id] |= HAS; }
+            else ROOT(id, 0);
+        } else if (isint && op == 132 && n == 5) {   // OpIMul: the trailing zeros of a constant factor, and of the other when it is a root or constant
+            aff_t x = AFF(w[i + 3]), y = AFF(w[i + 4]);
+            if (!x.r && !y.r) { a[id] = (aff_t){0, x.c * y.c, 0}; fl[id] |= HAS; }
+            else { aff_t k = !y.r ? y : x, v = !y.r ? x : y; uint32_t tv = v.r && !v.s && !v.c ? align[v.r] : 0; ROOT(id, (!k.r ? TZ(k.c) : 0) + tv); }
+        } else if (isint && op == 196 && n == 5) {   // OpShiftLeftLogical by a constant
+            aff_t x = AFF(w[i + 3]), y = AFF(w[i + 4]);
+            if (!x.r && !y.r && y.c < 32) { a[id] = (aff_t){0, x.c << y.c, 0}; fl[id] |= HAS; }
+            else ROOT(id, !y.r && y.c < 32 ? y.c + (x.r && !x.s && !x.c ? align[x.r] : 0) : 0);
+        } else if (isint && op == 194 && n == 5) {   // OpShiftRightLogical by a constant: (R >> s) + c with R's low s + t bits zero shifts to (R >> s + t) + (c >> t)
+            aff_t x = AFF(w[i + 3]), y = AFF(w[i + 4]);
+            if (!y.r && y.c < 32 && !x.r) { a[id] = (aff_t){0, x.c >> y.c, 0}; fl[id] |= HAS; }
+            else if (!y.r && y.c < 32 && x.s + y.c < 32 && align[x.r] >= x.s + y.c) { a[id] = (aff_t){x.r, (uint32_t)((int32_t)x.c >> y.c), (uint8_t)(x.s + y.c)}; fl[id] |= HAS; }
+            else ROOT(id, 0);
+        } else if (isint && op == 199 && n == 5) {   // OpBitwiseAnd with 2^t - 1
+            aff_t x = AFF(w[i + 3]), y = AFF(w[i + 4]); if (x.r && !y.r) { } else { aff_t t = x; x = y; y = t; }
+            uint32_t m = y.c, t = TZ(~m);
+            if (!y.r && !x.r) { a[id] = (aff_t){0, x.c & m, 0}; fl[id] |= HAS; }
+            else if (!y.r && m && !(m & (m + 1)) && x.s + t <= 32 && align[x.r] >= x.s + t) { a[id] = (aff_t){0, x.c & m, 0}; fl[id] |= HAS; }
+            else ROOT(id, 0);
+        } else if (id && id < bound && !(fl[id] & HAS) && isint) ROOT(id, 0);
+        i += n;
+    }
+    // second pass: rewrite the chains; new instructions go to f, new constants to the list
+#define KGET(t, v, out) do { uint32_t _f = 0; for (uint32_t _k = 0; _k < nk; _k++) if (kt[_k][0] == (t) && kt[_k][1] == (v)) { _f = kt[_k][2]; break; } \
+                             if (!_f) { _f = nb++; KPUT((t), (v), _f); nnew++; } (out) = _f; } while (0)
+    cur = 0; entry = 0;
+    uint32_t nk0 = nk;
+    for (uint32_t i = first_fn; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (op == 54) entry = 0;
+        if (op == 248 && n == 2) { cur = i; if (!entry) entry = cur; }
+        if ((op == 65 || op == 66) && n >= 6 && n <= 24 && chain_vec(w, i, n, bound, flag, type, ptr_to, aux)) {
+            uint32_t L = w[i + n - 1], P = w[i + n - 2]; aff_t l = AFF(L), p = AFF(P);
+            int pchg = P < bound && fl[P] & HAS && (p.r != P || p.s || p.c) && (!p.r || blk[p.r] == entry || blk[p.r] == cur);
+            if (L < bound && P < bound && fl[L] & HAS && !l.r && l.c < 4 && rtype[L] && rtype[P]) {
+                uint32_t ch[24], tp = rtype[P], tl = rtype[L], v = 0, kl; memcpy(ch, &w[i], (size_t)n * 4);
+                KGET(tl, l.c, kl); ch[n - 1] = kl;
+                if (!pchg) v = P;
+                else if (!p.r) KGET(tp, p.c, v);
+                else {
+                    v = p.r;
+                    if (p.s) { uint32_t ks, t1 = nb++; KGET(tp, p.s, ks); uint32_t x[5] = {5u << 16 | 194, tp, t1, v, ks}; if (!put(&f, x, 5)) goto done; v = t1; }
+                    if (p.c || (v == p.r && rtype[p.r] != tp)) { uint32_t kc, t2 = nb++; KGET(tp, p.c, kc); uint32_t x[5] = {5u << 16 | 128, tp, t2, v, kc}; if (!put(&f, x, 5)) goto done; v = t2; }
+                }
+                ch[n - 2] = v;
+                if (!put(&f, ch, n)) goto done;
+                sites++; i += n; continue;
+            }
+        }
+        if (!put(&f, &w[i], n)) goto done;
+        i += n;
+    }
+    if (!sites) goto done;
+    if (!put(&o, w, first_fn)) goto done;
+    for (uint32_t k = nk0; k < nk; k++) { uint32_t x[4] = {4u << 16 | 43, kt[k][0], kt[k][2], kt[k][1]}; if (!put(&o, x, 4)) goto done; }
+    if (!put(&o, f.w, f.n)) goto done;
+    o.w[3] = nb; *onw = o.n; *nsites = sites; res = o.w; o.w = NULL;
+done:
+#undef KPUT
+#undef KGET
+#undef AFF
+#undef ROOT
+#undef OK
+#undef TZ
+    free(f.w); free(o.w); free(flag); free(fl); free(align); free(a); free(type); free(ptr_sc); free(ptr_to); free(aux); free(rtype); free(blk); free(nstore); free(sval); free(sblk); free(kt);
+    (void)nnew;
+    return res;
+}

@@ -115,6 +115,17 @@ static void ev_check(void) {
                  LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
     if (g_ev_layout == 1) g_handle[1] = (void *)own; else *(void **)g_handle[1] = own;
 }
+// A second renderer the game opens while the first is running is driven too (every game, as seedds nxnative drives up to 4 renderers), by the same render thread right after each frame of the first, its
+// DeviceSink output mixed into the same block. Crash Team Racing Nitro-Fueled's Bink movies open their own renderer (48 kHz, 32 voices) beside the game's (32 kHz); closing a movie
+// stops its voice, requests the memory pool detach, updates, and waits on that renderer's event until the pool is detached (main+0x46f7a0). Undriven, its event never signaled and
+// the main thread waited forever after the first logo movie
+static int g_second = 1;                     // on for every game
+static void *g2_handle[2]; static int g2_open;   // the second renderer, under g2_mu (Close takes it before the SDK frees the renderer)
+static pthread_mutex_t g2_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *g_sys_main;                  // the first renderer's AudioRenderSystem (its updates keep the catch-up logic; the second's go straight to the SDK)
+static __thread int t_which;                 // 1: this exec is the render thread's for the first renderer, 2: for the second
+static int16_t g2_frame[FRAME_MAX * 2]; static int g2_frame_n;
+static int second_on(void) { return g_second; }
 static void render_main(void *arg) {
     (void)arg;
     void (*exec)(void *, void *) = gsym("_ZN2nn5audio29ExecuteAudioRendererRenderingENS0_19AudioRendererHandleE");
@@ -141,9 +152,22 @@ static void render_main(void *arg) {
             got = g_cq_n[h % CQ]; if (got) memcpy(b->ptr, g_cq[h % CQ], (size_t)got * 4);   // (copied before the slot is handed back)
             atomic_store(&g_cq_head, h + 1); popped = 1;
         } else {   // SDK: generate commands → CPU processing (output taken in the host takeover) → signal the game's renderer event
-            ev_check(); g_frame_n = 0; exec(g_handle[0], g_handle[1]); got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
+            ev_check(); g_frame_n = 0; t_which = 1; exec(g_handle[0], g_handle[1]); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
         }
         pthread_mutex_unlock(&g_order_mu);
+        if (g_second > 0) {   // the second renderer: one frame per block, mixed in
+            pthread_mutex_lock(&g2_mu);
+            if (g2_open) {
+                g2_frame_n = 0; t_which = 2; exec(g2_handle[0], g2_handle[1]); t_which = 0;
+                int n2 = g2_frame_n; int16_t *d = b->ptr;
+                if (n2 > 0) {
+                    if (!got) { memset(d, 0, (size_t)n2 * 4); got = n2; }
+                    int m = n2 < got ? n2 : got;
+                    for (int s = 0; s < 2 * m; s++) { int v = d[s] + g2_frame[s]; d[s] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+                }
+            }
+            pthread_mutex_unlock(&g2_mu);
+        }
         if (popped) cq_popped();
         int n = got ? got : 240;
         if (!got) memset(b->ptr, 0, (size_t)n * 4);
@@ -194,7 +218,15 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     t_in_open = 1; Result r = ev ? orig_ev(handle, ev, p, work, sz) : orig(handle, p, work, sz); t_in_open = 0;
     if (r) { free(owned); LOG("[RED] audren: SDK OpenAudioRenderer failed %#x", r); return r; }
     if (owned) objmap_put(handle[0], owned);   // Close releases it only after the render thread and the SDK have finished with it
-    if (atomic_load(&g_open)) { LOG("[RED] audren: a second renderer (the host drives only one)"); return r; }
+    if (atomic_load(&g_open)) {
+        if (second_on()) {
+            pthread_mutex_lock(&g2_mu);
+            int busy = g2_open; if (!busy) { g2_handle[0] = handle[0]; g2_handle[1] = handle[1]; g2_open = 1; }
+            pthread_mutex_unlock(&g2_mu);
+            if (!busy) { LOG("audren: a second renderer, driven by the render thread and mixed in"); return r; }
+        }
+        LOG("[RED] audren: a second renderer (the host drives only one)"); return r;
+    }
     g_handle[0] = handle[0]; g_handle[1] = handle[1];
     { static int direct = -1; if (direct < 0) { const char *e = getenv("DM_AUDREN_EVENT_DIRECT"); direct = e && atoi(e) != 0; }
       void *ev0 = handle[1]; uint8_t st = 0; g_ev_layout = 0;   // every open decides anew (a close and reopen must not keep an earlier layout)
@@ -214,6 +246,7 @@ HLE_FORCE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", "close 
     // Join the render thread first (it checks g_open every round and at most every 10 ms while waiting for the output): it may be inside exec(), which uses the renderer the SDK is about to free.
     // A fixed 20 ms sleep used to stand in for this, and a renderer reopened inside that window ran a second thread over the first one's static buffers
     if (obj == g_handle[0] && g_render_tt) { atomic_store(&g_open, 0); dm_guest_thread_join(g_render_tt); g_render_tt = NULL; }
+    if (g_second > 0) { pthread_mutex_lock(&g2_mu); if (g2_open && obj == g2_handle[0]) { g2_open = 0; LOG("audren: second renderer closed"); } pthread_mutex_unlock(&g2_mu); }
     void *owned = objmap_del(obj);
     orig(obj, state);
     free(owned);   // the host-backed CPU work buffer (ar_open), after the render thread has joined and the SDK is done
@@ -327,6 +360,7 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
                 else { l = ch[0][s]; r = k > 1 ? ch[1][s] : l; }
                 st[2 * s] = l; st[2 * s + 1] = r;
             }
+            if (t_which == 2 && rate != 48000) return 0;   // the resampler keeps the first renderer's history: a second renderer below 48 kHz is rendered, not played
             uint32_t nout = rate == 48000 ? samples : up_3_2(st, samples, st);
             uint64_t loud = 0;
             for (uint32_t s = 0; s < 2 * nout; s++) {
@@ -421,13 +455,19 @@ static Result render_once(uint8_t *sys, int16_t *dst, int *nout) {
     pthread_mutex_unlock(&g_render_mu);
     return RES_OK;
 }
+// The render thread's exec of the second renderer renders into its own frame; its first renderer's exec records that renderer's AudioRenderSystem
+static Result h_ars_ExecAny(uint8_t *sys) {
+    if (t_which == 2) return render_once(sys, g2_frame, &g2_frame_n);
+    if (t_which == 1 && !g_sys_main) g_sys_main = sys;
+    return render_once(sys, g_frame, &g_frame_n);
+}
 HLE_FORCE("_ZN2nn5audio6server24AudioRendererManagerImpl17AudioRendererImpl29ExecuteAudioRendererRenderingEv", "render one frame manually: SDK generates commands + CPU processing, the host takes the DeviceSink output",
-          Result, h_ar_ImplExec, uint8_t *impl) { return render_once(impl + 0x60, g_frame, &g_frame_n); }   // the AudioRenderSystem sits at +0x60 inside AudioRendererImpl
+          Result, h_ar_ImplExec, uint8_t *impl) { return h_ars_ExecAny(impl + 0x60); }   // the AudioRenderSystem sits at +0x60 inside AudioRendererImpl
 // SDK 20 (The Legend of Zelda: Breath of the Wild 1.9.0): the public ExecuteAudioRendererRendering (sdk+0x221e90) calls the AudioRendererImpl version through the vtable (sdk+0x22ca88, just x0 += 0x60 and a jump through the PLT to here),
 // so the takeover above is never reached. The original generates commands here without the update lock; with the render thread on the original and the game thread's RequestUpdate rendering catch-up frames ("nothing rendered since the last update"),
 // both sides wrote the same command buffer at once and CommandListProcessor::Process sometimes read a half-written command list and crashed (once at 60 s and once at 134 s in the shrine). Taken over here, so rendering goes through the host's locked render as well
 HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRenderingEv", "render one frame manually (SDK 20, reached through the PLT): same as above, through the host's locked rendering",
-          Result, h_ars_Exec, uint8_t *sys) { return render_once(sys, g_frame, &g_frame_n); }
+          Result, h_ars_Exec, uint8_t *sys) { return h_ars_ExecAny(sys); }
 
 // At least one rendered frame between two RequestUpdates. An effect's "needs initialization" is set only by the update in which the game flags it as new (e.g. LightLimiterInfo::Update: isNew → parameter status 0);
 // the next update overwrites it with the game's value; if no commands were generated in between, the DSP never receives the initialization and ApplyLightLimiterEffect later reads a null pointer. The real renderer produces a frame every 5 ms on its own
@@ -442,6 +482,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRendering
 HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
           Result, h_ars_Update, uint8_t *sys, void *o, size_t on, void *p, size_t pn, const void *in, size_t inn) {
     static Result (*orig)(void *, void *, size_t, void *, size_t, const void *, size_t); if (!orig) orig = gsym("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
+    if (g_second > 0 && g_sys_main && sys != g_sys_main) return orig(sys, o, on, p, pn, in, inn);   // the second renderer: the render thread renders it every frame
     static uint64_t last_r = ~0ull;
     static _Atomic uint64_t last_u_ns; static _Atomic int ntr;
     const char *tre = getenv("DM_AUDREN_TRACE"); int tr = tre != NULL;   // (live: a DM_CTL env line)

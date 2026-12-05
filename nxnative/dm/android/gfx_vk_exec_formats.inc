@@ -1,4 +1,8 @@
 // ---------------- formats and enums ----------------
+// For every game, as seedds nxnative's Metal backend feeds normalized / half formats to integer inputs: an integer-declared vertex input whose format is not a 32-bit float or an integer format keeps that format
+// (UNORM, SNORM, half float...) and the vertex shader gets a variant that reads it as float and bitcasts it to the declared integer type (vk_spv_vertex.h,
+// mask bits 48..63). Maxwell converts by the format and the guest shader bitcasts the register back: Crash Team Racing Nitro-Fueled's UI vertex shader
+// 4965aa6de476ebdb reads its RGBA8 UNORM colour as an ivec4 and bitcasts it to float; fetched as R8G8B8A8_SINT the colour was 0..1 as integers, all text black
 static VkFormat vertex_format(int f, int want_int, int want_sint) {
     static const uint16_t rgb[] = {VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16B16_UNORM,
         VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32_SINT};
@@ -13,11 +17,9 @@ static VkFormat vertex_format(int f, int want_int, int want_sint) {
         case VK_FORMAT_R32G32_SFLOAT: return want_sint ? VK_FORMAT_R32G32_SINT : VK_FORMAT_R32G32_UINT;
         case VK_FORMAT_R32G32B32_SFLOAT: return want_sint ? VK_FORMAT_R32G32B32_SINT : VK_FORMAT_R32G32B32_UINT;
         case VK_FORMAT_R32G32B32A32_SFLOAT: return want_sint ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
-        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_USCALED: return want_sint ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT;
-        case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_USCALED: return want_sint ? VK_FORMAT_R16G16_SINT : VK_FORMAT_R16G16_UINT;
-        case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_USCALED: return want_sint ? VK_FORMAT_R16G16B16A16_SINT : VK_FORMAT_R16G16B16A16_UINT;
-        default: return v;
+        default: break;
         }
+        return v;   // the fetch converts, the shader variant bitcasts
     }
     return v;
 }
