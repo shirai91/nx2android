@@ -1,0 +1,35 @@
+# Hand-written translation facts, merged over the generated rows of shader_facts.tsv by dm/gfx/tools/shader_split.py: key <TAB> facts JSON (same format)
+# Atelier Ryza 1 DX: these shaders fetch with a 1D texel fetch whose type the machine code does not give, and the game binds a texture buffer there (the host's red line printed each row, 2026-12-03).
+00cbac8bfc8f8801	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+13f8b1a201b92459	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+1ab5e79a0f8a20f8	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+1ed9d2f881df7305	{"tex":{"0":"buffer"}}
+269f64bd2d41279f	{"tex":{"0":"buffer","1":"buffer"}}
+2c80621d96da6633	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+2de3981f1df27d5c	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+319845bb9dd18625	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+3bfdd16416be4c60	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+50d8b01fdafc903f	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+5af2fc23c7c33e20	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+6530298e24e29fb7	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+6ecb222705fccbed	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+76055f9ad40d8687	{"tex":{"0":"buffer","1":"buffer"}}
+7613c76cfb04e54d	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+817819db18625123	{"tex":{"0":"buffer","29":"buffer","30":"buffer"}}
+8209120cf4f8a48b	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+8cb5d775a81077be	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+93d5f29efcb9949d	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+93d867c2c1b2a29b	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+9e7f9d95efb19a34	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+ad1208844957e178	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+aec3d74c360f2068	{"tex":{"0":"buffer","1":"buffer","2":"buffer"}}
+d13fd0bfac42c1f4	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+dae07bd491b64ed6	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+e87218de2e7d64ba	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+f1d22124e358cc2a	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+f2ad23e10ed3833c	{"tex":{"0":"buffer","1":"buffer","29":"buffer","30":"buffer"}}
+f2d8a5ef545bab40	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+f66976a6a58cfe6d	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+fb635c2c31a3c40b	{"tex":{"0":"buffer","29":"buffer","30":"buffer","31":"buffer"}}
+fd90ffcd044aff0d	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+fe8ac189228a5e4f	{"tex":{"0":"buffer","29":"buffer"}}
