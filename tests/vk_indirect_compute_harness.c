@@ -72,6 +72,7 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) { abort(); }
 VkBufferView vk_dummy_tbuf(int storage) { abort(); }
 void vk_tbuf_stage_reset(void) {}   // nothing is staged here: vk_tbuf_view refuses every staging (DM_VK_X_TBUF_COPY)
 void vk_tbuf_copyback(VkCommandBuffer cb) {}   // as above: no staged buffer texture to copy back into the pool
+vkimg_t *vk_tex(const tex_t *t) { abort(); }   // DM_VK_FILLUP is unset here: no image is looked up for the fill-up blit
 VkImageView vk_dummy_view(int a, int b, int c, int d, int e) { abort(); }
 void vk_end_pass(void) { S.pass_open = 0; }
 int vk_sub_open(void) { return 1; }
