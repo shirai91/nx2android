@@ -32,11 +32,6 @@ a = ap.parse_args()
 GAME = dmsh_chain.load_game()
 FACTS = dmsh_facts.load()
 MAP = str(GAME.table('shader_map.tsv'))
-# android_keep_phi_branches on (game profile, default off): the translator's branch elimination keeps a conditional branch whose target phi takes a different value
-# over it (BranchElimination.cs PhisDiffer). STAR OCEAN First Departure R's alpha test lost its pass path that way and the river was never drawn
-KEEP_PHI_BRANCHES = GAME.get('android_keep_phi_branches', 'off')
-if KEEP_PHI_BRANCHES not in ('off', 'on'): raise ValueError(f'android_keep_phi_branches must be off or on: {KEEP_PHI_BRANCHES}')
-KEEP_PHI_BRANCHES = KEEP_PHI_BRANCHES == 'on'
 XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5}   # NVN stage numbers
 # Storage buffers are bound from a 256-byte boundary below their address (gfx_vk_exec.c SB_ALIGN, the same number): Vulkan's largest minStorageBufferOffsetAlignment, so a multiple of
@@ -122,7 +117,7 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
     elif code[:4] == bytes.fromhex('79563412'): code = code[0x100:]
     cp = os.path.join(w, key + '.bin'); open(cp, 'wb').write(code)
     xfb = xfb_layout(key, rec[ci:]) if stage in ('vs', 'gs') else None   # a geometry shader captures what it emits (Xenoblade Chronicles 3's particle update, 293ecebc0136519b)
-    j = {'key': key, 'stage': stage, 'code': cp, 'tex': {}, 'img': {}, 'attr': {}, 'fout': {}, 'c1': c1.hex(), 'debug': False, 'reduced': True, 'sb_align': SB_ALIGN, 'subgroup': SUBGROUP, 'gather_bias': GATHER_BIAS, 'gs_passthrough': False, 'draw_parameters': True, 'viewport_mask': False, 'render_scale': False, 'keep_phi_branches': KEEP_PHI_BRANCHES, **({'xfb': xfb} if xfb else {})}
+    j = {'key': key, 'stage': stage, 'code': cp, 'tex': {}, 'img': {}, 'attr': {}, 'fout': {}, 'c1': c1.hex(), 'debug': False, 'reduced': True, 'sb_align': SB_ALIGN, 'subgroup': SUBGROUP, 'gather_bias': GATHER_BIAS, 'gs_passthrough': False, 'draw_parameters': True, 'viewport_mask': False, 'render_scale': False, **({'xfb': xfb} if xfb else {})}
     if stage == 'cs':   # Runtime captures have no facts-table row; their control section still declares the workgroup.
         x, y, z, shared = struct.unpack_from('<4I', rec, ci + 0x748)
         j.update(local=[x, y, z], shared=(shared + 15) // 16 * 16)

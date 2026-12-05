@@ -32,5 +32,3 @@ sys_resource	0x0
 # ---- Shader split ----
 shader_groups	/Debug/=debug
 shader_note	STAR OCEAN First Departure R shaders
-# android_keep_phi_branches on: alpha tests lost their pass path in branch elimination (river shader 6651c2603050a0a1), so the river, the ocean and the Mt. Metorx battle field were discarded
-android_keep_phi_branches	on

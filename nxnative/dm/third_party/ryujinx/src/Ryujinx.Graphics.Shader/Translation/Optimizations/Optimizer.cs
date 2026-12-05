@@ -14,7 +14,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 XmadOptimizer.RunPass(context.Blocks[blkIndex]);
             }
 
-            RunOptimizationPasses(context.Blocks, context.ResourceManager, context.GpuAccessor.QueryKeepBranchesIntoDifferingPhis());
+            RunOptimizationPasses(context.Blocks, context.ResourceManager);
 
             // TODO: Some of those are not optimizations and shouldn't be here.
 
@@ -56,10 +56,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             // Run optimizations one last time to remove any code that is now optimizable after above passes.
-            RunOptimizationPasses(context.Blocks, context.ResourceManager, context.GpuAccessor.QueryKeepBranchesIntoDifferingPhis());
+            RunOptimizationPasses(context.Blocks, context.ResourceManager);
         }
 
-        private static void RunOptimizationPasses(BasicBlock[] blocks, ResourceManager resourceManager, bool keepPhiBranches)
+        private static void RunOptimizationPasses(BasicBlock[] blocks, ResourceManager resourceManager)
         {
             bool modified;
 
@@ -126,7 +126,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         node = nextNode;
                     }
 
-                    if (BranchElimination.RunPass(block, keepPhiBranches))
+                    if (BranchElimination.RunPass(block))
                     {
                         RemoveNode(block, block.Operations.Last);
 
