@@ -49,3 +49,8 @@ tex_dirty_upload	on
 # The engine's global shaders (Engine/GlobalShaderCache-GLSL_SWITCH.bin), the engine's materials and the game's
 shader_groups	GlobalShaderCache=global #Engine/=engine #Kingship/=game
 shader_note	OCTOPATH TRAVELER shaders
+
+# ---- Android ----
+# Some shaders read texture buffers with 1D integer fetches the answer table has no type for (as DRAGON QUEST XI S, also Unreal 4.18): as 2D rows they read the
+# dummy view (red log lines "reads texture slot N as 2D rows ... a texture buffer is bound there"). Translated as texture buffers instead (dm/android/tools/shader_vk.py)
+android_fetch1d	buffer

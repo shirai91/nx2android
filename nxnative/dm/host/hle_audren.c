@@ -95,20 +95,25 @@ static pthread_mutex_t g_order_mu = PTHREAD_MUTEX_INITIALIZER;   // the render t
 static void cq_popped(void) { pthread_mutex_lock(&g_cq_mu); pthread_cond_broadcast(&g_cq_cv); pthread_mutex_unlock(&g_cq_mu); }
 
 typedef struct { void *ptr; uint64_t cap, size; } gbuf;       // same as the front of hle_audio.c's AudioOutBuffer
-// The event ExecuteAudioRendererRendering signals after each render (the SystemEventType the game gave OpenAudioRenderer, kept at the handle's second word): FM24 Touch's was
-// valid when the renderer opened (state 1) and no longer by the first render, which the host runs in manual mode, so SignalSystemEvent (state at +0x28 neither 1 nor 2) aborted
-// (sdk+0x1e1390 → sdk+0x12bc10). On the Switch the service signals the game's event through its kernel handle and the game does not call ExecuteAudioRendererRendering. Such an
-// event is replaced with one the host owns (auto-clear), which nothing waits on
-static int g_ev_layout;   // the event's state byte read 1 or 2 when the renderer opened: this SDK keeps the state there (otherwise the check stays off)
-// Not on SDK 10 and older (DM_SDK_OLD): OCTOPATH TRAVELER (SDK 3.5.1) passes the event at open too, but at the first render its state read 0, the host's event went over the slot, and
-// the next read faulted on what the game had put there (SIGSEGV here, before the title, on every driver). FM24 Touch, which needs the check, is on SDK 16
+// The event ExecuteAudioRendererRendering signals after each render (the SystemEventType the game gave OpenAudioRenderer, kept at the handle's second word; SDK 11 and newer put
+// a slot at that word): FM24 Touch's was valid when the renderer opened (state 1) and no longer by the first render, which the host runs in manual mode, so SignalSystemEvent
+// (state at +0x28 neither 1 nor 2) aborted (sdk+0x1e1390 → sdk+0x12bc10). On the Switch the service signals the game's event through its kernel handle and the game does not call
+// ExecuteAudioRendererRendering. Such an event is replaced with one the host owns (auto-clear), which nothing waits on
+static int g_ev_layout;   // 1: the handle's second word is the event itself (SDK 10 and older, with DM_AUDREN_EVENT_DIRECT: Refunct's sdk+0x8adf8 stores it and
+                          // ExecuteAudioRendererRendering passes it to SignalSystemEvent); 2: it holds a slot whose first word is the event (SDK 11 and newer, FM24 Touch).
+                          // 0: this SDK keeps neither, and the check stays off
+// Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
+// on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
+// (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
 static void ev_check(void) {
-    void **slot = (void **)g_handle[1]; if (!g_ev_layout || !slot || !*slot) return;
-    uint8_t st = ((const uint8_t *)*slot)[0x28]; if (st == 1 || st == 2) return;
+    if (!g_ev_layout || !g_handle[1]) return;
+    void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
+    if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
+    uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
     static uint64_t own[32]; static int made;
     if (!made) { Result (*cse)(void *, int, int) = gsym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"); Result rc = cse ? cse(own, 1, 0) : RES_FAIL; made = 1;
-                 LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", *slot, st, rc); }
-    *slot = own;
+                 LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
+    if (g_ev_layout == 1) g_handle[1] = (void *)own; else *(void **)g_handle[1] = own;
 }
 static void render_main(void *arg) {
     (void)arg;
@@ -191,7 +196,11 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (owned) objmap_put(handle[0], owned);   // Close releases it only after the render thread and the SDK have finished with it
     if (atomic_load(&g_open)) { LOG("[RED] audren: a second renderer (the host drives only one)"); return r; }
     g_handle[0] = handle[0]; g_handle[1] = handle[1];
-    { void **slot = (void **)handle[1]; uint8_t st = slot && *slot ? ((const uint8_t *)*slot)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev && *slot == ev && !DM_SDK_OLD(dm_sdk_major()); }
+    { static int direct = -1; if (direct < 0) { const char *e = getenv("DM_AUDREN_EVENT_DIRECT"); direct = e && atoi(e) != 0; }
+      void *ev0 = handle[1]; uint8_t st = 0; g_ev_layout = 0;   // every open decides anew (a close and reopen must not keep an earlier layout)
+      if (ev0 && direct && ev0 == ev) { st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = (st == 1 || st == 2) ? 1 : 0; }
+      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
+      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
     return r;

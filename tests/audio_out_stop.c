@@ -19,11 +19,12 @@ void *objmap_del(const void *key) {
 module_t *module_of(const void *address) { (void)address; return NULL; }
 void dm_guest_write_prepare(void *address, size_t size) { (void)address; (void)size; }
 void dm_host_helper_qos(qos_class_t qos) { (void)qos; }
+int dm_thread_in_background(void) { return 0; }   // (hle_thread.c: the silent sink's pace in the Android app's background)
 uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC); }
 // The isolated host has no main.c logging clock.
 double dm_log_elapsed(void) { return 0; }
 void hle_bind_system_event(void *event, int autoclear) { assert(event && autoclear); }
-void hle_signal_system_event(void *event) { dispatch_semaphore_signal(event); }
+int hle_signal_bound_system_event(void *event) { dispatch_semaphore_signal(event); return 1; }
 
 static int wait_release(dispatch_semaphore_t event, int ms) {
     return dispatch_semaphore_wait(event, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * 1000000)) == 0;

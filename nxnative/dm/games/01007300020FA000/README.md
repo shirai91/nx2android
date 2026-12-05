@@ -49,4 +49,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known.
+- After the first mission's cutscenes the floor is not drawn. A 4.6 MB vertex range crosses the end of a 256 MB pool chunk, and the GPU reads zeros past it. #646 (`DM_VK_CROSS_BRIDGE`) fixes it; the profile sets it once #646 is in main.

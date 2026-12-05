@@ -1370,10 +1370,10 @@ def ue_legacy_shaders(path, rel, names, out):
             o, n = dec[1][name]; dec[0].seek(o); d = dec[0].read(n)
             if len(d) != n or n != pk.files[name]['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {pk.files[name]["raw"]} bytes)')
         else: d = pk.read(name, decode=oodle)
-        # Version 4 labels follow the platform's separators (OCTOPATH TRAVELER's tables were written on Windows); DRAGON QUEST XI S's were written on the Mac, so its paks decoded on the
-        # Android device (dec) keep forward slashes when the porter runs on Windows
-        normpath = os.path.normpath if pk.version == 4 and dec is None else posixpath.normpath   # (version 11 paths are always forward slashes)
-        label = re.sub(r"^(\.\./)+", "", normpath(pk.mount + name))
+        # The labels use forward slashes on every host. Version 4 labels once followed the host's separators: OCTOPATH TRAVELER's tables, written on Windows, held
+        # "..\..\..\Engine\..." (the mount point not cut off), its shader_groups (#Engine/, #Kingship/) matched none of them, and a split on Linux or the Mac, which
+        # files them as engine and game, differed from them, so the port stopped there
+        label = re.sub(r"^(\.\./)+", "", posixpath.normpath(pk.mount + name))
         if pk.version == 8: out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
         else: ue_inline_shaders(d, f'/{rel}#{label}', out)
 
@@ -1384,7 +1384,7 @@ def ue_legacy_decoded(path, rel):
     A DLC pak (rel aoc/<index>/…, DM_SPLIT_AOC) has its file in <id>_build/aoc_ue_legacy/<rel after aoc/ with / as __>.dec (porter device_ue_legacy).
     An LZ5 file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
     if path in _UEL_DEC: return _UEL_DEC[path]
-    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\/')
+    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\\/')
     if rel.startswith('aoc/'): p = os.path.join(romfs, 'aoc_ue_legacy', rel[len('aoc/'):].replace('/', '__') + '.dec')
     else: p = os.path.join(os.path.dirname(romfs), 'ue_legacy', rel.replace('/', '__') + '.dec')
     if not os.path.isfile(p): _UEL_DEC[path] = None; return None
