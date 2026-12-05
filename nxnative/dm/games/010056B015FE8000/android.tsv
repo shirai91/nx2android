@@ -12,3 +12,5 @@ orientation	landscape
 # its 256x16 RGBA8 colour LUT is filled by the CPU (gfx_vk_tex.c cpu_content_tex); its index-building geometry shaders need the once-only split on Adreno (gfx_vk_exec.c)
 env	DM_NVN_CPU_TEX2D_FIRST_USE=1
 env	DM_VK_GS_SPLIT=1
+# writes regions of 512x512 arrays via WriteTexels; re-upload only levels and layers whose pages changed (gfx_vk_tex.c)
+env	DM_VK_PKG_PART=1
