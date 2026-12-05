@@ -30,6 +30,13 @@ class PipelineSeed(unittest.TestCase):
         self.assertEqual(len(key(1, 1, 1, 1, 1)), 992); self.assertEqual(len(key(2, 1, 1, 1, 1)), 992); self.assertEqual(len(key(3, 1, 1, 1, 1)), ps.KEY3)
         self.assertTrue(re.search(r'debug_mode\) == 56 .*gs_split\) == 944 .*um\) == 952', src))
 
+    def test_the_host_checks_keys_as_sane_does(self):   # pipe_load leaves out what sane() refuses: build_pipeline loops into fixed stack arrays
+        src = (ROOT / 'nxnative/dm/android/gfx_vk_exec_pipelines.inc').read_text(encoding='utf-8')
+        self.assertIn('if (!k.key[0] || k.nattr > 16 || k.nbind > 17 || k.ncol > 8 || k.samples > 16 || (k.samples & (k.samples - 1))) { (*bad)++; continue; }', src)
+        self.assertTrue(re.search(r'attr\[16\];.*\n.*bind\[17\];.*\n.*cfmt\[8\]', src))
+        for s, ok in ((0, True), (1, True), (3, False), (16, True), (32, False)):
+            self.assertEqual(ps.sane(key(3, 1, 1, 1, s)), ok, s)
+
     def test_old_records_land_where_ppe3_keeps_them(self):
         for ver in (1, 2):
             k = ps.upgrade(ver, key(ver, 0xabc, ncol=3, nattr=5, samples=4))

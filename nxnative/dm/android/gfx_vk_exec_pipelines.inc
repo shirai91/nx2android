@@ -168,8 +168,11 @@ static void pipe_upgrade(uint32_t magic, const uint8_t *o, pkey *k) {   // a 992
     if (magic == PIPE_MAGIC_PPE2) { memcpy(n, o, 944); memcpy(n + 952, o + 944, 48); }
     else { memcpy(n, o, 56); memcpy(n + 60, o + 56, 884); memcpy(n + 952, o + 944, 48); }   // PPE1
 }
-// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there)
-static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, uint32_t *magic) {
+// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there), and so is a
+// key that does not decode sanely (counted in *bad): build_pipeline loops over nattr / nbind / ncol into fixed stack arrays (16 / 17 / 8), and the file can come from an
+// older host (converted) or from porter --pipelines, which checks only the magic. The rule is devtools/pipeline_seed.py's sane(): a vertex shader, counts within the
+// arrays, a sample count of 0, 1, 2, 4, 8 or 16
+static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, uint32_t *magic, size_t *bad) {
     FILE *f = fopen(path, "rb"); if (!f) return 0;
     uint32_t fh[2] = {0}; size_t got = 0, ks = 0; uint8_t buf[sizeof(pkey)];
     if (fread(fh, sizeof fh, 1, f) == 1) ks = fh[0] == PIPE_MAGIC && fh[1] == sizeof(pkey) ? sizeof(pkey) : (fh[0] == PIPE_MAGIC_PPE1 || fh[0] == PIPE_MAGIC_PPE2) && fh[1] == 992 ? 992 : 0;
@@ -177,6 +180,7 @@ static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, ui
     while (ks && fread(buf, ks, 1, f) == 1) {
         pkey k; if (ks == sizeof(pkey)) memcpy(&k, buf, sizeof k); else pipe_upgrade(fh[0], buf, &k);
         got++;
+        if (!k.key[0] || k.nattr > 16 || k.nbind > 17 || k.ncol > 8 || k.samples > 16 || (k.samples & (k.samples - 1))) { (*bad)++; continue; }
         if (nvn_hm_get(&g_rec_seen, &k)) continue;
         nvn_hm_put(&g_rec_seen, &k, (void *)1);
         if (*n == *cap) { size_t c = *cap ? *cap * 2 : 1024; pkey *a = realloc(*arr, c * sizeof(pkey)); if (!a) break; *arr = a; *cap = c; }
@@ -212,12 +216,13 @@ static void *prewarm_thread(void *arg) {
 static void prewarm_start(void) {
     const char *root = getenv("DM_ROOT"); if (!root) return;
     char path[1024], seed[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root); snprintf(seed, sizeof seed, "%s/vk_pipelines.seed.bin", root);
-    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, magic = 0; size_t cap = 0;
+    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, magic = 0; size_t cap = 0, bad = 0, sbad = 0;
     // the device's own record, then a starter list a port can carry (vk_pipelines.seed.bin: the distinct records of other devices' runs, porter --pipelines), each key once
-    size_t rd = pipe_load(path, &g_pw, &g_pw_n, &cap, &magic), own = g_pw_n, sd = pipe_load(seed, &g_pw, &g_pw_n, &cap, NULL);
+    size_t rd = pipe_load(path, &g_pw, &g_pw_n, &cap, &magic, &bad), own = g_pw_n, sd = pipe_load(seed, &g_pw, &g_pw_n, &cap, NULL, &sbad);
     if (rd && (rd != own || magic != PIPE_MAGIC)) VKLOG("prewarm: the record held %zu records, %zu distinct%s", rd, own, magic == PIPE_MAGIC ? "" : magic == PIPE_MAGIC_PPE2 ? " (PPE2, converted)" : " (PPE1, converted)");
     if (sd) VKLOG("prewarm: starter list %s: %zu records, %zu not met on this device yet", seed, sd, g_pw_n - own);
-    // rewrite the file with the distinct records (dropping a torn last record and duplicates), then append to it
+    if (bad || sbad) LOG("[RED] [vk] prewarm: left out %zu of the device's records and %zu of the starter list's: their counts do not decode sanely (a damaged file or another host's)", bad, sbad);
+    // rewrite the file with the distinct records (dropping a torn last record, duplicates and the keys left out), then append to it
     g_prec = fopen(path, "wb"); if (g_prec) { fwrite(hdr, sizeof hdr, 1, g_prec); if (g_pw_n) fwrite(g_pw, sizeof(pkey), g_pw_n, g_prec); fflush(g_prec); }
     if (!g_pw_n || getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: %zu pipelines recorded%s", g_pw_n, g_pw_n ? ", off (DM_VK_NOPREWARM)" : ""); return; }
     // DM_VK_PREWARM_WAIT=<s>: the first frame waits up to s seconds while every core builds the records (a few seconds once the driver's pipeline cache holds them:
