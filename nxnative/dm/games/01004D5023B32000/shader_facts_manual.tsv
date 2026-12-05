@@ -1,0 +1,25 @@
+# Hand-written translation facts, merged over the generated rows of shader_facts.tsv by dm/gfx/tools/shader_split.py: key <TAB> facts JSON (same format)
+# Atelier Ryza 2 DX: these shaders fetch with a 1D texel fetch whose type the machine code does not give, and the game binds a texture buffer there (the host's red line printed each row, 2026-12-05).
+024ae02aa0f5d322	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+177ebaa87df48855	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+1898c7e97c2cc60b	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+1d0948ac515c00da	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+1dae921b158be8bf	{"tex":{"2":"buffer","7":"buffer","8":"buffer"}}
+22594b93e9d46160	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+22ff3755bc75139a	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+269f64bd2d41279f	{"tex":{"0":"buffer","1":"buffer"}}
+403910fd50befa3a	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+460ae433287ff465	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+4e8ad335e2077fc4	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+65380998fa1cc62f	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+7776ef63687ab6a4	{"tex":{"0":"buffer"}}
+786729fa8e95596d	{"tex":{"16":"buffer","17":"buffer","18":"buffer","20":"buffer"}}
+b05b9cb9b4db5cfa	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+be81d8ddfd755bfd	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+d731580906a48595	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+d7e74d8e14fe9a5e	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+eab87b9c398ad468	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+edfae7f68aff789b	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+f530fa7b24a1bbd0	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+fcb47e5db2a39aa8	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
+d9d6d8a8e907d78f	{"tex":{"16":"buffer","17":"buffer","18":"buffer"}}
