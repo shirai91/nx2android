@@ -406,12 +406,12 @@ typedef struct { int style; char left[80], right[40]; } ov_srow;
 int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]);   // front_android.c: the picker's rows, 0 when it is not open
 
 // ---- the cheats picker (front_android.c, from the menu's Cheats tab): the same panel, one row per cheat of the running build's Atmosphère file (hle_cheats.c),
-// OVM_ROWS - 2 to a page (left and right, L and R, a tap on the title row's page arrows or a sideways swipe page), its name and on / off state, then Back.
+// OVM_VIEW_ROWS - 2 to a page (left and right, L and R, a tap on the title row's page arrows or a sideways swipe page), its name and on / off state, then Back.
 // The master switch is the menu's own Enable cheats row (OVM_ENABLE_CHEATS), above the list: every launch starts with it off, one tap runs the saved set,
 // turning it off puts back the code words the passes changed, and the title says "(off)" while it is. dm_menu_state: bit 30, bits 4..7 the highlighted row + 1,
 // bits 20..27 the picker's edit count (a toggle, a page, the host's cheat states) ----
 #define OVC_ST 0x40000000
-int dm_cheat_rows(ov_srow rows[OVM_ROWS]);   // front_android.c: the picker's rows, 0 when it is not open
+int dm_cheat_rows(ov_srow rows[OVM_VIEW_ROWS]);   // front_android.c: the picker's rows, 0 when it is not open
 int dm_cheats_ncheats(void);   // hle_cheats.c: the loaded file's cheats (the Cheat list row shows the count)
 
 // ---- the text entry's keyboard (front_android.c front_text_input, drawn by gfx_vk_present.c ov_text_panel), in the pause menu's panel rectangle ----

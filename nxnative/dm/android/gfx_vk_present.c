@@ -84,7 +84,7 @@ __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
 __attribute__((weak)) int dm_save_note(char *out, int cap) { if (cap > 0) out[0] = 0; return OVX_IDLE; }   // front_android.c: the save manager's rows
 __attribute__((weak)) int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]) { (void)rows; return 0; }
-__attribute__((weak)) int dm_cheat_rows(ov_srow rows[OVM_ROWS]) { (void)rows; return 0; }
+__attribute__((weak)) int dm_cheat_rows(ov_srow rows[OVM_VIEW_ROWS]) { (void)rows; return 0; }
 __attribute__((weak)) int dm_cheats_ncheats(void) { return 0; }   // hle_cheats.c: how many the loaded file has (the game tab's Cheat list row)
 __attribute__((weak)) int dm_overlay_custom(int layout, int ctl, float *x, float *y, float *s) { (void)layout; (void)ctl; (void)x; (void)y; *s = 1; return 0; }
 __attribute__((weak)) int dm_overlay_custom_ver(void) { return 0; }
@@ -640,8 +640,8 @@ static void ov_save_panel(const ov_canvas *cv, int st) {
     ov_rows_panel(cv, st, rows, OVM_VIEW_ROWS);
 }
 static void ov_cheat_panel(const ov_canvas *cv, int st) {
-    ov_srow rows[OVM_ROWS]; if (!dm_cheat_rows(rows)) return;
-    ov_rows_panel(cv, st, rows, OVM_ROWS);
+    ov_srow rows[OVM_VIEW_ROWS]; if (!dm_cheat_rows(rows)) return;
+    ov_rows_panel(cv, st, rows, OVM_VIEW_ROWS);
 }
 static void ov_panel(int st, int position) {   // the pause menu, the text entry or the layout editor, for menu state st (dm_menu_state), into the panel's rows of the upload buffer
     ov_canvas cv = {g_ov.px, g_ov.w, 0, g_ov.h + g_ov.sh, g_ov.pw, g_ov.ph};

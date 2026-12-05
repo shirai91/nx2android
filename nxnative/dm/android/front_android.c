@@ -992,12 +992,12 @@ int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]) {   // (gfx_vk_present.c ov_save_p
 }
 
 // ---- the cheats picker (overlay_layout.h OVC_*; hle_cheats.c): the pause menu's panel, one row per cheat of the running build's Atmosphère file, its name and
-// on / off state, OVM_ROWS - 2 to a page (left and right, L and R page), Back. The master switch is the Cheats tab's own Enable cheats row: every launch starts
+// on / off state, OVM_VIEW_ROWS - 2 to a page (left and right, L and R page), Back. The master switch is the Cheats tab's own Enable cheats row: every launch starts
 // with it off (nothing runs, the saved toggles still show), one tap runs the saved set, and turning it off puts back the code words the passes changed; the
 // title says "(off)" while it is. A row toggles when it lifts there; a controller: up and down choose, A does, B goes back. Opening it reloads the file, so one
 // pushed over adb while the game runs appears without a re-launch. Nothing is shown when the build has no file: the rows say which file to put where, with the
-// build ID the host read from main ----
-static int ch_per(void) { return OVM_ROWS - 2; }   // the title, the page's cheats, Back
+// build ID the host read from main, and where the Android picker exists, that Import cheat file is the other way in ----
+static int ch_per(void) { return OVM_VIEW_ROWS - 2; }   // the title, the page's cheats, Back (the menu panel's visible rows)
 static int ch_n(void) { return dm_cheats_ncheats(); }
 static int ch_pages(void) { int n = ch_n(); return n > 0 ? (n + ch_per() - 1) / ch_per() : 1; }
 static int ch_on_page(void) {   // the cheats of the open page
@@ -1006,14 +1006,14 @@ static int ch_on_page(void) {   // the cheats of the open page
 }
 static int ch_selectable(int row) {
     if (!atomic_load(&g_ch_on) || row < 0) return 0;
-    if (row == OVM_ROWS - 1) return 1;
+    if (row == OVM_VIEW_ROWS - 1) return 1;
     if (row < 1 || row > ch_on_page()) return 0;
     int i = atomic_load(&g_ch_page) * ch_per() + row - 1;
     return dm_cheat_kind_at(i) == 0;   // masters, labels and disabled cheats take no click
 }
 static void ch_changed(void) { atomic_fetch_add(&g_ch_ver, 1); dm_overlay_redraw(); }
 static void ch_first(int page) {   // the first selectable row of a page, else Back
-    int hi = OVM_ROWS - 1;
+    int hi = OVM_VIEW_ROWS - 1;
     for (int j = 1; j <= ch_per(); j++) {
         int i = page * ch_per() + j - 1;
         if (i < ch_n() && dm_cheat_kind_at(i) == 0) { hi = j; break; }
@@ -1034,7 +1034,7 @@ static void ch_back(void) {
 static void ch_do(int row) {
     if (!ch_selectable(row)) return;
     dm_haptics_android_tap();
-    if (row == OVM_ROWS - 1) { ch_back(); return; }
+    if (row == OVM_VIEW_ROWS - 1) { ch_back(); return; }
     int i = atomic_load(&g_ch_page) * ch_per() + row - 1;
     dm_cheat_toggle(i);
     ch_changed();
@@ -1047,7 +1047,7 @@ static void ch_page(int d) {
 static void ch_key(uint64_t bit) {
     int hi = atomic_load(&g_ch_hi);
     if (bit == DM_BTN_UP || bit == DM_BTN_DOWN) {
-        for (int k = 0; k < OVM_ROWS; k++) { hi = hi < 0 ? (bit == DM_BTN_UP ? OVM_ROWS - 1 : 0) : (hi + (bit == DM_BTN_UP ? OVM_ROWS - 1 : 1)) % OVM_ROWS; if (ch_selectable(hi)) break; }
+        for (int k = 0; k < OVM_VIEW_ROWS; k++) { hi = hi < 0 ? (bit == DM_BTN_UP ? OVM_VIEW_ROWS - 1 : 0) : (hi + (bit == DM_BTN_UP ? OVM_VIEW_ROWS - 1 : 1)) % OVM_VIEW_ROWS; if (ch_selectable(hi)) break; }
         if (ch_selectable(hi)) { atomic_store(&g_ch_hi, hi); ch_changed(); }
     } else if (bit == DM_BTN_LEFT || bit == DM_BTN_L || bit == DM_BTN_ZL) ch_page(-1);
     else if (bit == DM_BTN_RIGHT || bit == DM_BTN_R || bit == DM_BTN_ZR) ch_page(1);
@@ -1074,18 +1074,26 @@ static void ch_touch(AInputEvent *e, float W, float H) {   // a row toggles when
     } else if (act == AMOTION_EVENT_ACTION_CANCEL) g_ch_ptr = -1;
 }
 #define CH_ROW(i, st, ...) do { rows[i].style = st; snprintf(rows[i].left, sizeof rows[i].left, __VA_ARGS__); } while (0)
-int dm_cheat_rows(ov_srow rows[OVM_ROWS]) {
+int dm_cheat_rows(ov_srow rows[OVM_VIEW_ROWS]) {
     if (!atomic_load(&g_ch_on)) return 0;
-    memset(rows, 0, sizeof(ov_srow) * OVM_ROWS);
+    memset(rows, 0, sizeof(ov_srow) * OVM_VIEW_ROWS);
     int n = ch_n(), pages = ch_pages(), page = atomic_load(&g_ch_page), per = ch_per();
     CH_ROW(0, OVS_TITLE, "%s", dm_cheats_master() ? "Cheats" : "Cheats (off)");   // the master switch is the menu's Enable cheats row; the title carries its state
     if (pages > 1) snprintf(rows[0].right, sizeof rows[0].right, "< page %d of %d >", page + 1, pages);
     if (!n) {
         const char *build = dm_cheats_build();
         CH_ROW(1, OVS_NOTE, "No cheats for build %s", build[0] ? build : "?");
-        CH_ROW(2, OVS_NOTE, "Put %s.txt in", build[0] ? build : "<build ID>");
-        CH_ROW(3, OVS_NOTE, "%s", dm_cheats_dir_path());
-        CH_ROW(4, OVS_NOTE, "Reopen Cheats to load it.");
+        if (dm_menu_cheat_import_available()) {   // the Android picker is the other way in; the folder is split so a phone's panel shows its end
+            const char *dir = dm_cheats_dir_path(), *a = strstr(dir, "Android/data/"), *f = a ? strstr(a, "/files/") : NULL;
+            CH_ROW(2, OVS_NOTE, "Or Back, then Import cheat file.");
+            CH_ROW(3, OVS_NOTE, "Or put %s.txt in", build[0] ? build : "<build ID>");
+            CH_ROW(4, OVS_NOTE, "%.*s", a && f ? (int)(f - a) + 1 : 0, a && f ? a : "the app's folder");
+            CH_ROW(5, OVS_NOTE, "%s", a && f ? "files/cheats, then reopen." : "files/cheats");
+        } else {
+            CH_ROW(2, OVS_NOTE, "Put %s.txt in", build[0] ? build : "<build ID>");
+            CH_ROW(3, OVS_NOTE, "%s", dm_cheats_dir_path());
+            CH_ROW(4, OVS_NOTE, "Reopen Cheats to load it.");
+        }
     } else {
         int shown = ch_on_page();
         for (int j = 0; j < shown; j++) {
@@ -1112,7 +1120,7 @@ int dm_cheat_rows(ov_srow rows[OVM_ROWS]) {
             else snprintf(q->right, sizeof q->right, "%s", dm_cheat_on_at(i) ? "ON" : "OFF");
         }
     }
-    CH_ROW(OVM_ROWS - 1, OVS_BACK, "Back");
+    CH_ROW(OVM_VIEW_ROWS - 1, OVS_BACK, "Back");
     return 1;
 }
 
