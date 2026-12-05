@@ -19,6 +19,7 @@ DM_AUDREN_TRACE	str		debug	live	hle_audren.c	logs the first 200 renderer updates
 DM_BOOTPROF	str		debug	?	nvn_mtl.m main.c	
 DM_CRASH_TOMBSTONE	str		debug	?	crash.c	
 DM_CTL	str		app	?	hle_hid.c	the control file of a development build (ctl.txt: key presses, env lines, shots); release builds ignore it
+DM_CUTS_OFF	str		profile	start	loader.c	Comma list of words: puts the original bytes back for the registered cuts (mods/<module>.cuts.tsv) whose reason contains one of them (case-insensitive), without porting again. A profile uses it to ship cuts that are off by default (`ultrawide` for Digimon Story: Time Stranger; delete the line from env.txt to turn them on). It only suits cuts whose original bytes are plain instructions or data: the rewriter ran over the new bytes, not the original ones.
 DM_DBG	str		debug	?	main.c	
 DM_DBG_AU_FRAMES	int		debug	?	hle_audio.c	diagnostic: on the Mac, make the sound card callback ask N frames each time (1024 = the iOS default, reproduces the crackling)
 DM_DETCLOCK	str		debug	?	hle_nvn.c hle_os.c	
