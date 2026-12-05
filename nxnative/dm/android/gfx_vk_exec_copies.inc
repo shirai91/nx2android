@@ -422,6 +422,70 @@ static void copy_t2t(const p_copy_t2t *c) {
     t2t_lin_back(cb, d, k.dst, df, &k);
     vk_img_barrier_all(cb);
 }
+#if DM_GAME_TEX_CLEAR_MASK
+// A texture clear of some channels only, as a draw: dm/android/shaders/maskclear.* with the mask as the colour write mask, in a pass of its own over the one level and
+// layer, cut to the clear's rectangle. Persona 5 Royal clears only the alpha of its scene target (mask 0x8) before the battle HUD: skipped, the alpha kept from the 3D
+// pass broke the HUD's leader portrait into speckles. 1 = done; 0 (no dynamic rendering, an integer format, a level or layer the view does not hold) = skipped
+static struct { VkFormat f[16]; uint32_t s[16], m[16]; VkPipeline p[16]; int n; } g_tcm;
+static VkPipeline tcm_pipeline(VkFormat fmt, uint32_t samples, uint32_t mask) {
+    for (int i = 0; i < g_tcm.n; i++) if (g_tcm.f[i] == fmt && g_tcm.s[i] == samples && g_tcm.m[i] == mask) return g_tcm.p[i];
+    if (g_mc.bad || g_tcm.n == 16) return VK_NULL_HANDLE;
+    if (!g_mc.pl) {
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &pr};
+        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
+        fi.codeSize = sizeof maskclear_frag_spv; fi.pCode = maskclear_frag_spv;
+        if (vkCreatePipelineLayout(V.dev, &li, NULL, &g_mc.pl) || vkCreateShaderModule(V.dev, &vi, NULL, &g_mc.vs) || vkCreateShaderModule(V.dev, &fi, NULL, &g_mc.fs)) { g_mc.bad = 1; return VK_NULL_HANDLE; }
+    }
+    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_mc.vs, "main", NULL},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_mc.fs, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
+    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, (VkSampleCountFlagBits)samples, 0, 0, NULL, 0, 0};
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba; memset(&cba, 0, sizeof cba); cba.colorWriteMask = mask & 0xf;   // NVN's mask bits R G B A are Vulkan's
+    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
+    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cbs, &dy, g_mc.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(179, "masked texture clear pipeline failed: skipped"); p = VK_NULL_HANDLE; }
+    vk_pipeline_cache_changed();
+    g_tcm.f[g_tcm.n] = fmt; g_tcm.s[g_tcm.n] = samples; g_tcm.m[g_tcm.n] = mask; g_tcm.p[g_tcm.n++] = p; return p;
+}
+static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSubresourceLayers l) {
+    if (!V.has_dynrender) return 0;
+    const vkfmt_t *tf = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
+    if (!tf || tf->is_int || tf->compressed) return 0;
+    vkimg_t *im; VkImageView v = vk_tex_view(c->tex, c->has_view ? &c->view : NULL, 0xff, 0, 1, &im);
+    if (!v || !im) return 0;
+    uint32_t lv0 = c->has_view && c->view.set_levels ? c->view.base_level : 0, ly0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
+    if (lv0 != l.mipLevel || ly0 != l.baseArrayLayer || (vk_view_layers ? vk_view_layers : 1) != 1) return 0;   // (the view is the clear's one level and layer)
+    VkFormat vf = vk_view_fmt;
+    VkPipeline p = tcm_pipeline(vf, im->samples ? im->samples : 1, c->mask); if (!p) return 0;
+    int32_t w = (int32_t)(im->w >> l.mipLevel ? im->w >> l.mipLevel : 1), h = (int32_t)(im->h >> l.mipLevel ? im->h >> l.mipLevel : 1);
+    int32_t x0 = c->r.xoffset > 0 ? c->r.xoffset : 0, y0 = c->r.yoffset > 0 ? c->r.yoffset : 0, x1 = c->r.xoffset + c->r.width, y1 = c->r.yoffset + c->r.height;
+    if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x1 <= x0 || y1 <= y0) return 1;
+    float rgba[4]; memcpy(rgba, c->c.f, 16);
+    if ((tf->vk == VK_FORMAT_R8G8B8A8_SRGB || tf->vk == VK_FORMAT_B8G8R8A8_SRGB) && vf != tf->vk)   // the shader's value is stored as is in a UNORM view: encoded here, as clear_tex does
+        for (int i = 0; i < 3; i++) { float x = fminf(fmaxf(rgba[i], 0.0f), 1.0f); rgba[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f; }
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; ca.imageView = v; ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRect2D r = {{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, r, 1, 0, 1, &ca, NULL, NULL};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    VkViewport vp = {0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
+    vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, rgba);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
+    return 1;
+}
+#endif
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
     vkimg_t *im = vk_tex(c->tex); if (!im) return;
@@ -430,6 +494,23 @@ static void clear_tex(const p_clear_tex *c) {
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
+#if DM_GAME_TEX_CLEAR_MASK
+        // ClearColorImage writes every channel: a clear of some channels only is a masked draw (tex_clear_masked), or skipped where that cannot be done, as the
+        // Metal backend skips it (Persona 5 Royal clears only the alpha of its 1920x1080 scene target after a battle's 3D pass; cleared whole, the battle was black
+        // under the menus). game.tsv android_tex_clear_mask
+        {   // the channels the image has: a mask that keeps all of them is a whole clear (an R8 target cleared with mask 0x1)
+            VkFormat x = im->fmt; uint32_t have = 0xf;
+            if (x == VK_FORMAT_R8_UNORM || x == VK_FORMAT_R8_SNORM || x == VK_FORMAT_R8_UINT || x == VK_FORMAT_R8_SINT || x == VK_FORMAT_R16_UNORM || x == VK_FORMAT_R16_SFLOAT ||
+                x == VK_FORMAT_R16_UINT || x == VK_FORMAT_R16_SINT || x == VK_FORMAT_R32_SFLOAT || x == VK_FORMAT_R32_UINT || x == VK_FORMAT_R32_SINT) have = 0x1;
+            else if (x == VK_FORMAT_R8G8_UNORM || x == VK_FORMAT_R8G8_SNORM || x == VK_FORMAT_R8G8_UINT || x == VK_FORMAT_R8G8_SINT || x == VK_FORMAT_R16G16_UNORM ||
+                     x == VK_FORMAT_R16G16_SFLOAT || x == VK_FORMAT_R16G16_UINT || x == VK_FORMAT_R16G16_SINT || x == VK_FORMAT_R32G32_SFLOAT || x == VK_FORMAT_R32G32_UINT ||
+                     x == VK_FORMAT_R32G32_SINT) have = 0x3;
+            else if (x == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || x == VK_FORMAT_R5G6B5_UNORM_PACK16 || x == VK_FORMAT_B5G6R5_UNORM_PACK16) have = 0x7;
+            if ((c->mask & have) != have) {
+                if (rg.layerCount == 1 && tex_clear_masked(cb, c, l)) { vk_img_barrier_all(cb); return; }
+                VKRED_ONCE(178, "texture clear of channels %#x only: skipped", c->mask); vk_img_barrier_all(cb); return; }
+        }
+#endif
         VkClearColorValue v; memcpy(&v, c->c.u, 16);
         const vkfmt_t *f = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
         if (f && ((f->vk == VK_FORMAT_R8G8B8A8_SRGB && im->fmt == VK_FORMAT_R8G8B8A8_UNORM) ||

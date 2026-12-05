@@ -1,0 +1,4 @@
+# Written by porter for an experimental port: the game has not been brought up on Android
+status	experimental
+package	org.nx2a.persona5royal
+orientation	landscape
