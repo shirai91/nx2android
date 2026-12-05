@@ -535,11 +535,21 @@ def check_before_copy(insl, ctx, ld, idx):
     src, kl = m.group(1), insl.index(ld)
     def writes(p):   # capstone lists a compare's first operand as written (cmp w18,#4 at main+0x2dd8c30); it only sets the flags
         return set() if p.mnemonic in ('cmp', 'cmn', 'tst') else {'w' + p.reg_name(r)[1:] for r in p.regs_access()[1]}
+    def leaves_dispatch(q):
+        """True when the straight-line run from q holds no branch up to a plain b that jumps past the br (Unreal's out-of-line default case: madd x18 / add x18 / b <case end>).
+        Such a block writes the checked register but never reaches the check, so the write is harmless. Any other branch, or reaching the cmp, gives False."""
+        for r in range(q + 1, kl - 2):
+            x = insl[r]
+            if x.mnemonic == 'b': return x.operands[-1].imm > ctx[-1].address + 4   # past the br: a b to the add or the br would still dispatch on the block's x18
+            if x.mnemonic in ('br', 'blr', 'ret', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'): return False
+        return False
     for q in range(kl - 3, max(0, kl - 64) - 1, -1):
         p = insl[q]
         mm = re.fullmatch(r'(w\d+), (w\d+)', p.op_str) if p.mnemonic == 'mov' else None
         if mm and mm.group(1) in idx and mm.group(2) == src: break
-        if writes(p) & (idx | {src}): return None
+        w = writes(p)
+        if w & idx: return None
+        if w & {src} and not leaves_dispatch(q): return None
     else: return None
     return ctx[k - 2]
 def jump_offsets(insl, j, copy_first=False, far_base=False):
