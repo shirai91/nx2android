@@ -53,6 +53,7 @@ typedef struct {
     VkPipelineCache pcache;
     int has_bc, has_astc, has_gs, has_gs_pointsize, has_depth_clip_ctl, has_custom_border, has_robust2, has_xfb, has_imageless, has_dtiming, has_dynrender, has_timeline, has_draw_count;
     int has_hqreset, oq_precise;   // hostQueryReset (the occlusion ring's slots go back on the completion thread) and occlusionQueryPrecise (exact counts, not just nonzero)
+    int has_vp_out;        // VK_EXT_shader_viewport_index_layer enabled: vertex shaders may write ViewportIndex with its capability, the translator's (gfx_vk_shader.c spv_strip_vpi)
     int has_divisor;       // vertexAttributeInstanceRateDivisor (VK_EXT_vertex_attribute_divisor or the KHR one): streams stepping per N instances (build_pipeline)
     float max_aniso;
     // subgroups (vk_init): VkPhysicalDeviceSubgroupProperties' size, stages, operations and quadOperationsInAllStages; VkPhysicalDeviceSubgroupSizeControlProperties'
