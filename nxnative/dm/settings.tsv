@@ -252,10 +252,10 @@ DM_TEST_UP_LOST	int		debug,ios	?	nvn_mtl.m
 DM_THR	str		debug	?	main.c	
 DM_THRCPU	str		debug,ios	?	memstat.m	
 DM_TIME_OFFSET	str		debug	start	hle_time.c	the user clocks run that many seconds from the device's time (a test jumps to the next day or hour without changing the device's clock); the steady clock is unchanged
-DM_TOUCH	int		profile	start	front_android.c	1 = this game is touch-only: it starts with the gamepad hidden (Show gamepad off), so every touch goes to the game's touch screen and only the menu button answers; the player's own Show gamepad switch is saved and wins from then on
+DM_TOUCH	int		profile	start	front_android.c	1 = this game is touch-only: it starts with Touch input on (the gamepad hidden, every touch is the game own touch screen, only the menu button answers); a settings.txt that already has touch= or overlay= wins over it
 DM_TOUCH_DOCKED	str		profile	start	hle_touch.c	touch in docked mode: "screen" = the screen's points, "pixels" = the game's pixels; unset = no touch when docked
 DM_TOUCH_HAPTICS	int		debug,ios	?	DmGamepad.m	
-DM_TOUCH_LOG	str		debug	?	hle_touch.c	DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
+DM_TOUCH_LOG	str		debug	?	front_android.c hle_touch.c	DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
 DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries hold it
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
