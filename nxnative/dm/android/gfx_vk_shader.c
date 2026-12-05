@@ -156,6 +156,44 @@ static int spv_is_vec4(const uint32_t *w, uint32_t fn, uint32_t t) {   // a vec4
         if (w[found + 3] != 4) return 0; for (i = 5; i < fn;) { if ((w[i] & 0xffff) == 22 && w[i + 1] == w[found + 2]) return w[i + 2] == 32; i += w[i] >> 16; } return 0; }
     return 0;
 }
+// VQ_S2F_MASK: each OpConvertSToF of an OpSelect between the integer constants -1 and 0 becomes an OpSelect between the float constants -1.0 and 0.0 of
+// the module's 32-bit float type (added before the first function where the module lacks them). Conversions to other types (the translator declares
+// Float64 in every shader; vectors) stay. → NULL when the module has none
+static uint32_t *spv_s2f_mask(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *sites) {
+    uint32_t bound = w[3], ftype = 0, fneg = 0, fzero = 0, n = 0, first_fn = 0;   // ftype: OpTypeFloat 32
+    uint8_t *kind = calloc(bound, 1);   // 1: the constant -1, 2: the constant 0, 3: select(c, -1, 0), 4: select(c, 0, -1), 5: a conversion to rewrite
+    uint32_t *cond = calloc(bound, sizeof *cond);
+    if (!kind || !cond) { free(kind); free(cond); return NULL; }
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff; if (!k || i + k > nw) { n = 0; break; }
+        if (op == 54 && !first_fn) first_fn = i;   // OpFunction
+        if (op == 22 && k == 3 && w[i + 2] == 32 && !first_fn) ftype = w[i + 1];   // OpTypeFloat
+        if (op == 43 && k == 4 && w[i + 2] < bound && (w[i + 3] == 0xFFFFFFFFu || w[i + 3] == 0)) kind[w[i + 2]] = w[i + 3] ? 1 : 2;   // OpConstant
+        if (op == 169 && k == 6 && w[i + 2] < bound && w[i + 4] < bound && w[i + 5] < bound) {   // OpSelect
+            uint8_t a = kind[w[i + 4]], b = kind[w[i + 5]];
+            if ((a == 1 && b == 2) || (a == 2 && b == 1)) { kind[w[i + 2]] = a == 1 ? 3 : 4; cond[w[i + 2]] = w[i + 3]; } }
+        if (op == 111 && k == 4 && w[i + 2] < bound && w[i + 3] < bound && kind[w[i + 3]] >= 3 && kind[w[i + 3]] <= 4 && ftype && w[i + 1] == ftype) {   // OpConvertSToF
+            kind[w[i + 2]] = 5; n++; }
+        i += k; }
+    for (uint32_t i = 5; n && i < first_fn;) { uint32_t k = w[i] >> 16;   // the float constants the module has
+        if ((w[i] & 0xffff) == 43 && k == 4 && w[i + 1] == ftype) { if (w[i + 3] == 0xBF800000u) fneg = w[i + 2]; else if (!w[i + 3]) fzero = w[i + 2]; }
+        i += k; }
+    uint32_t *o = n && first_fn ? malloc((size_t)(nw + 8 + 2 * n) * 4) : NULL, no = 5;
+    if (!o) { free(kind); free(cond); return NULL; }
+    memcpy(o, w, 5 * 4);
+    uint32_t add_neg = !fneg, add_zero = !fzero;
+    if (add_neg) fneg = bound++;
+    if (add_zero) fzero = bound++;
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+        if (i == first_fn) {
+            if (add_neg) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fneg; o[no++] = 0xBF800000u; }
+            if (add_zero) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fzero; o[no++] = 0; } }
+        if (op == 111 && k == 4 && w[i + 2] < w[3] && kind[w[i + 2]] == 5) {
+            uint32_t s = w[i + 3], t = kind[s] == 3;
+            o[no++] = 6u << 16 | 169; o[no++] = w[i + 1]; o[no++] = w[i + 2]; o[no++] = cond[s]; o[no++] = t ? fneg : fzero; o[no++] = t ? fzero : fneg;
+        } else { memcpy(&o[no], &w[i], (size_t)k * 4); no += k; }
+        i += k; }
+    o[3] = bound; *onw = no; *sites = n; free(kind); free(cond); return o;
+}
 static void spv_io_locs(const uint32_t *w, uint32_t nw, uint32_t *in, uint32_t *out) {
     *in = *out = 0; uint32_t fn = nw;
     for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16; if (!n) return; if ((w[i] & 0xffff) == 54) { fn = i; break; } i += n; }
@@ -355,6 +393,8 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           else if (op == 12 && n >= 5 && glsl && w[i + 3] == glsl) { uint32_t *x = &w[i + 4];   // OpExtInst: FMin 37 → NMin 79, FMax 40 → NMax 80, FClamp 43 → NClamp 81
               if (*x == 37) *x = 79; else if (*x == 40) *x = 80; else if (*x == 43) *x = 81; }
           i += n; } }
+    if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;

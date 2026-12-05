@@ -19,6 +19,7 @@ DM_AUDREN_TRACE	str		debug	live	hle_audren.c	logs the first 200 renderer updates
 DM_BOOTPROF	str		debug	?	nvn_mtl.m main.c	
 DM_CRASH_TOMBSTONE	str		debug	?	crash.c	
 DM_CTL	str		app	?	hle_hid.c	the control file of a development build (ctl.txt: key presses, env lines, shots); release builds ignore it
+DM_CUTS_OFF	str		profile	start	loader.c	Comma list of words: puts the original bytes back for the registered cuts (mods/<module>.cuts.tsv) whose reason contains one of them (case-insensitive), without porting again. A profile uses it to ship cuts that are off by default (`ultrawide` for Digimon Story: Time Stranger; delete the line from env.txt to turn them on). It only suits cuts whose original bytes are plain instructions or data: the rewriter ran over the new bytes, not the original ones.
 DM_DBG	str		debug	?	main.c	
 DM_DBG_AU_FRAMES	int		debug	?	hle_audio.c	diagnostic: on the Mac, make the sound card callback ask N frames each time (1024 = the iOS default, reproduces the crackling)
 DM_DETCLOCK	str		debug	?	hle_nvn.c hle_os.c	
@@ -331,6 +332,7 @@ DM_VK_PROF_SLOW	bool		debug	live	gfx_vk_exec.c	a submission whose replay took ov
 DM_VK_PROF_TID	bool		debug	start	gfx_vk_exec.c	sample that thread of the process instead of the replay thread, and append the raw samples (leaf pc, lr, six frame-chain returns) to the file. **Host threads only: sampling Xenoblade Chronicles 3's render thread crashed the game in its own code** (use `DM_NVN_ASYNC=1` to profile the replay on a host
 DM_VK_QUIRK_GS_SPLIT	bool		debug	start	gfx_vk_quirks.c	force the gs_split quirk row (gfx_vk_quirks.c): 1 lets profiles' geometry-shader splits run on a GPU other than Adreno, 0 stops them
 DM_VK_QUIRK_LRZ_TOUCH	bool		debug	start	gfx_vk_quirks.c	force the lrz_touch quirk row (gfx_vk_quirks.c): the default of DM_VK_LRZ_TOUCH (on for Adreno)
+DM_VK_QUIRK_S2F_MASK	bool		debug	start	gfx_vk_quirks.c	force the s2f_mask quirk row (gfx_vk_quirks.c): shaders' int-to-float conversions of a select between -1 and 0 become float selects at load (on for PowerVR)
 DM_VK_QUIRK_ZC_FLUSH	bool		debug	start	gfx_vk_quirks.c	force the zc_flush quirk row (gfx_vk_quirks.c): each submission cleans the CPU cache over the zero-copy pages the CPU wrote (on for Mali)
 DM_VK_QUIRK_ZC_UNCACHED	bool		debug	start	gfx_vk_quirks.c	force the zc_uncached quirk row (gfx_vk_quirks.c): zero-copy hardware buffers allocated for rare CPU access, which the gralloc maps uncached (on for PowerVR)
 DM_VK_RD_TOUCH	bool		debug	live	gfx_vk_exec.c	no transfer read of the memory a run of rasterizer-discard draws wrote, where the run ends: Xenoblade Chronicles 3's grass then flickers (whole blades black in some frames: the G-buffer's grass cards, depth EQUAL against the pre-pass, meet sway records not yet written)
