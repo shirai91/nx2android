@@ -91,6 +91,9 @@ void vk_pools_sync(VkCommandBuffer cb);
 // ---- submissions (gfx_vk_core.c) ----
 typedef struct vksub vksub_t;
 VkCommandBuffer vk_cmd(void);          // the current submission's main command buffer (recording)
+int vk_pass_open_now(void);           // a render pass is open (recording draws): no buffer copy may be recorded
+void vk_tbuf_copyback(VkCommandBuffer cb);   // the storage buffer textures vk_tbuf_view staged through scratch (DM_VK_X_TBUF_COPY): their bytes back into the pool
+void vk_tbuf_stage_reset(void);        // drop what was staged: no dispatch will be recorded with it
 int vk_readback_ranges(void);
 void vk_readback_unknown(void);   // force full cached-pool merge for this submission
 const void *nvn_sparse_address_pool(uint64_t addr, uint64_t len);   // sparse virtual pool containing a guest address range, or NULL
