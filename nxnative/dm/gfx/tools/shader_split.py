@@ -1645,7 +1645,7 @@ def ps_inputs(code):
     """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
     return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
 
-SINGLE_STAGE = ('#GLSLC@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); and control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs
@@ -1899,6 +1899,41 @@ def nx_shader_sections(data):
     return stage, ctl, code
 
 
+TFXO = b'.tfxo file\0'
+
+def zlib_shaders(d, label):
+    """Shaders in the zlib streams of main, whatever holds them: every stream is found by its zlib header (0x78 and a second byte that makes the u16 a multiple of 31) and inflated whole,
+    and a stream with the NVN control magic in it is read as control sections each followed right away by its code area (control +0x20 long, control +0x704 the code's length);
+    a stream with control sections in some other layout (BNSH, GLSLC outputs) goes to scan_blob and glslc_shaders.
+    Pokémon Sword and Shield: a .tfxo effect library, one stream at main+0x1c98ed9 in 1.3.2, 39,541,575 bytes inflated. It starts '.tfxo file', then decimal ASCII fields at 16-byte steps
+    (the library's length, the index's length, the count of shaders: 3155), 'hlsl', and a text index of techniques and their stages ('TexUtil_NVN_NX\\n3152\\ntech_…,vs_2D_Tex…'), then the
+    shaders. The game hands them to NVN itself at run time, so no file of the RomFS holds them: before this reader the app captured each one on the device (gfx_vk_shader.c vk_shader_missing).
+    All 67 shaders captured on the device in Postwick and the first routes are in Sword's library, control section and code area alike. Labels: #TFXO@ for a .tfxo library, #ZLIB@ otherwise"""
+    out = []; end = 0; mv = memoryview(d)   # a slice of the bytes would copy all of main once per candidate (Crash Team Racing: 26,394 candidates, 80 MB main)
+    for m in re.finditer(rb'\x78[\x01\x5e\x9c\xda]', d):
+        o = m.start()
+        if o < end or (d[o] << 8 | d[o + 1]) % 31: continue
+        z = zlib.decompressobj()
+        try: x = z.decompress(mv[o:o + 4096]); x += b'' if z.eof else z.decompress(mv[o + 4096:])   # the first 4 KB alone: zlib copies its whole input, and most candidates fail in a few bytes
+        except zlib.error: continue
+        if not z.eof or CTL_MAGIC not in x: continue
+        end = len(d) - len(z.unused_data)   # a stream's own bytes hold no other stream
+        tag = 'TFXO' if x.startswith(TFXO) else 'ZLIB'; got = []; bad = []
+        for c in re.finditer(re.escape(CTL_MAGIC), x):
+            a = c.start(); nctl = struct.unpack_from('<I', x, a + 0x20)[0] if a + 0x708 <= len(x) else 0
+            if not 0x760 <= nctl <= 0x880: continue
+            ctl = x[a:a + nctl]; code = x[a + nctl:a + nctl + struct.unpack_from('<I', x, a + 0x704)[0]]
+            st = glslc_stage(ctl, code); why = check(label, st, ctl, code) if st else 'no stage in the code area header'
+            if why: bad.append((a, why))
+            else: got.append((f'{label}#{tag}@{o:#x}#{a:#x}', st, ctl, code))
+        if not got:   # control sections, but not each followed by its code area
+            n = len(out); lb = f'{label}#{tag}-{o:#x}'; scan_blob(x, lb, out); out += glslc_shaders(x, lb, need=False)   # '-', not '@': not SINGLE_STAGE, a BNSH in it pairs its own
+            if len(out) > n: continue
+        for a, why in bad: red(f'{label} {tag}@{o:#x} @{a:#x}: {why}')
+        if not got: red(f'{label} {tag}@{o:#x}: a zlib stream with NVN control sections, none read')
+        out += got
+    return out
+
 def embedded_nx_shaders(image, label):
     """Read the NXVS, NXFS and NXCS records embedded in Digimon Story Time Stranger's main."""
     found = []
@@ -2108,6 +2143,7 @@ def main():
         found = []; scan_blob(img, main_label, found)
         found += glslc_shaders(img, main_label, need=False)
         found += embedded_nx_shaders(img, main_label)
+        found += zlib_shaders(img, main_label)
         found += raw_shaders(img, main_label, {c for _, _, c, _ in found})
         # GLSLC outputs the game compiles at run time, captured on the Mac (hle_glslc.c): <version dir>/glslc_capture, or DM_GLSLC_CAPTURE. A game needs them when main holds GLSL sources and
         # calls glslcCompile in a module it loads (Fire Emblem: Three Houses; profile_guess.py shader_sources). Captain Toad: Treasure Tracker imports it with agl's GLSL sources, but no module defines it
