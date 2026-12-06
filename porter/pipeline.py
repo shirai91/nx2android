@@ -275,7 +275,7 @@ class Port:
         if o.pipelines:   # the prewarm reads it beside the device's own record (gfx_vk_exec_pipelines.inc prewarm_start): checked here, so a wrong file fails the port, not the boot
             o.pipelines = Path(o.pipelines).expanduser().resolve()
             head = o.pipelines.read_bytes()[:8] if o.pipelines.is_file() else b''
-            if len(head) < 8 or head[:4] not in (b'PPE1', b'PPE2', b'PPE3'): raise BuildError(f'--pipelines: not a pipeline record (vk_pipelines.bin, devtools/pipeline_seed.py): {o.pipelines}')
+            if len(head) < 8 or head[:4] not in (b'PPE1', b'PPE2', b'PPE3', b'PPE4'): raise BuildError(f'--pipelines: not a pipeline record (vk_pipelines.bin, devtools/pipeline_seed.py): {o.pipelines}')
         if o.shared_font:
             o.shared_font = Path(o.shared_font).expanduser().resolve()
             if not o.shared_font.is_file() or o.shared_font.suffix.lower() != '.ttf': raise BuildError(f'--shared-font: not a .ttf font: {o.shared_font}')
