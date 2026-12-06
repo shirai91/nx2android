@@ -839,7 +839,8 @@ static void dispatch(const p_dispatch *d) {
     // tiles it wrote only 0-61. Indirect counts are copied on the GPU into a fresh c0 segment below
     g_dispatch[0] = (uint32_t)d->x; g_dispatch[1] = (uint32_t)d->y; g_dispatch[2] = (uint32_t)d->z;
     VkDescriptorBufferInfo indirect_c0 = {0};
-    uint32_t dofs[96]; VkDescriptorSet set = stage_set(5, cs, dofs, d->ind ? &indirect_c0 : NULL);
+    uint32_t dofs[96]; vk_tbuf_stage_reset();   // the storage buffer textures stage_set stages (DM_VK_X_TBUF_COPY, gfx_vk_tex.c vk_tbuf_view) are copied back below: none of an earlier dispatch's
+    VkDescriptorSet set = stage_set(5, cs, dofs, d->ind ? &indirect_c0 : NULL);
     uint64_t ck[3] = {cs->key, g_num_um, g_num_im};
     pthread_mutex_lock(&g_cpipe_mu); VkPipeline p = nvn_hm_get(&g_cpipes, ck); pthread_mutex_unlock(&g_cpipe_mu);
     if (!p) {
@@ -849,7 +850,7 @@ static void dispatch(const p_dispatch *d) {
         if (had) { if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL); p = had; } else nvn_hm_put(&g_cpipes, ck, p);   // (compute_warm made it meanwhile)
         pthread_mutex_unlock(&g_cpipe_mu);
     }
-    if (p == (void *)1) return;
+    if (p == (void *)1) { vk_tbuf_stage_reset(); return; }   // nothing is dispatched with the staged buffer textures: the pool keeps its bytes
     vk_img_barrier_all(cb);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, (uint32_t)cs->ndyn, dofs);
@@ -866,6 +867,33 @@ static void dispatch(const p_dispatch *d) {
     else vkCmdDispatch(cb, (uint32_t)d->x, (uint32_t)d->y, (uint32_t)d->z);
     vk_pass_ts(1, (uint32_t)d->x, (uint32_t)d->y, PT_DISPATCH, (uint32_t)d->z);
     if (!g_x_nodispbar) vk_img_barrier_all(cb);   // DM_VK_X_NODISPBAR=1 (live, a cost measurement that may draw wrong): no barrier after the dispatch
+    vk_tbuf_copyback(cb);   // DM_VK_X_TBUF_COPY: the storage buffer textures bound through scratch, their written bytes back into the pool
+    // DM_VK_FILLUP=<compute key> (start-up): the dispatch writes two R16F storage images, a small one (image unit 0, which this driver writes) and its 2x sibling
+    // in each dimension (Mario + Rabbids Kingdom Battle f192225f9ed11fdf: 800x450 and 1600x900). On the Adreno 740 the large image's writes do not land: with both
+    // cleared to 0.25 before the dispatch, all 1,440,000 texels of the large one still read 0.25 afterwards and the small one is fully written. Their writes take
+    // the same gathered samples, so a nearest blit of the small image fills the large one with what it should hold; without it the depth of field blurs the whole scene
+    { static uint64_t fk; static int fu_done; if (!fu_done) { fu_done = 1; const char *fu = getenv("DM_VK_FILLUP"); fk = fu ? strtoull(fu, NULL, 16) : 0; }
+      if (fk && cs->key == fk) {
+        vkimg_t *pair[4]; int npair = 0;
+        for (int r = 0; r < 32 && npair < 4; r++) {
+            uint64_t hh = S.img[5][r]; int tid = hh ? (int)(hh & 0xfffff) : 0; if (!tid) continue;
+            const view_t *vv; const tex_t *tt; vkimg_t *eim = vk_tex_by_id(tid, &vv, &tt) ? vk_tex(tt) : NULL;
+            if (eim && eim->fmt == VK_FORMAT_R16_SFLOAT) pair[npair++] = eim;
+        }
+        if (npair >= 2) {
+            vkimg_t *s = pair[0], *dg = pair[1]; if (s->w > dg->w) { vkimg_t *tp = s; s = dg; dg = tp; }   // the small image fills the large one
+            VkImageMemoryBarrier bb[2] = {
+                {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                 VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, s->img, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
+                {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                 VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, dg->img, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}}};
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 2, bb);
+            VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)s->w, (int32_t)s->h, 1}},
+                              {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)dg->w, (int32_t)dg->h, 1}}};
+            vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, dg->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
+            static int nf; if (nf++ < 4) VKLOG("fill-up after compute %016llx: nearest blit %ux%u -> %ux%u", (unsigned long long)cs->key, s->w, s->h, dg->w, dg->h);
+        }
+      } }
     if (crumbs_on()) { crumb_t *c = crumb_cur(); if (c->n < 32) { c->k[c->n][0] = 0; c->k[c->n][1] = 0; c->k[c->n][2] = cs->key; c->n++; } crumb_mark(1); }
     if (g_x_tracepass == -2 || mdi_log_now()) {   // (DM_VK_TRACE_PASS=-2 lists the dispatches too, with their storage buffers: the addresses for a DM_CTL memdump)
         char sb[512]; int o = 0; for (int r = 0; r < 16 && o < (int)sizeof sb - 40; r++) if (S.ssbo[5][r].addr) o += snprintf(sb + o, sizeof sb - (size_t)o, " s%d %#llx+%#llx", r, (unsigned long long)S.ssbo[5][r].addr, (unsigned long long)S.ssbo[5][r].size);

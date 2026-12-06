@@ -377,21 +377,49 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!mir && s == d && sf->vk == df->vk && !memcmp(&ss, &ds, sizeof ss) && k.sr.xoffset == k.dr.xoffset && k.sr.yoffset == k.dr.yoffset && k.sr.width == k.dr.width && k.sr.height == k.dr.height && k.sr.zoffset == k.dr.zoffset) {
         vk_img_barrier_all(cb); return; }   // a copy of a region onto itself (two textures over the same storage): nothing to do, and Vulkan forbids overlapping copies
     if (c->flags & DM_COPY_RESOLVE) {
-        VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {(uint32_t)c->sr.width, (uint32_t)c->sr.height, 1}};
-        if (s->fmt == d->fmt) vkCmdResolveImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-        else {   // MSAA sRGB is not a family image; its single-sample target can be UNORM.
-            if (s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || s->samples <= 1 || d->samples != 1 ||
-                sf->vk != s->fmt || sf->vk != df->vk ||
-                !((s->fmt == VK_FORMAT_R8G8B8A8_SRGB && d->fmt == VK_FORMAT_R8G8B8A8_UNORM) ||
-                  (s->fmt == VK_FORMAT_B8G8R8A8_SRGB && d->fmt == VK_FORMAT_B8G8R8A8_UNORM))) {
-                VKRED_ONCE(107, "texture resolve between incompatible image formats %d -> %d (texture formats %d -> %d): skipped", s->fmt, d->fmt, sf->vk, df->vk);
-                vk_img_barrier_all(cb); return;
+        // NVN Downsample is a mip generator: the source level (the view's, else 0) is reduced 2x per step into the destination view's levels, each further
+        // one from the level before it, every layer of the view (a cube: all six faces), a 2x2 box filter; only a multisampled source is a resolve. Mario + Rabbids
+        // Kingdom Battle renders its 256x256 B10G11R11 sky cube (6 levels) once and samples it at Lod 100 for the ambient of its deferred lighting: with the
+        // single-sample resolve left to the driver, level 1 came out 3x too bright with the ground at 0 and the levels above it garbage, so shadowed ground had
+        // no ambient (black shadows, the auto-exposure then blew out the lit grass). A linear blit between levels samples exactly between four texels: the box filter
+        static VkImage ls, ld; static int nl; if ((ls != s->img || ld != d->img) && nl < 8) { ls = s->img; ld = d->img; nl++;
+            VKLOG("downsample: %ux%u fmt %d layers %u levels %u level %u -> %ux%u fmt %d layers %u levels %u level %u (%d levels in the view), samples %u", s->w, s->h, s->fmt, s->layers, s->levels, ss.mipLevel,
+                  d->w, d->h, d->fmt, d->layers, d->levels, ds.mipLevel, c->has_dv && c->dv.set_levels ? c->dv.nlevels : 0, s->samples); }
+        if (s->samples > 1 || d->samples > 1) {
+            VkImageResolve r = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {(uint32_t)c->sr.width, (uint32_t)c->sr.height, 1}};
+            if (s->fmt == d->fmt) vkCmdResolveImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            else {   // MSAA sRGB is not a family image; its single-sample target can be UNORM.
+                if (s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || s->samples <= 1 || d->samples != 1 ||
+                    sf->vk != s->fmt || sf->vk != df->vk ||
+                    !((s->fmt == VK_FORMAT_R8G8B8A8_SRGB && d->fmt == VK_FORMAT_R8G8B8A8_UNORM) ||
+                      (s->fmt == VK_FORMAT_B8G8R8A8_SRGB && d->fmt == VK_FORMAT_B8G8R8A8_UNORM))) {
+                    VKRED_ONCE(107, "texture resolve between incompatible image formats %d -> %d (texture formats %d -> %d): skipped", s->fmt, d->fmt, sf->vk, df->vk);
+                    vk_img_barrier_all(cb); return;
+                }
+                VkImage tmp = transfer_image(cb, s->fmt, r.extent.width, r.extent.height); if (!tmp) return;
+                VkImageCopy cp = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, ds, r.dstOffset, r.extent};
+                r.dstSubresource = cp.srcSubresource; r.dstOffset = cp.srcOffset;
+                vkCmdResolveImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, tmp, VK_IMAGE_LAYOUT_GENERAL, 1, &r); vk_img_barrier_all(cb);
+                vkCmdCopyImage(cb, tmp, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
             }
-            VkImage tmp = transfer_image(cb, s->fmt, r.extent.width, r.extent.height); if (!tmp) return;
-            VkImageCopy cp = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, ds, r.dstOffset, r.extent};
-            r.dstSubresource = cp.srcSubresource; r.dstOffset = cp.srcOffset;
-            vkCmdResolveImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, tmp, VK_IMAGE_LAYOUT_GENERAL, 1, &r); vk_img_barrier_all(cb);
-            vkCmdCopyImage(cb, tmp, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
+        } else {   // single-sample images on both sides: the mip chain
+            if (s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || s->d > 1 || d->d > 1 || s->fmt != d->fmt) {
+                VKRED_ONCE(116, "downsample of a depth, 3D or differently formatted texture (%ux%u fmt %d -> %ux%u fmt %d): skipped", s->w, s->h, s->fmt, d->w, d->h, d->fmt); vk_img_barrier_all(cb); return; }
+            uint32_t nly = c->has_dv && c->dv.set_layers && c->dv.nlayers ? c->dv.nlayers : d->layers; if (nly > d->layers - ds.baseArrayLayer) nly = d->layers - ds.baseArrayLayer;
+            uint32_t lv1 = ds.mipLevel + (c->has_dv && c->dv.set_levels && c->dv.nlevels > 1 ? c->dv.nlevels - 1 : 0); if (lv1 >= d->levels) lv1 = d->levels - 1;
+            VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, s->fmt, &fp);
+            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) { VKRED_ONCE(117, "downsample: format %d cannot be blitted", s->fmt); vk_img_barrier_all(cb); return; }
+            VkFilter fl = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            const vkimg_t *si = s; uint32_t slv = ss.mipLevel, sly = ss.baseArrayLayer; VkImage simg = s->img;   // the level read: the source view's, then each level written
+            for (uint32_t lv = ds.mipLevel; lv <= lv1; lv++) {
+                int32_t sww = (int32_t)(si->w >> slv ? si->w >> slv : 1), shh = (int32_t)(si->h >> slv ? si->h >> slv : 1), dww = (int32_t)(d->w >> lv ? d->w >> lv : 1), dhh = (int32_t)(d->h >> lv ? d->h >> lv : 1);
+                for (uint32_t ly = 0; ly < nly; ly++) {
+                    VkImageBlit r = {{VK_IMAGE_ASPECT_COLOR_BIT, slv, sly + ly, 1}, {{0, 0, 0}, {sww, shh, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, lv, ds.baseArrayLayer + ly, 1}, {{0, 0, 0}, {dww, dhh, 1}}};
+                    vkCmdBlitImage(cb, simg, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
+                }
+                if (lv < lv1) vk_img_barrier_all(cb);   // the next level reads this one
+                si = d; slv = lv; sly = ds.baseArrayLayer; simg = d->img;
+            }
         }
     } else if (!mir && c->sr.width == c->dr.width && c->sr.height == c->dr.height && sf->vk == df->vk) {
         VkImageCopy r = {ss, {c->sr.xoffset, c->sr.yoffset, s->layers > 1 ? 0 : c->sr.zoffset}, ds, {c->dr.xoffset, c->dr.yoffset, d->layers > 1 ? 0 : c->dr.zoffset},
