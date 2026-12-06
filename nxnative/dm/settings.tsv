@@ -58,6 +58,7 @@ DM_GUEST_SPAWN_TEST	int		debug	?	hle_guestthread.c
 DM_HLECOUNT	str		debug	start	hle_count.c	count every HLE call and write a TSV (category, name, count) at exit; the `ctl.txt` line `hlecount <file>` writes the counts so far, so two dumps around one action show the calls it made
 DM_IMMERSIVE	bool	1	debug	start	front_android.c	0 = the system bars stay as before (AWINDOW_FLAG_FULLSCREEN hides the status bar only); default hides both, immersive-sticky (an edge swipe shows them until they slide away)
 DM_IMPORTS	str		debug	?	main.c	
+DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (keys and motion apart) the time from each event's kernel time stamp to the input thread (`[perf] input delivery`): batched motion events show up to a vsync
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
@@ -65,6 +66,8 @@ DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the
 DM_LANG	str	en-US	porter	?	hle_oe.c main.m front_android.c	the system language the game sees (en-US, ja, fr, ...); system follows the Android locale at app launch
 DM_LANG_SUPPORTED	str		porter	start	front_android.c	space-separated language codes from the title's control data for DM_LANG=system
 DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with `DM_LAN=1`: every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines
+DM_LAT_PROBE	int	0	debug	live	gfx_vk_present.c	1 = measures input to screen on the frames themselves: a controller press (a key down, a stick or the hat leaving its centre) starts a probe, and one `[perf] input to screen` line gives the 30 frames after it with each one's present call and on-screen time after the event and how much of the picture changed (copies of each frame at 192x108 while on); 2 also writes those copies as `latprobe_*.ppm` in DM_ROOT
+DM_LAT_PROBE_BOX	str		debug	live	gfx_vk_present.c	`x,y,w,h` in the game's frame: `DM_LAT_PROBE` copies only that part (a character or a cursor, so a small change is not lost at 192x108)
 DM_LINK_VTICK	str		debug,ios	?	nvn_mtl.m	
 DM_LOADHASH	str		debug	?	loader.c	
 DM_LOG_FPS	bool	0	debug	start	gfx_vk_present.c	1 = every 600 presents a line on the replay's descriptor caches: memo hits kept and missed by cause, stage sets found by their bindings (rmemo), constant buffer paths and misses, texture views
@@ -261,6 +264,7 @@ DM_TOUCH_LOG	str		debug	?	front_android.c hle_touch.c	DM_TOUCH_LOG=1 also logs e
 DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries hold it
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
+DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background
 DM_VK_BC_DRAW	int	0	profile	start	gfx_vk_tex.c	BC texture stand-in mode for drivers without BC: 0 = off
@@ -312,6 +316,7 @@ DM_VK_OCCLUSION_PRECISE	bool	1	debug	start	gfx_vk_core.c	with `DM_VK_OCCLUSION`:
 DM_VK_ORDER_KEEP	int		debug	?	gfx_vk_exec.c	
 DM_VK_PACE	bool		debug	live	gfx_vk_present.c	present without desired times (`VK_GOOGLE_display_timing`): frames go out at the first vsync after they are latched, as before. On, each frame is timed at the last one's plus the game's period on the display's vsync grid; the log's `[perf] display timing` line counts resyncs (a longer frame where th
 DM_VK_PACE_LOG	bool		debug	live	gfx_vk_present.c	logs the display pacing every 600 frames (`pace log:` the measured lead from a present call to the frame's earliest possible present, the driver's present margin) and each resync with its predicted shortfall
+DM_VK_PACE_PULL	bool	1	debug	live	gfx_vk_present.c	0 = the display cadence only ever moves later, as before; default moves it a vsync earlier (or, with a frame every vsync, leaves one frame out) when a window of frames all had 1.5 vsyncs more lead than they need, so a hitch's lead does not stay (`[perf] display timing` counts both)
 DM_VK_PASSDUMP	bool		debug	live	gfx_vk_exec.c	dump each pass's first colour target and its depth (PPM, NaN counts, depth stretched) for one frame; `=N` waits N−1 presents first. **The dump adds barriers and depth reads, which can hide bugs**
 DM_VK_PASSDUMP_CROP	str		debug	live	gfx_vk_exec.c	Copy only this bounded rectangle of the selected colour image, reducing memory and disk use for temporal numeric probes. Origin is logged; an empty value restores full images.
 DM_VK_PASSDUMP_DEPTH	bool		debug	start	gfx_vk_exec.c	with `DM_VK_PASSDUMP_SIZE`, the size-filtered passes' depth too; every depth dump also writes its raw values as float32 (`<name>.f32` beside the PPM)

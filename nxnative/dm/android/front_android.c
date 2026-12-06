@@ -222,7 +222,27 @@ static void immersive(ANativeActivity *a) {
     if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
     static int said; if (!said++) { if (ok) LOG("[front] system bars hidden, immersive-sticky (DM_IMMERSIVE=0 leaves them)"); else LOG("[RED] [front] the system bars could not be hidden (setSystemUiVisibility failed)"); }
 }
-static void on_window_focus(ANativeActivity *a, int focused) { if (focused) immersive(a); if (atomic_load(&g_running) && !atomic_load(&g_bg)) dm_focus_set(focused ? 1 : 2); }
+// Unbuffered input (issue #147, input lag). The view hierarchy that hands NativeActivity its input queue batches motion events (a stick, the d-pad hat most
+// Android handhelds report, a finger moving on the touch controls) and lets them go only at its next frame (Choreographer's input callback): up to a vsync
+// late, and at a rate the app never draws in, as its picture is a surface of its own. Key presses are never batched. View.requestUnbufferedDispatch(int)
+// (Android 11) on the decor view turns that off for joystick and pointer sources: each motion event comes the moment it is read. Asked when the window
+// has the focus (the decor view attached to its ViewRootImpl, which takes the request from it). DM_UNBUFFERED=0 (env.txt) leaves the batching as it was
+static void unbuffered(ANativeActivity *a) {
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_UNBUFFERED"); on = !(e && *e == '0'); }
+    if (!on || !a || !a->env || !a->clazz || a->sdkVersion < 30) return;
+    JNIEnv *E = a->env; jobject w = NULL, d = NULL; int ok = 0;
+    if ((*E)->PushLocalFrame(E, 8) < 0) { (*E)->ExceptionClear(E); return; }
+    jclass ca = (*E)->GetObjectClass(E, a->clazz); jmethodID gw = ca ? (*E)->GetMethodID(E, ca, "getWindow", "()Landroid/view/Window;") : NULL;
+    if (gw && !(*E)->ExceptionCheck(E)) w = (*E)->CallObjectMethod(E, a->clazz, gw);
+    if (w && !(*E)->ExceptionCheck(E)) { jclass cw = (*E)->GetObjectClass(E, w); jmethodID gd = cw ? (*E)->GetMethodID(E, cw, "getDecorView", "()Landroid/view/View;") : NULL;
+        if (gd && !(*E)->ExceptionCheck(E)) d = (*E)->CallObjectMethod(E, w, gd); }
+    if (d && !(*E)->ExceptionCheck(E)) { jclass cv = (*E)->GetObjectClass(E, d); jmethodID ru = cv ? (*E)->GetMethodID(E, cv, "requestUnbufferedDispatch", "(I)V") : NULL;
+        if (ru && !(*E)->ExceptionCheck(E)) { (*E)->CallVoidMethod(E, d, ru, (jint)(0x10 | 0x2)); ok = !(*E)->ExceptionCheck(E); } }   // InputDevice.SOURCE_CLASS_JOYSTICK | SOURCE_CLASS_POINTER
+    if ((*E)->ExceptionCheck(E)) (*E)->ExceptionClear(E);
+    (*E)->PopLocalFrame(E, NULL);
+    static int said; if (!said++) { if (ok) LOG("[front] unbuffered input dispatch for joystick and pointer events (DM_UNBUFFERED=0 batches them to the view's frames)"); else LOG("[RED] [front] requestUnbufferedDispatch failed: motion events come batched to the view's frames"); }
+}
+static void on_window_focus(ANativeActivity *a, int focused) { if (focused) { immersive(a); unbuffered(a); } if (atomic_load(&g_running) && !atomic_load(&g_bg)) dm_focus_set(focused ? 1 : 2); }
 // A save manager's request, or a RomFS the app cannot read (romfs_readable), asked the app to end (ANativeActivity_onCreate): Activity.finish() when it is resumed, through JNI on the main thread.
 // ANativeActivity_finish, from onCreate or from here, left the activity on the screen (Y700, Android 16), and porter's am start -W waited out its timeout
 static int g_quit;
@@ -259,6 +279,7 @@ static void on_destroy(ANativeActivity *a) { (void)a; dm_perf_gpu_release(); _ex
 
 // ---- input ----
 static AInputQueue *g_queue; static ALooper *g_ilooper;
+static void input_lat_note(AInputEvent *e), lat_probe_note(AInputEvent *e);   // (below on_input)
 // Java's dialog has its own input channel; hand its events to the normal input thread.
 typedef struct ext_touch { const AInputEvent *event; struct ext_touch *next; unsigned epoch; } ext_touch;
 static pthread_mutex_t g_ext_touch_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1355,10 +1376,40 @@ static int on_input(int fd, int events, void *data) {
     (void)fd; (void)events; (void)data;
     AInputEvent *e;
     while (g_queue && AInputQueue_getEvent(g_queue, &e) >= 0) {
+        input_lat_note(e); lat_probe_note(e);
         // no preDispatch: the app shows no soft keyboard (the text entry draws its own), and the IME's pre-dispatch swallowed a keyboard's letter keys
         AInputQueue_finishEvent(g_queue, e, handle_event(e));
     }
     return 1;
+}
+// DM_INPUT_LAT=1 (live, read every 64 events): per 240 controller events, how long each took from the kernel's time stamp to this thread, keys and motion
+// apart (issue #147: Android batches motion events, sticks and the d-pad hat of most handhelds, to the next frame of the view hierarchy unless the window
+// asks for unbuffered dispatch: unbuffered() above)
+static void input_lat_note(AInputEvent *e) {
+    static int on = -1; static unsigned seen; if (on < 0 || seen++ % 64 == 0) { const char *v = getenv("DM_INPUT_LAT"); on = v && atoi(v); }
+    int32_t src = AInputEvent_getSource(e), type = AInputEvent_getType(e);
+    if (!on || !((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK || (src & AINPUT_SOURCE_DPAD) == AINPUT_SOURCE_DPAD)) return;
+    int key = type == AINPUT_EVENT_TYPE_KEY; int64_t et = key ? AKeyEvent_getEventTime(e) : AMotionEvent_getEventTime(e);
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+    enum { N = 240 }; static float d[2][N]; static int n[2]; float ms = et > 0 && now >= et ? (float)(now - et) / 1e6f : 0;
+    d[key][n[key]] = ms;
+    if (++n[key] < N) return;
+    n[key] = 0; float s[N]; memcpy(s, d[key], sizeof s);
+    for (int i = 1; i < N; i++) { float v = s[i]; int j = i - 1; while (j >= 0 && s[j] > v) { s[j + 1] = s[j]; j--; } s[j + 1] = v; }
+    LOG("[perf] input delivery (last %d %s events): event time to the input thread p50 %.1f / p90 %.1f / max %.1f ms", N, key ? "key" : "motion", s[N / 2], s[N * 9 / 10], s[N - 1]);
+}
+// DM_LAT_PROBE (gfx_vk_present.c lp_take): a controller press starts a probe of input to screen, at the event's own time stamp: a key going down, or a stick or
+// the hat leaving its centre
+void dm_lat_probe_input(int64_t event_ns) __attribute__((weak));
+static void lat_probe_note(AInputEvent *e) {
+    if (!dm_lat_probe_input) return;
+    int32_t src = AInputEvent_getSource(e);
+    if (!((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK || (src & AINPUT_SOURCE_DPAD) == AINPUT_SOURCE_DPAD)) return;
+    if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) { if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN && !AKeyEvent_getRepeatCount(e)) dm_lat_probe_input(AKeyEvent_getEventTime(e)); return; }
+    if (AInputEvent_getType(e) != AINPUT_EVENT_TYPE_MOTION) return;
+    static int out; float m = 0; static const int32_t ax[] = {AMOTION_EVENT_AXIS_X, AMOTION_EVENT_AXIS_Y, AMOTION_EVENT_AXIS_HAT_X, AMOTION_EVENT_AXIS_HAT_Y};
+    for (int i = 0; i < 4; i++) { float v = fabsf(AMotionEvent_getAxisValue(e, ax[i], 0)); if (v > m) m = v; }
+    if (!out && m > 0.5f) { out = 1; dm_lat_probe_input(AMotionEvent_getEventTime(e)); } else if (out && m < 0.25f) out = 0;
 }
 static void ext_touch_drain(void) {
     pthread_mutex_lock(&g_ext_touch_mu);
