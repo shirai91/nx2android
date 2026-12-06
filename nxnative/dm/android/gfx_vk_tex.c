@@ -612,10 +612,21 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     if (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) return 0;
     // A BC format decoded on the CPU (f->dec != 0, f->compressed == 0) is still block-compressed in guest memory.
     int guest_comp = f->compressed || f->dec;
+    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
+    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
+    // final colour pass consequently erased an otherwise correct title image.
+    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
+    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     // COMPRESSIBLE leaves out what the GPU may render into, which a block-compressed format never is: there the flag says nothing about who wrote the storage. With the
     // profile's tex_cpu_uncached it does not leave such a texture out: Cardfight!! Vanguard Dear Days 2 sets the flag on every texture and copies its BC7 font arrays
     // (1024x1024, 4 to 18 layers) into CPU-uncached pools with no flush; left out, they were images of zeros and no text was drawn anywhere
-    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
+    // SPARSE on a physical pool (virtual ones returned above) maps nothing: the storage is the pool's bytes in the ordinary layout. Refunct (UE4.20) sets it on its
+    // 256x16 B8G8R8A8 grading strip and on its block-compressed 2D tables; excluded, the GPU sampled a black strip (the 32³ colour-grading LUT baked from it was black,
+    // and so was the whole screen over a correct scene) and the compressed tables came out as flat colours. Its profile's tex_sparse_upload row, with
+    // DM_NVN_CPU_TEX2D_FIRST_USE, uploads a SPARSE 2D table like any other, compressed or not (a block-compressed one's guest storage is uploaded as it is). Its own
+    // row: Rune Factory 5 and both NieR:Automata profiles set the 2D switch and leave this row off, so their textures do not change
+    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
+                      (t->d.target == NVN_TEXTURE_TARGET_2D && tex2d && DM_GAME_TEX_SPARSE_UPLOAD ? 0 : NVN_TEXTURE_FLAGS_SPARSE))) return 0;
     int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0;
     int initial_only = 0;
     // IMAGE (a render target or storage image) does not exclude a compressed texture: BC and ASTC are neither, so its bytes at first use are the CPU's.
@@ -628,11 +639,6 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
         if (!enabled) return 0;
         initial_only = 1;
     }
-    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
-    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
-    // final colour pass consequently erased an otherwise correct title image.
-    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
-    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     if (!guest_comp && t->d.target != 2 &&
         ((!initial_only && (!tex2d || no_cpu)) || f->depth || f->stencil ||
          (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) || cpu_storage_gpu_written(t))) return 0;
