@@ -9,6 +9,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <mach/mach_time.h>
+#include <errno.h>
 #include <sched.h>
 
 // Order of page state and mprotect: the side changing protection first sets the state to BUSY and sets the final state only after mprotect has landed; other threads wait when they see BUSY.
@@ -333,6 +334,24 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     size_t np = (end - base) >> g_shift;
     _Atomic uint8_t *state = r->state;
     _Atomic uint64_t *gen = r->gen;
+    // Reused slot: the old registration may have left pages read-only (a protection whose mprotect landed around its
+    // retirement; tests/t_dirty_reuse.c stages it). Restore writable over the intersection of the two page spans before
+    // the new registration makes pages visible, and only then adopt the new states. If the restore fails the pool is not
+    // tracked (textures over it count as dirty and re-upload: slow but correct), never "NONE while read-only".
+    int restore = 0; uintptr_t rlo = 0, rhi = 0;
+    if (slot < n && r->cap) {   // only a slot that held a registration before can carry a stale protection
+        uintptr_t ob = r->base, oe = r->end; size_t onp = (oe - ob) >> g_shift;
+        for (size_t i = 0; i < onp; i++) if (atomic_load(&r->state[i]) != PG_NONE) { restore = 1; break; }
+        if (restore) { rlo = ob > base ? ob : base; rhi = oe < end ? oe : end; if (rlo >= rhi) restore = 0; }
+    }
+    if (restore) {
+        if (mp(rlo, rhi - rlo, PROT_READ | PROT_WRITE)) {   // explicit failure: do not register a pool we cannot track safely
+            atomic_fetch_sub(&g_live, 1);
+            pthread_mutex_unlock(&g_slot_mu);
+            LOG("[RED] dirty-page tracking: cannot restore writable at %p +%#zx for pool %p (errno %d): pool not tracked", (void *)rlo, (size_t)(rhi - rlo), (void *)mem, errno);
+            return;
+        }
+    }
     if (r->cap < np) {
         state = calloc(np, 1); gen = calloc(np, sizeof *gen); r->span = calloc(np, sizeof *r->span);
         if (!state || !gen || !r->span) die("dirty-page table allocation failed (%zu pages)", np);
@@ -365,14 +384,29 @@ void nvn_dirty_protect(const void *addr, size_t len) {
     range_t *r = len ? find_span((uintptr_t)addr, len) : NULL;
     if (!r) return;
     uintptr_t a = (uintptr_t)addr, p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
+    uint64_t pid = r->id; uintptr_t pbase = r->base; int took_any = 0;   // validation against retire/reuse after mprotect
     // Consecutive pages are merged into one mprotect (per-page calls reach thousands per frame on the first upload of large textures; character select page startup frame 5: 4888 calls).
     // Pages already PROT / BUSY break the consecutive run: do not protect again, and do not touch pages another thread is changing
     uintptr_t run = 0; int open = 0;
     for (uintptr_t i = p; i <= q + 1; i++) {
         uint8_t st = PG_NONE;
         int took = i <= q && atomic_compare_exchange_strong(&r->state[i], &st, PG_BUSY);
+        if (took) took_any = 1;
         if (took && !open) { run = i; open = 1; }
         if (!took && open) { atomic_fetch_add(&r->nmp, 1); mp(r->base + (run << g_shift), (i - run) << g_shift, PROT_READ); for (uintptr_t k = run; k < i; k++) { atomic_store(&r->span[k], (uint32_t)p + 1); atomic_store(&r->state[k], PG_PROT); } open = 0; }
+    }
+    // A retire (or a reuse of this slot by the next pool) may have landed between find_span and mprotect: this
+    // protection then leaves read-only pages with no live range to let a write through (si_code=SEGV_ACCERR).
+    // Undo it: the guest owns this memory and it must obey the tracker's "NONE = writable" invariant. The state is
+    // only rewritten while the pages still carry this call's span tag (a page the next registration protected
+    // meanwhile has its own tag and is left alone).
+    if (took_any && (!atomic_load_explicit(&r->live, memory_order_acquire) || r->id != pid)) {
+        uintptr_t ra = pbase + (p << g_shift), rn = (q - p + 1) << g_shift;
+        if (mp(ra, rn, PROT_READ | PROT_WRITE)) {
+            static int said; if (!said++) LOG("[RED] dirty-page tracking: stale protection at %p +%#zx could not be rolled back (errno %d)", (void *)ra, (size_t)rn, errno);
+        } else {
+            for (uintptr_t i = p; i <= q; i++) if (atomic_load(&r->span[i]) == (uint32_t)p + 1) { atomic_store(&r->state[i], PG_NONE); atomic_store(&r->span[i], 0); }
+        }
     }
 }
 uint64_t nvn_dirty_now(void) { return atomic_load(&g_now); }

@@ -25,6 +25,8 @@ t_dirty_slots: t_dirty_slots.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_
 	clang $(CFLAGS) -o $@ t_dirty_slots.c ../../host/crash.c ../nvn/nvn_dirty.c
 t_dirty_race: t_dirty_race.c ../nvn/nvn_dirty.c ../../host/crash.c ../nvn/nvn_dirty.h
 	clang $(CFLAGS) -o $@ t_dirty_race.c ../../host/crash.c
+t_dirty_reuse: t_dirty_reuse.c ../nvn/nvn_dirty.c ../nvn/nvn_dirty.h
+	clang $(CFLAGS) -o $@ t_dirty_reuse.c   # the test stubs the host hooks itself, so crash.c is not linked
 t_dirty_defrag: t_dirty_defrag.c ../nvn/nvn_dirty.c ../nvn/nvn_dirty.h
 	clang $(CFLAGS) -o $@ t_dirty_defrag.c
 t_builtin: t_builtin.m ../nvn/nvn_builtin.h
