@@ -187,6 +187,7 @@ DM_PAD_XBOX	bool		debug	start	front_android.c	a physical controller's face butto
 DM_PIN_REPLAY	str	0	profile	?	perf_android.c	pin the replay thread to fast cores: 0 = no, "prime" = the fastest core, "need" = the fastest core only while the replay is slow, other values = the big cores
 DM_PREEMPT	int		debug	?	hle_thread.c	
 DM_PRELOAD	str		debug	?	main.c	Exercise the early-start path on Mac (on iOS it is called from the App's main())
+DM_PRESENT_ASPECT	str		porter	start	gfx_vk_present.c	the picture's aspect, W:H, when a mod makes the game draw a wider scene into its 16:9 frame (porter --aspect); unset: the frame's own. The pause menu's Display Fit and Fill keep it, Stretch fills the window
 DM_PRESENT_FIFO	str		debug,ios	?	nvn_mtl.m	
 DM_PRESENT_HZ	int		debug	?	hle_nvn.c	
 DM_PRESENT_INTERVAL	str		porter	?	hle_nvn.c	"display" = presents follow the display's rate; else the game's interval. Default: the profile (present_interval)
@@ -212,7 +213,7 @@ DM_QOS_MAP	bool		debug	?	hle_thread.c
 DM_RENDER_SCALE	float		profile	live	hle_nvn.c loader.c	games with a render-scale stub (Tears of the Kingdom, Breath of the Wild): the 3D views at that fraction of the game's size; 1.0 gives the game's own dynamic resolution back
 DM_RES_CHECK	str		debug,ios	?	nvn_mtl.m	
 DM_ROMFS	str		porter	?	front_android.c	a RomFS folder outside the app's files folder (porter install --romfs-at)
-DM_ROMFS_OVERLAY	str		debug	?	hle_fs.c	
+DM_ROMFS_OVERLAY	str		porter	start	hle_fs.c	folders read before the game's RomFS, ':'-separated, the first that has a file wins: the player's RomFS mods (porter --mod, the data pack's RomFSmods/<n>)
 DM_ROMFS_ZSTD	bool	0	porter	?	hle_fs.c	1 = the RomFS holds zstd-packed files (porter writes it for a packed RomFS)
 DM_ROOT	str		app	?	gfx_vk_exec.c gfx_vk_pipeline_cache.inc gfx_vk_present.c …	the app's files folder (the Android front end sets it)
 DM_RT	str		debug	?	hle_nvn.c	

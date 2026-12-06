@@ -48,6 +48,34 @@ static inline int ov_band(float W, float H, float *y0, float *bh) {   // the ban
 static inline int ov_layout_for_size(int width, int height) {
     float y0, bh, h = (float)height; if (ov_band((float)width, h, &y0, &bh)) h = bh;
     return h > 0 && (float)width / h >= OV_PHONE_ASPECT; }
+// Display (the pause menu's Game tab, settings.txt display=; issue #750): how the game's picture takes its area, the window (or the part above the gamepad's band):
+// Fit, the default, shows all of it at its aspect with black bars; Fill covers the area at its aspect and cuts what runs past; Stretch covers the area, the picture
+// pulled to the area's shape. The aspect is the frame's own, or DM_PRESENT_ASPECT's when a mod makes the game draw a wider scene into its 16:9 frame (porter --aspect)
+enum { OV_FIT, OV_FILL, OV_STRETCH, OV_DISPLAY_N };
+int dm_overlay_display(void);   // front_android.c: OV_FIT, OV_FILL or OV_STRETCH
+// The picture's place for a source rectangle cw x ch at aspect ar (0: cw / ch) in an aw x ah area: pic the whole picture (x, y, w, h; Fill's runs past the area),
+// dst its part inside the area, src the part of the source rectangle (from its top left, as shown) that dst shows. Fit's sizes truncate as the present pass always did
+static inline void ov_fit(int mode, double ar, int cw, int ch, int aw, int ah, int pic[4], int dst[4], int src[4]) {
+    if (cw < 1) cw = 1;
+    if (ch < 1) ch = 1;
+    double pw = ar > 0 ? ch * ar : cw, sx, sy;   // pw: the picture's width at the frame's height
+    if (mode == OV_STRETCH) { sx = (double)aw / cw; sy = (double)ah / ch; }
+    else { double s = mode == OV_FILL ? fmax(aw / pw, (double)ah / ch) : fmin(aw / pw, (double)ah / ch); sx = ar > 0 ? s * pw / cw : s; sy = s; }   // (s itself without an aspect: no rounding moves Fit)
+    int fw = (int)(cw * sx), fh = (int)(ch * sy);
+    if (fw < 1) fw = 1;
+    if (fh < 1) fh = 1;
+    int fx = (aw - fw) / 2, fy = (ah - fh) / 2;
+    int x0 = fx < 0 ? 0 : fx, y0 = fy < 0 ? 0 : fy, x1 = fx + fw > aw ? aw : fx + fw, y1 = fy + fh > ah ? ah : fy + fh;
+    int s0 = (int)lround((double)(x0 - fx) * cw / fw), s1 = (int)lround((double)(x1 - fx) * cw / fw);
+    int t0 = (int)lround((double)(y0 - fy) * ch / fh), t1 = (int)lround((double)(y1 - fy) * ch / fh);
+    if (s0 > cw - 1) s0 = cw - 1;
+    if (t0 > ch - 1) t0 = ch - 1;
+    if (s1 <= s0) s1 = s0 + 1;
+    if (t1 <= t0) t1 = t0 + 1;
+    pic[0] = fx; pic[1] = fy; pic[2] = fw; pic[3] = fh;
+    dst[0] = x0; dst[1] = y0; dst[2] = x1 > x0 ? x1 - x0 : 1; dst[3] = y1 > y0 ? y1 - y0 : 1;
+    src[0] = s0; src[1] = t0; src[2] = s1 - s0; src[3] = t1 - t0;
+}
 int dm_overlay_layout(void);   // front_android.c: 0 the tablet's, 1 the phone's
 #define OV_CTLS (OV_LAYOUTS[dm_overlay_layout()])
 #define OV_KNOB 0.42f        // a stick's knob radius, of the stick's (the theme-less drawing)
@@ -234,8 +262,8 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_RESUME, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
-            // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone);
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RESUME, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
+            // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
             // OVM_ROW_*: the counter's rows on or off; OVM_POS .. OVM_SIZE: its corner, colour, outline and size, one value on with each press (fpso_step below);
             // OVM_EDIT: the layout editor; OVM_MODE: handheld (performance) or docked (resolution); OVM_EXPORT, OVM_IMPORT: the save manager (saves_android.c);
             // OVM_SR: Super resolution (the present pass upscales the game's picture into a larger window); OVM_SHARP: its Sharpness slider (0 to 100 percent by 25);
@@ -244,7 +272,7 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
 #define OVM_TABS 4   // (a power of two: ov_menu_item masks the tab)
 #define OVM_PER_TAB 8   // (a tab's rows: as many for every tab, the panel keeps its size; Audio output sits with the gamepad's settings)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {{OVM_OVERLAY, OVM_TOUCH, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO},
-                                                         {OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, -1},
+                                                         {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE},
                                                          {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1},
                                                          {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1}};
 static const char *const OVM_TAB_NAMES_EN[OVM_TABS] = {"Gamepad", "Game", "Counter", "Style"};
