@@ -73,3 +73,6 @@ class TextureTransfers(unittest.TestCase):
 
     def test_temporary_allocation_failures_skip_transfers(self):
         self.check_case('memory_failure')
+
+    def test_depth_stencil_copies_retain_logical_aspects(self):
+        self.check_case('depth_stencil')
