@@ -19,6 +19,7 @@ from gui.runner import Porter, call_json
 
 LANGUAGES = [('', 'English (default)'), ('ja', 'Japanese'), ('fr', 'French'), ('de', 'German'), ('it', 'Italian'), ('es', 'Spanish'), ('nl', 'Dutch'), ('pt', 'Portuguese'),
              ('ru', 'Russian'), ('ko', 'Korean'), ('zh-Hans', 'Chinese (Simplified)'), ('zh-Hant', 'Chinese (Traditional)')]
+MOD_SEP = ' | '   # between the Mods field's paths (a path may hold ';' or ':')
 STATUS_COLOUR = {'playable': '#2e7d32', 'wip': '#ef6c00', 'boots': '#ef6c00', 'experimental': '#ef6c00', 'ios only': '#757575'}
 
 
@@ -116,6 +117,15 @@ class PortTab(QWidget):
         self.shared_font = QLineEdit(); self.shared_font.setPlaceholderText('the device\'s Roboto')   # porter port --shared-font
         self.shared_font.setToolTip('A TrueType font (.ttf) to pack as the system font the game asks for.\n'
                                     'One with CJK characters shows the Chinese and Korean text of a game that draws it with the system font.')
+        self.mods = QLineEdit(); self.mods.setPlaceholderText('none')   # porter port --mod, once per mod (MOD_SEP between them here)
+        self.mods.setToolTip('Your own mods to build in, separated by "' + MOD_SEP.strip() + '": a folder or .zip as emulators read them\n'
+                             '(exefs/<build ID>.ips or .pchtxt code patches, a romfs folder; Atmosphère\'s atmosphere/ layout too) or one .ips / .pchtxt file.\n'
+                             'Code patches need a port again to change; a file two mods change comes from the first.\n'
+                             'A .zip that holds several mods: add "::<folder>" after it to pick one.')
+        self.aspect = QComboBox(); self.aspect.setEditable(True); self.aspect.setMaximumWidth(160)   # porter port --aspect
+        for text, value in (('the game\'s own', ''), ('21:9', '21:9'), ('32:9', '32:9')): self.aspect.addItem(text, value)
+        aspect = with_info(self.aspect, 'The picture\'s aspect for a mod that makes the game draw a wider scene into its 16:9 frame (an ultrawide mod: 21:9).\n'
+                                        'The pause menu\'s Display Fit and Fill keep it; Stretch fills the screen. Type W:H for another.')
         self.mt_replay = QCheckBox('Multithread replay: record the game\'s Vulkan commands on a thread of their own (faster in busy scenes; port again to turn it off)')   # porter port --mt-replay
         self.debug = QCheckBox('Development build (debuggable, debug information, DM_CTL key presses)')
         self.experimental = QCheckBox('Experimental: try a game that is not ported to Android yet (it may not start)')
@@ -136,6 +146,7 @@ class PortTab(QWidget):
         f.addRow('Package', self.package); f.addRow('versionCode offset', self.vercode); f.addRow('Extra address space', headroom)
         f.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
         f.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
+        f.addRow('Mods', path_row(self.mods, self.pick_mod_file, self.pick_mod_folder, 'Folder…')); f.addRow('Picture aspect', aspect)
         f.addRow('', self.fps60); f.addRow('', self.touch); f.addRow('', self.no_menu_button); f.addRow('', self.mt_replay); f.addRow('', self.debug); f.addRow('', self.experimental)
         scroll = FitScroll(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setMinimumHeight(120); scroll.setWidget(inner); scroll.fit()   # the options scroll only when the window is too short for them, so the tab fits a 1080p screen
@@ -182,6 +193,15 @@ class PortTab(QWidget):
     def pick_shared_font(self):
         p = QFileDialog.getOpenFileName(self, 'System font', self.shared_font.text() or str(Path.home()), 'TrueType font (*.ttf)')[0]
         if p: self.shared_font.setText(p)
+
+    def add_mod(self, p):
+        if p: self.mods.setText(MOD_SEP.join(filter(None, [self.mods.text().strip(), p])))
+
+    def pick_mod_file(self):
+        self.add_mod(QFileDialog.getOpenFileName(self, 'Mod', str(Path.home()), 'Mods (*.zip *.ips *.pchtxt)')[0])
+
+    def pick_mod_folder(self):
+        self.add_mod(QFileDialog.getExistingDirectory(self, 'Mod folder', str(Path.home())))
 
     def pick_out(self):
         d = QFileDialog.getExistingDirectory(self, 'Output folder', self.out.text() or self.folder.text() or str(Path.home()))
@@ -255,6 +275,9 @@ class PortTab(QWidget):
         if self.mt_replay.isChecked(): args.append('--mt-replay')
         if self.driver.text().strip(): args += ['--vulkan-driver', self.driver.text().strip()]
         if self.shared_font.text().strip(): args += ['--shared-font', self.shared_font.text().strip()]
+        for m in filter(None, (x.strip() for x in self.mods.text().split(MOD_SEP.strip()))): args += ['--mod', m]
+        aspect = self.aspect.currentData() if self.aspect.currentText() == self.aspect.itemText(self.aspect.currentIndex()) else self.aspect.currentText().strip()
+        if aspect: args += ['--aspect', aspect]
         if self.debug.isChecked(): args.append('--debug')
         if self.experimental.isChecked() and not self.info.get('supported'): args.append('--experimental')
         self.run(args)

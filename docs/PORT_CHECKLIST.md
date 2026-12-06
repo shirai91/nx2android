@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**94 / 139 ported**
+**95 / 139 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -17,7 +17,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Animal Crossing: New Horizons · `01006F8002326000`
 - [ ] ANIMAL WELL · `010020D01AD24000` · profile here
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
-- [ ] ASTRAL CHAIN · `01007300020FA000` · upstream profile · 60 fps target with 1.0.1
+- [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
 - [x] ASTRONEER · `0100E63013E60000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · experimental

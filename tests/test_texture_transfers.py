@@ -47,6 +47,9 @@ class TextureTransfers(unittest.TestCase):
         p = subprocess.run([str(self.program), name], capture_output=True, text=True, timeout=15)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_transfer_images_are_kept(self):
+        self.check_case('keep')
+
     def test_raw_copy_between_srgb_backings(self):
         self.check_case('copy')
 
