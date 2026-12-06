@@ -1010,9 +1010,11 @@ class Port:
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         def input_key():
-            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py')] + nsp.tool_files(NXNATIVE)),
+            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py', 'spv_inline.py')] + nsp.tool_files(NXNATIVE)),
                                    ('files', nsp.profile_files(self.g)), xkey, product_cache.inventory(Path(xlate).parent),
-                                   ('files', sorted(cap.glob('*.bin'))))
+                                   ('files', sorted(cap.glob('*.bin'))),
+                                   # Inlining rewrites modules of the published bundle: a toggle must not reuse the old one.
+                                   ('inline_helpers', self.g.get('android_shader_inline_helpers', '0')))
         key = input_key()
         published_report = Path(str(self.dmsv) + '.report.json')
         if (note := product_cache.reused(kf, key, self.dmsv, companions=(published_report,))) is not None:
@@ -1037,6 +1039,19 @@ class Port:
         if not complete:
             note += f', {expected - count:,} failed (see shaders.dmsv.report.json)'
             say('[RED] ' + note)
+        # Qualcomm's compiler crashes (libllvm-qgl, addr 0x48) on compute modules whose subgroup operations sit in
+        # called helpers (Adreno 735/740: 55 of ROTK's 202 compute modules). The same three SPIRV-Tools passes as the
+        # D2R port move them into the entry point and the module compiles. Opt-in per profile: the transform is
+        # semantics-preserving but limited to the GPUs whose compiler needs it (games/<id>/game.tsv).
+        if self.g.get('android_shader_inline_helpers', '0') not in ('', '0'):
+            opt = os.environ.get('SPIRV_OPT') or shutil.which('spirv-opt')
+            if not opt:
+                raise BuildError('android_shader_inline_helpers is set but spirv-opt was not found (install SPIRV-Tools or set SPIRV_OPT)')
+            def inline_line(s):
+                if s.startswith('[inline]') or s.startswith('[RED]'): say(s)
+            nsp.run([PY, DM / 'android/tools/spv_inline.py', tmp, '--spirv-opt', opt, '--jobs', str(self.o.jobs)],
+                    self.logs / 'android_shaders_inline.log', env=self.env, on_line=inline_line)
+            note += ', helper subgroup ops inlined'
         nsp.swap_in(tmp, self.dmsv)
         report.replace(published_report)
         product_cache.stamp(kf, key, self.dmsv, note, complete=complete, companions=(published_report,))
