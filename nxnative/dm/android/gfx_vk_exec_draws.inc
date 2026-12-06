@@ -338,6 +338,12 @@ static int prepare_draw(int prim, int indexed) {
     #define SRC1F(x) ((x) >= 0x10 && (x) <= 0x13)
     k.dual = (k.blend_en & 1) && S.sh[1] && !k.raster_discard && (SRC1F(k.bl[0].src) || SRC1F(k.bl[0].dst) || SRC1F(k.bl[0].srca) || SRC1F(k.bl[0].dsta));
     #undef SRC1F
+    // NVN's alpha test (nvnColorStateSetAlphaTest, nvnCommandBufferSetAlphaRef) discards fragments whose output-0 alpha fails the comparison; Vulkan has none, so the
+    // pipeline takes the fragment shader's alpha-test variant (gfx_vk_shader.c spv_alpha_test). Game profiles turn it on: Astral Chain's motorcycle-chase blood
+    // (fragment shader 43e890bdd1ef464b) writes alpha 0 or 1 and relies on the test, without it the alpha-0 pixels drew as long black streaks
+    { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_ALPHA_TEST"); on = e && atoi(e) != 0; }
+      uint32_t f = S.color.alpha_func; float r = S.aref;
+      if (on && S.sh[1] && !k.raster_discard && f >= 1 && f <= 7) { k.atest = f; memcpy(&k.aref, &r, 4); } }
     k.clip_neg1 = !g_depth_zero;
     // layout and pipeline
     VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;

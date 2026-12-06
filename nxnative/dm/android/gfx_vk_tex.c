@@ -801,6 +801,12 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
         }
         type = want;
     }
+    // DM_VK_CUBE_ATT_1LAYER (start-up, set by a game profile): a cube render target is drawn through a one-layer view of its first face instead of all six layers.
+    // Astral Chain's reflection pass binds 6-layer cube colour and depth targets but its vertex shaders write no Layer, so only face 0 is drawn; the layered
+    // framebuffer ended in a CCU write page fault and VK_ERROR_DEVICE_LOST on turnip (Odin 2, 2026-12-01)
+    if (as_attachment && nly > 1 && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {
+        static int one = -1; if (one < 0) { const char *e = getenv("DM_VK_CUBE_ATT_1LAYER"); one = e && atoi(e) != 0; }
+        if (one) nly = 1; }
     if (as_attachment) { type = im->layers > 1 && nly > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : (im->vtype == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D); nlv = 1; }
     if (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_1D || type == VK_IMAGE_VIEW_TYPE_3D) nly = 1;
     VkImageAspectFlags aspect = im->aspect;
