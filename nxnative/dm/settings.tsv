@@ -58,6 +58,7 @@ DM_GUEST_SPAWN_TEST	int		debug	?	hle_guestthread.c
 DM_HLECOUNT	str		debug	start	hle_count.c	count every HLE call and write a TSV (category, name, count) at exit; the `ctl.txt` line `hlecount <file>` writes the counts so far, so two dumps around one action show the calls it made
 DM_IMMERSIVE	bool	1	debug	start	front_android.c	0 = the system bars stay as before (AWINDOW_FLAG_FULLSCREEN hides the status bar only); default hides both, immersive-sticky (an edge swipe shows them until they slide away)
 DM_IMPORTS	str		debug	?	main.c	
+DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (keys and motion apart) the time from each event's kernel time stamp to the input thread (`[perf] input delivery`): batched motion events show up to a vsync
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
@@ -65,6 +66,8 @@ DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the
 DM_LANG	str	en-US	porter	?	hle_oe.c main.m front_android.c	the system language the game sees (en-US, ja, fr, ...); system follows the Android locale at app launch
 DM_LANG_SUPPORTED	str		porter	start	front_android.c	space-separated language codes from the title's control data for DM_LANG=system
 DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with `DM_LAN=1`: every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines
+DM_LAT_PROBE	int	0	debug	live	gfx_vk_present.c	1 = measures input to screen on the frames themselves: a controller press (a key down, a stick or the hat leaving its centre) starts a probe, and one `[perf] input to screen` line gives the 30 frames after it with each one's present call and on-screen time after the event and how much of the picture changed (copies of each frame at 192x108 while on); 2 also writes those copies as `latprobe_*.ppm` in DM_ROOT
+DM_LAT_PROBE_BOX	str		debug	live	gfx_vk_present.c	`x,y,w,h` in the game's frame: `DM_LAT_PROBE` copies only that part (a character or a cursor, so a small change is not lost at 192x108)
 DM_LINK_VTICK	str		debug,ios	?	nvn_mtl.m	
 DM_LOADHASH	str		debug	?	loader.c	
 DM_LOG_FPS	bool	0	debug	start	gfx_vk_present.c	1 = every 600 presents a line on the replay's descriptor caches: memo hits kept and missed by cause, stage sets found by their bindings (rmemo), constant buffer paths and misses, texture views
@@ -187,6 +190,7 @@ DM_PAD_XBOX	bool		debug	start	front_android.c	a physical controller's face butto
 DM_PIN_REPLAY	str	0	profile	?	perf_android.c	pin the replay thread to fast cores: 0 = no, "prime" = the fastest core, "need" = the fastest core only while the replay is slow, other values = the big cores
 DM_PREEMPT	int		debug	?	hle_thread.c	
 DM_PRELOAD	str		debug	?	main.c	Exercise the early-start path on Mac (on iOS it is called from the App's main())
+DM_PRESENT_ASPECT	str		porter	start	gfx_vk_present.c	the picture's aspect, W:H, when a mod makes the game draw a wider scene into its 16:9 frame (porter --aspect); unset: the frame's own. The pause menu's Display Fit and Fill keep it, Stretch fills the window
 DM_PRESENT_FIFO	str		debug,ios	?	nvn_mtl.m	
 DM_PRESENT_HZ	int		debug	?	hle_nvn.c	
 DM_PRESENT_INTERVAL	str		porter	?	hle_nvn.c	"display" = presents follow the display's rate; else the game's interval. Default: the profile (present_interval)
@@ -209,10 +213,10 @@ DM_PSO_RECORD	str		debug,ios	?	nvn_mtl.m
 DM_PSO_USER	str		debug,ios	?	nvn_mtl.m	
 DM_QOS_EDGES	str		debug	?	hle_thread.c	
 DM_QOS_MAP	bool		debug	?	hle_thread.c	
-DM_RENDER_SCALE	float		debug	live	hle_nvn.c loader.c	games with a render-scale stub (Tears of the Kingdom, Breath of the Wild): the 3D views at that fraction of the game's size; 1.0 gives the game's own dynamic resolution back
+DM_RENDER_SCALE	float		profile	live	hle_nvn.c loader.c	games with a render-scale stub (Tears of the Kingdom, Breath of the Wild): the 3D views at that fraction of the game's size; 1.0 gives the game's own dynamic resolution back
 DM_RES_CHECK	str		debug,ios	?	nvn_mtl.m	
 DM_ROMFS	str		porter	?	front_android.c	a RomFS folder outside the app's files folder (porter install --romfs-at)
-DM_ROMFS_OVERLAY	str		debug	?	hle_fs.c	
+DM_ROMFS_OVERLAY	str		porter	start	hle_fs.c	folders read before the game's RomFS, ':'-separated, the first that has a file wins: the player's RomFS mods (porter --mod, the data pack's RomFSmods/<n>)
 DM_ROMFS_ZSTD	bool	0	porter	?	hle_fs.c	1 = the RomFS holds zstd-packed files (porter writes it for a packed RomFS)
 DM_ROOT	str		app	?	gfx_vk_exec.c gfx_vk_pipeline_cache.inc gfx_vk_present.c …	the app's files folder (the Android front end sets it)
 DM_RT	str		debug	?	hle_nvn.c	
@@ -260,15 +264,20 @@ DM_TOUCH_LOG	str		debug	?	front_android.c hle_touch.c	DM_TOUCH_LOG=1 also logs e
 DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries hold it
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
+DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
+DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background
 DM_VK_BC_DRAW	int	0	profile	start	gfx_vk_tex.c	BC texture stand-in mode for drivers without BC: 0 = off
 DM_VK_BIND_DUMP	str		debug	start	gfx_vk_exec.c	writes the storage of the texture that binding of that pixel shader really resolved to (at most 8 files) to `$DM_ROOT/bind_<fs>_b<binding>_<w>x<h>_f<format>_s<serial>.bin` (the current folder when `DM_ROOT` is unset); slots alone are polluted by stale entries of earlier draws
+DM_VK_BLIT_DRAW	bool		debug	live	gfx_vk_exec_copies.inc	0: a texture blit between formats that needs a transfer image (an sRGB texture over a UNORM image) goes through transfer images, as before (default: drawn into a view of the destination in its texture's format, blit_draw; Link's Awakening's per-frame scene blit)
 DM_VK_C2_FAST	bool	1	debug	live	gfx_vk_exec.c	c2 driver segments found by the hash of their slots instead of built and hashed for every draw whose bindings changed (drv_shared; docs/ARCHITECTURE.md, Descriptor cache hashing); 0 = built every time (A/B)
 DM_VK_CAPTURE	str		debug,ios	?	hle_vk.m	
 DM_VK_CB_DRAWS	int	128	profile	live	gfx_vk_exec.c	split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never
 DM_VK_COMPUTE_WARM_MAX	int	256	profile	start	gfx_vk_exec.c	the most compute shaders a bundle may have for their pipelines (without integer-texel variants) to be made ahead on a background thread at the first submission; a bundle with more gets none (Monster Hunter Rise's 4096 held ~550 MB more and ran a Retroid Pocket 5 out of GPU memory)
 DM_VK_CPU_READY	bool		debug	?	gfx_vk_exec.c	
+DM_VK_CROSS_BRIDGE	bool	0	profile	live	gfx_vk_exec.c	1 = bridge cross-chunk vertex, index and indirect buffers across pool chunks (gfx_vk_core.c vk_cross_buf); 0 = off
 DM_VK_CRUMBS	bool		debug	start	gfx_vk_exec.c	for a device lost (GPU hang): each pass end and dispatch writes its number into host-visible memory after a full barrier; when the device is lost the log names the last work the GPU finished and the passes after it, with their shaders. Slows the GPU
+DM_VK_CUBE_ATT_1LAYER	bool	0	profile	start	gfx_vk_tex.c	1 = a cube render target is drawn through its first face only, not all six layers
 DM_VK_CUBE_WIDEN	bool	0	profile	start	gfx_vk_tex.c	1 = a cube read through fewer than six faces of a cube-compatible image takes the whole cube (Pokemon Sword's reflection probe; otherwise refused and read as zero)
 DM_VK_DBG_DRAW	int		debug	live	gfx_vk_exec.c	bisection aids: skip command kinds; 1 no draw calls, 2 no vertex buffers, 4 no descriptor sets
 DM_VK_DEFER_CLEAR	bool	0	profile	live	gfx_vk_exec.c	opt-in (default 0): on 0-draw deferred clear passes, drop unmodified attachments (loadOp != CLEAR) and forward full-image cleared depth copies as vkCmdClearDepthStencilImage (saves two 1080p attachment load/store round trips per frame on The Great Ace Attorney Chronicles)
@@ -307,6 +316,7 @@ DM_VK_OCCLUSION_PRECISE	bool	1	debug	start	gfx_vk_core.c	with `DM_VK_OCCLUSION`:
 DM_VK_ORDER_KEEP	int		debug	?	gfx_vk_exec.c	
 DM_VK_PACE	bool		debug	live	gfx_vk_present.c	present without desired times (`VK_GOOGLE_display_timing`): frames go out at the first vsync after they are latched, as before. On, each frame is timed at the last one's plus the game's period on the display's vsync grid; the log's `[perf] display timing` line counts resyncs (a longer frame where th
 DM_VK_PACE_LOG	bool		debug	live	gfx_vk_present.c	logs the display pacing every 600 frames (`pace log:` the measured lead from a present call to the frame's earliest possible present, the driver's present margin) and each resync with its predicted shortfall
+DM_VK_PACE_PULL	bool	1	debug	live	gfx_vk_present.c	0 = the display cadence only ever moves later, as before; default moves it a vsync earlier (or, with a frame every vsync, leaves one frame out) when a window of frames all had 1.5 vsyncs more lead than they need, so a hitch's lead does not stay (`[perf] display timing` counts both)
 DM_VK_PASSDUMP	bool		debug	live	gfx_vk_exec.c	dump each pass's first colour target and its depth (PPM, NaN counts, depth stretched) for one frame; `=N` waits N−1 presents first. **The dump adds barriers and depth reads, which can hide bugs**
 DM_VK_PASSDUMP_CROP	str		debug	live	gfx_vk_exec.c	Copy only this bounded rectangle of the selected colour image, reducing memory and disk use for temporal numeric probes. Origin is logged; an empty value restores full images.
 DM_VK_PASSDUMP_DEPTH	bool		debug	start	gfx_vk_exec.c	with `DM_VK_PASSDUMP_SIZE`, the size-filtered passes' depth too; every depth dump also writes its raw values as float32 (`<name>.f32` beside the PPM)
@@ -332,6 +342,7 @@ DM_VK_POOL_REUSE	bool		debug	start	gfx_vk_core.c	a finalized pool's hardware buf
 DM_VK_POOL_SLABS	bool		debug	start	gfx_vk_core.c	every memory pool gets a hardware buffer of its own, as before (default: pools up to 256 KB take a slot of a slab, a hardware buffer of 2-8 MB allocated and imported once, mapped at the pool's address at the slot's offset; a 48 KB pool of its own cost ~170 µs to allocate and ~180 µs to import on an 
 DM_VK_POOL_SLOTS	hex		debug	live	gfx_vk_exec.c	`gfx_vk_core.c` `vk_pool_of` looks only in the last four pools the thread found, without its 512 slots by address page, as before them, for A/B runs against `replay per frame` (Breath of the Wild keeps over 4,096 pools live: the lookups were 13% of the replay thread with the last four alone, 4% with
 DM_VK_PRETRANSFORM	int		debug	?	gfx_vk_present.c	
+DM_VK_PREWARM_WAIT	float		profile	start	gfx_vk_exec.c	the first frame waits up to s seconds while every core builds the recorded pipelines (vk_pipelines.bin and the starter list vk_pipelines.seed.bin), so places met before draw whole from the start; past s the rest goes on in the background
 DM_VK_PROF	bool		debug	live	gfx_vk_exec.c	sampling profiler of the replay thread (1 ms of its CPU time): every 20 s the most frequent places, as offsets in `libdmhost.so` (`=1` charges libc and driver time to our first caller, shown `via:`; `=2` shows the place itself). Resolve with `llvm-symbolizer --obj=<build>/android/host-debug/libdmhos
 DM_VK_PROF_OUT	str		debug	start	gfx_vk_exec.c	sample that thread of the process instead of the replay thread, and append the raw samples (leaf pc, lr, six frame-chain returns) to the file. **Host threads only: sampling Xenoblade Chronicles 3's render thread crashed the game in its own code** (use `DM_NVN_ASYNC=1` to profile the replay on a host
 DM_VK_PROF_SLOW	bool		debug	live	gfx_vk_exec.c	a submission whose replay took over 40 ms logs `slow replay`: pipelines built on the replay thread, textures, pools sync, shader modules, binds, descriptor sets, cuts, compute pipelines; plus `pipeline built here: attachment …` for each pipeline a young target kept off the background threads (first 
@@ -385,6 +396,7 @@ DM_VK_VBOUND	hex		debug	live	gfx_vk_exec.c	a direct draw whose last vertex reads
 DM_VK_WATCH	str		debug	live	gfx_vk_exec.c	log the next n uses of images at that pool offset (attachment, sampled, copy) with present and pass numbers: who writes what a pass reads
 DM_VK_WINDOW_GAME_RATE	bool	0	profile	live	gfx_vk_present.c	1 = the display rate vote follows the game's rate
 DM_VK_XFB	bool		debug	?	gfx_vk_exec.c	
+DM_VK_XFER_KEEP	bool		debug	start	gfx_vk_exec_copies.inc	0: a texture copy's temporary image (an sRGB blit or resolve between family images) is made and retired per copy, as before (default: up to 16 are kept by format and size for the next copy; Link's Awakening's per-frame blits made them in Qualcomm's driver at 42% of the replay thread)
 DM_VK_X_BC_CPU	bool		debug	start	gfx_vk_core.c	BC textures decoded on the CPU into uncompressed images (`gfx_vk_tex.c` `bc_decode`), as on a driver without `textureCompressionBC`. With `DM_VK_X_FENCES=1` the Y700 stands in for those phones; Wonder's level 1: about 1 more dropped frame in 300, ~100 MiB more memory
 DM_VK_X_COLOR	bool		debug	?	gfx_vk_exec.c	
 DM_VK_X_CUTANY	bool	0	profile	live	gfx_vk_exec.c	1 = command buffers may be cut before any pass (not only passes with a new depth image)

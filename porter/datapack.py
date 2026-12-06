@@ -3,6 +3,7 @@
 #   RomFS/         the game's files (the packed version's merged RomFS)
 #   aoc/<index>/   the DLC the player has
 #   sysdata/<title ID>/  system data from the player's firmware dump that the game reads (android.tsv sysdata, porter --firmware; env.txt's DM_SYSDATA)
+#   RomFSmods/<n>/ the player's RomFS mods (porter --mod, porter/mods.py), read before the game's RomFS (env.txt's DM_ROMFS_OVERLAY, the first mod's first)
 #   shaders.dmsv   the Vulkan shaders (dm/android/tools/shader_vk.py)
 #   nintendo_ext.ttf  the button-icon font, the stand-in for the Nintendo extension shared font (dm/tools/make_ext_font.py; env.txt's DM_SHARED_FONT_EXT)
 #   standard.ttf   the player's font for the system's shared fonts, with --shared-font (env.txt's DM_SHARED_FONT)
@@ -18,8 +19,9 @@ from porter.upstream import settings_registry
 
 MANIFEST = 'nx2a-data.json'
 KEEP_ON_DEVICE = ('settings.txt',)          # the player's choices win over the pack's defaults
-OWNED = ('mods', 'RomFS', 'aoc', 'sysdata')            # folders the pack owns on the device: files there that the pack lacks are stale (an older version's) and removed
+OWNED = ('mods', 'RomFS', 'aoc', 'sysdata', 'RomFSmods')            # folders the pack owns on the device: files there that the pack lacks are stale (an older version's) and removed
 ROMFS = 'RomFS'
+ROMFS_MODS = 'RomFSmods'
 
 
 def link_or_copy(src, dst):
@@ -60,16 +62,18 @@ def romfs_sizes(d):   # {path in the RomFS: size} of the pack in d, '/'-separate
     return {p.relative_to(r).as_posix(): p.stat().st_size for p in r.rglob('*') if p.is_file()} if r.is_dir() else {}
 
 
-def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, language='en-US', languages=(), package=None, env=(), settings=None, files=None, profile_h=None, progress=None):
+def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, romfs_mods=(), language='en-US', languages=(), package=None, env=(), settings=None, files=None, profile_h=None, progress=None):
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; env: more env.txt rows, after the profile's; settings: settings.txt values over the profile's;
     languages: supported Switch language codes from the NACP when language is 'system'; files: {name in the pack: source} (fpslock.tsv, the button-icon font);
+    romfs_mods: the RomFS roots of the player's mods, the first one read first (porter/mods.py);
     profile_h: sha256 of the game_profile.h the host was built with (porter host). Returns the manifest"""
     package = package or profile.package
     tmp = dst.with_name(dst.name + '.partial')
     if tmp.exists(): shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     n = b = 0
-    for what, src, sub in (('the rewritten modules', patched, 'mods'), ('the RomFS', romfs, 'RomFS'), ('the DLC', aoc, 'aoc'), ('the system data', sysdata, 'sysdata')):
+    for what, src, sub in (('the rewritten modules', patched, 'mods'), ('the RomFS', romfs, 'RomFS'), ('the DLC', aoc, 'aoc'), ('the system data', sysdata, 'sysdata'),
+                           *((f'mod {i + 1}\'s RomFS files', m, f'{ROMFS_MODS}/{i}') for i, m in enumerate(romfs_mods))):
         if not src: continue
         if progress: progress(what)
         dn, db = link_tree(src, tmp / sub); n += dn; b += db
@@ -81,6 +85,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
         rows.append('DM_LANG_SUPPORTED=' + ' '.join(languages))
     if aoc: rows.append(f'DM_AOC_DIR={files_folder(package)}/aoc')
     if sysdata: rows.append(f'DM_SYSDATA={files_folder(package)}/sysdata')
+    if romfs_mods: rows.append('DM_ROMFS_OVERLAY=' + ':'.join(f'{files_folder(package)}/{ROMFS_MODS}/{i}' for i in range(len(romfs_mods))))   # (hle_fs.c: the first root that has a file wins)
     rows += profile.env + list(env)
     if bad := settings_registry.check_env(rows, ('profile', 'porter'), 'env.txt '): raise ValueError('; '.join(bad))   # nxnative/dm/settings.tsv
     (tmp / 'env.txt').write_text('\n'.join(rows) + '\n', encoding='utf-8', newline='\n')

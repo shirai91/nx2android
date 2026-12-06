@@ -67,9 +67,28 @@ int main(void) {
 #include <assert.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+static char g_log[1024]; static int g_logs;
+#define VKLOG(...) (snprintf(g_log, sizeof g_log, __VA_ARGS__), g_logs++)
 ''' + history + r'''
+// the latency stages of one frame: called at 0, taken by the present thread 1 ms on, an image at 2 ms, presented at 3 ms, on screen at 20 ms
+static void lat_frame(uint64_t tk, uint32_t id) {
+    present_time_begin(tk, 0); g_lat[tk % PRES_TIMES].call = 1000000000ull;
+    lat_mark(tk, 1); lat_mark(tk, 2); lat_mark(tk, 3);
+    g_lat[tk % PRES_TIMES].deq = 1001000000ull; g_lat[tk % PRES_TIMES].acq = 1002000000ull; g_lat[tk % PRES_TIMES].qp = 1003000000ull;
+    present_time_map(id, tk); present_time_record(id, 1020000000ull);
+}
 int main(void) {
+    for (uint64_t i = 0; i < 599; i++) lat_frame(1000 + i, (uint32_t)(5000 + i));
+    assert(g_logs == 0);
+    lat_frame(1599, 5599);   // the 600th: one line, the stages as measured
+    assert(g_logs == 1 && strstr(g_log, "present call to on screen 20.0 / 20.0") && strstr(g_log, "queued for the present thread 1.0 / 1.0")
+           && strstr(g_log, "waiting for a swapchain image 1.0 / 1.0") && strstr(g_log, "blit and present call 1.0 / 1.0") && strstr(g_log, "held for the display 17.0 / 17.0"));
+    present_time_begin(1700, 0); present_time_map(5700, 1700); present_time_record(5700, 1);   // a frame the present thread never took counts for nothing
+    present_time_reset();
     assert(present_time_get(0) == 0);
     assert(present_time_get(1) == 0);
     present_time_begin(1, 0);
@@ -124,6 +143,99 @@ int main(void) {
             exe = Path(tmp) / 'check'
             c.write_text(harness, encoding='utf-8')
             result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', str(c), '-o', str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_cadence_pull_in(self):
+        """The desired-time cadence comes back to the frames after a hitch (issue #147): no lead kept for good, no two frames on one vsync, no oscillation"""
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the cadence check')
+        src = SOURCE.read_text(encoding='utf-8')
+        cut = (csrc.between(src, 'typedef struct { uint64_t ideal, target', '\nstatic pace_cad g_cad;') + '\n'
+               + csrc.function(src, 'static uint64_t pace_snap(') + csrc.function(src, 'static uint64_t pace_cadence('))
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+''' + cut + r'''
+#define MS 1000000ull
+static const uint64_t GPU = 7 * MS;
+typedef struct { uint64_t resyncs, shared, slack_min, slack_max, hitch_lead, slack_200; } run_t;
+// frames at the game's own period from 1 s on, at phase ms against the vsync grid; one frame 12 ms late at frame 100 (the game keeps its phase); jit: up to 2 ms
+// of call jitter. The slack (vsync less what the resync test needs) measured over the last 1000 of n frames
+static uint64_t phase = 2 * MS, hitch = 12 * MS;
+static run_t run(uint64_t r, uint64_t per, int pull, int n, int jit, int slips_at, pace_cad *out) {
+    pace_cad c = {0}; run_t o = {0, 0, UINT64_MAX, 0, 0, 0}; uint64_t prev = 0, slips = 0, seed = 1; int skip = 0;
+    for (int k = 0; k < n; k++) {
+        uint64_t call = 1000 * MS + (uint64_t)k * per + phase + (k == 100 ? hitch : 0);
+        if (jit) { seed = seed * 6364136223846793005ull + 1442695040888963407ull; call += (seed >> 33) % (2 * MS); }
+        if (skip) { skip = 0; continue; }   // present_window left this frame out
+        if (slips_at && k == slips_at) slips++;
+        int rs; uint64_t t = pace_cadence(&c, call, per, r, 0, GPU, slips, pull, &rs);
+        if (c.drop) { c.drop = 0; skip = 1; }
+        if (k > 200) o.resyncs += rs;
+        if (prev && t < prev + r) o.shared++;
+        if (k == 150) o.hitch_lead = t - (call + GPU + r);
+        if (k == 200) o.slack_200 = t - (call + GPU + r);
+        if (k >= n - 1000) { uint64_t s = t - (call + GPU + r); if (s < o.slack_min) o.slack_min = s; if (s > o.slack_max) o.slack_max = s; }
+        prev = t;
+    }
+    if (out) *out = c;
+    return o;
+}
+int main(void) {
+    const uint64_t r120 = 8333333, r60 = 16666666, p60 = 16666666, p40 = 25000000, p30 = 33333333;
+    pace_cad c;
+    // 60 fps on 120 Hz: without the pull-in the hitch's lead stays; with it the slack comes back into [r/2, 1.5r) by pulling a vsync earlier
+    run_t a = run(r120, p60, 0, 6000, 0, 0, NULL);
+    assert(a.slack_min >= r120 * 3 / 2 && a.shared == 0);
+    run_t b = run(r120, p60, 1, 6000, 0, 0, &c);
+    assert(b.slack_min >= r120 / 2 && b.slack_max < r120 * 3 / 2 && b.shared == 0 && b.resyncs == 0 && c.pulls >= 1 && c.drops == 0);
+    // a long hitch (40 ms: 4-5 vsyncs of lead) is gone within two windows, a vsync a frame
+    hitch = 40 * MS;
+    a = run(r120, p60, 0, 6000, 0, 0, NULL); assert(a.slack_200 >= r120 * 4);
+    b = run(r120, p60, 1, 6000, 0, 0, &c);
+    assert(b.slack_200 >= r120 / 2 && b.slack_200 < r120 * 3 / 2 && b.shared == 0 && b.resyncs == 0 && c.pulls >= 4);
+    hitch = 12 * MS;
+    // 60 fps on 60 Hz: frames every vsync cannot be pulled, one is left out instead (a phase where the hitch leaves 1.5 vsyncs or more)
+    phase = 0;
+    a = run(r60, p60, 0, 6000, 0, 0, NULL); assert(a.slack_min >= r60 * 3 / 2);
+    b = run(r60, p60, 1, 6000, 0, 0, &c);
+    assert(b.slack_min >= r60 / 2 && b.slack_max < r60 * 3 / 2 && b.shared == 0 && b.resyncs == 0 && c.drops >= 1 && c.pulls == 0);
+    phase = 2 * MS;
+    // 40 fps on 60 Hz (vsyncs 2, 1, 2, 1): never two frames on one vsync
+    b = run(r60, p40, 1, 6000, 0, 0, &c);
+    assert(b.shared == 0 && b.resyncs == 0 && b.slack_min >= r60 / 2 && b.slack_min < r60 * 3 / 2);
+    // 30 fps on 60 Hz and on 120 Hz
+    b = run(r60, p30, 1, 6000, 0, 0, &c); assert(b.shared == 0 && b.resyncs == 0 && b.slack_min >= r60 / 2 && b.slack_max < r60 * 3 / 2);
+    b = run(r120, p30, 1, 6000, 0, 0, &c); assert(b.shared == 0 && b.resyncs == 0 && b.slack_min >= r120 / 2 && b.slack_max < r120 * 3 / 2);
+    // jitter: it settles once and stays (no pull-in, resync, pull-in ... cycle)
+    b = run(r120, p60, 1, 30000, 1, 0, &c);
+    assert(b.shared == 0 && b.resyncs == 0 && c.pulls <= 3 && b.slack_min >= r120 / 2 && b.slack_max < r120 * 3 / 2);
+    // off (DM_VK_PACE_PULL=0) the cadence is the old one: no step at all
+    run(r120, p60, 0, 6000, 1, 0, &c); assert(c.pulls == 0 && c.drops == 0);
+    // a frame shown late right after a step takes the step back and doubles the window
+    run(r120, p60, 1, 6000, 0, 0, &c); uint64_t at = c.last_step;
+    assert(at);
+    pace_cad d = {0}; uint64_t prev_ideal = 0; int rs;
+    for (int k = 0; k < (int)at + 1; k++) {   // replay to just after the step, then report a slip
+        uint64_t call = 1000 * MS + (uint64_t)k * p60 + 2 * MS + (k == 100 ? 12 * MS : 0);
+        pace_cadence(&d, call, p60, r120, 0, GPU, 0, 1, &rs);
+    }
+    assert(d.pulls == c.pulls && d.pulls >= 1 && d.hold == 60);
+    prev_ideal = d.ideal;
+    pace_cadence(&d, 1000 * MS + (uint64_t)(at + 1) * p60 + 2 * MS, p60, r120, 0, GPU, 1, 1, &rs);
+    assert(!rs && d.hold == 120 && d.ideal == prev_ideal + p60 + r120 && d.last_step == 0);
+    printf("ok\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='nx2a_present_cadence_') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
