@@ -21,11 +21,12 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, ui_zh;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, ui_zh;
 int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
+int dm_menu_btn_available(void) { return menu_btn_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
@@ -95,10 +96,13 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Eight rows a tab: the gamepad's settings (Touch input after Show gamepad, Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's
+    // Nine logical rows a tab (five visible, scrolling): Gamepad has Touch input and Menu button after Show gamepad, Stick area after Edit layout, and Audio output (when available)
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 6) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 3) == -1);
-    assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 4) == OVM_EDIT && ov_menu_item(0, 5) == OVM_ZONE && ov_menu_item(0, 6) == OVM_RUMBLE);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 6) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 2) == -1 && ov_menu_item(1, OVM_ROWS - 3) == -1 && ov_menu_item(1, OVM_ROWS - 4) == -1);
+    assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 4) == OVM_OPACITY && ov_menu_item(0, 5) == OVM_EDIT && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 7) == OVM_RUMBLE);
+    menu_btn_available = 0;
+    assert(ov_menu_item(0, 3) == -1);
+    menu_btn_available = 1;
     audio_available = 0;
     assert(ov_menu_item(0, OVM_ROWS - 2) == -1);
     audio_available = 1;
