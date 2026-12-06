@@ -263,6 +263,7 @@ DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background
 DM_VK_BC_DRAW	int	0	profile	start	gfx_vk_tex.c	BC texture stand-in mode for drivers without BC: 0 = off
 DM_VK_BIND_DUMP	str		debug	start	gfx_vk_exec.c	writes the storage of the texture that binding of that pixel shader really resolved to (at most 8 files) to `$DM_ROOT/bind_<fs>_b<binding>_<w>x<h>_f<format>_s<serial>.bin` (the current folder when `DM_ROOT` is unset); slots alone are polluted by stale entries of earlier draws
+DM_VK_BLIT_DRAW	bool		debug	live	gfx_vk_exec_copies.inc	0: a texture blit between formats that needs a transfer image (an sRGB texture over a UNORM image) goes through transfer images, as before (default: drawn into a view of the destination in its texture's format, blit_draw; Link's Awakening's per-frame scene blit)
 DM_VK_C2_FAST	bool	1	debug	live	gfx_vk_exec.c	c2 driver segments found by the hash of their slots instead of built and hashed for every draw whose bindings changed (drv_shared; docs/ARCHITECTURE.md, Descriptor cache hashing); 0 = built every time (A/B)
 DM_VK_CAPTURE	str		debug,ios	?	hle_vk.m	
 DM_VK_CB_DRAWS	int	128	profile	live	gfx_vk_exec.c	split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never
@@ -385,6 +386,7 @@ DM_VK_VBOUND	hex		debug	live	gfx_vk_exec.c	a direct draw whose last vertex reads
 DM_VK_WATCH	str		debug	live	gfx_vk_exec.c	log the next n uses of images at that pool offset (attachment, sampled, copy) with present and pass numbers: who writes what a pass reads
 DM_VK_WINDOW_GAME_RATE	bool	0	profile	live	gfx_vk_present.c	1 = the display rate vote follows the game's rate
 DM_VK_XFB	bool		debug	?	gfx_vk_exec.c	
+DM_VK_XFER_KEEP	bool		debug	start	gfx_vk_exec_copies.inc	0: a texture copy's temporary image (an sRGB blit or resolve between family images) is made and retired per copy, as before (default: up to 16 are kept by format and size for the next copy; Link's Awakening's per-frame blits made them in Qualcomm's driver at 42% of the replay thread)
 DM_VK_X_BC_CPU	bool		debug	start	gfx_vk_core.c	BC textures decoded on the CPU into uncompressed images (`gfx_vk_tex.c` `bc_decode`), as on a driver without `textureCompressionBC`. With `DM_VK_X_FENCES=1` the Y700 stands in for those phones; Wonder's level 1: about 1 more dropped frame in 300, ~100 MiB more memory
 DM_VK_X_COLOR	bool		debug	?	gfx_vk_exec.c	
 DM_VK_X_CUTANY	bool	0	profile	live	gfx_vk_exec.c	1 = command buffers may be cut before any pass (not only passes with a new depth image)

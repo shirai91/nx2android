@@ -837,6 +837,25 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     vk_view_fmt = fmt; vk_view_layers = nly; vk_view_lv0 = lv0; vk_view_nlv = nlv; vk_view_ly0 = ly0; vk_view_usage = uci.usage;
     return view;
 }
+// A 2D view of one level and layer of a colour image in format fmt, with no swizzle: what a host draw that copies texels samples (attach 0) or draws into (attach 1;
+// gfx_vk_exec_copies.inc blit_draw). Kept in the image's view list, so it goes with the image. VK_NULL_HANDLE when the image cannot have a view in that format
+VkImageView vk_img_view(vkimg_t *im, VkFormat fmt, uint32_t lv, uint32_t ly, int attach) {
+    if (!im || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT || lv >= im->levels || ly >= im->layers || im->d > 1) return VK_NULL_HANDLE;
+    if (fmt != im->fmt && (im->fixed_fmt ? fmt != srgb_twin(im->fmt) : !(im->cflags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))) return VK_NULL_HANDLE;
+    VkImageUsageFlags want = attach ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_SAMPLED_BIT; if (!(im->usage & want)) return VK_NULL_HANDLE;
+    VkImageViewType type = im->layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D; VkComponentMapping swz = {0};
+    pthread_mutex_lock(&g_view_mu);
+    vview *head = nvn_hm_get(&g_views, &im);
+    for (vview *v = head; v; v = v->next)
+        if (v->type == type && v->fmt == fmt && v->lv0 == lv && v->nlv == 1 && v->ly0 == ly && v->nly == 1 && v->aspect == VK_IMAGE_ASPECT_COLOR_BIT && v->attach == (attach != 0) && !memcmp(&v->swz, &swz, sizeof swz) && (v->usage & want)) { pthread_mutex_unlock(&g_view_mu); return v->v; }
+    VkImageViewUsageCreateInfo uci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, NULL, want};
+    VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &uci, 0, im->img, type, fmt, swz, {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, ly, 1}};
+    VkImageView view; if (vkCreateImageView(V.dev, &ci, NULL, &view)) { pthread_mutex_unlock(&g_view_mu); return VK_NULL_HANDLE; }
+    vview *nv = calloc(1, sizeof *nv); *nv = (vview){view, type, fmt, lv, 1, ly, 1, swz, VK_IMAGE_ASPECT_COLOR_BIT, attach != 0, want, head};
+    nvn_hm_put(&g_views, &im, nv);
+    pthread_mutex_unlock(&g_view_mu);
+    return view;
+}
 
 // ---------------- texture / sampler ID tables ----------------
 // A registration as the replay of each submission sees it. NVN's texture pool is memory the GPU reads as it runs, and a game rewrites an ID once the work
