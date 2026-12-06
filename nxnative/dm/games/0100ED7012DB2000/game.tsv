@@ -1,0 +1,28 @@
+# ROMANCE OF THE THREE KINGDOMS XIV: Diplomacy and Strategy Expansion Pack: Switch 1 profile, Western release.
+# The same game and memory layout as the Japanese 0100CD4012DCA000 profile: the memory keys, romfs marker and zip
+# store were cross-checked against its game.tsv and against this build's extracted files. Android: boots and plays
+# past the title with android_shader_inline_helpers on (Xiaomi 24091RPADG, Vivo I2212); see android.tsv.
+title_id	0100ED7012DB2000
+program_id	0100ED7012DB2000
+name	ROMANCE OF THE THREE KINGDOMS XIV: Diplomacy and Strategy Expansion Pack
+ipa	RomanceOfTheThreeKingdomsXivDiplomacyAndStrategy.ipa
+app_category	public.app-category.strategy-games
+build	v458752	1.0.10	main=1a971cc40b6d5b3f7cc3317856d822fe	subsdk0=84e50460493a12f26100e5150fbff271	sdk=d9add76fc264863d85fbbd1d70076c76
+package	v458752
+shader_versions	v458752
+modules	main subsdk0 sdk
+romfs_marker	0002/ScreenLayout.rdb.bin
+zip_store	.bin:.bin1:.bin10:.bin11:.bin14:.bin14_0:.bin15:.bin16:.bin18:.bin2:.bin20:.bin21:.bin3:.bin4:.bin5:.bin6:.bin7:.bin8:.file:.mp4:.metallib
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x0
+mem_used	0x4600000
+shader_groups	/0002/=0002 /DLC_PATCH/=dlcpatch /0003/=0003 /0010_EN/=0010en /0003_SC/=0003sc /0004/=0004 /0000/=0000 /0003_EN/=0003en /0001_EN/=0001en
+shader_note	ROMANCE OF THE THREE KINGDOMS XIV: Diplomacy and Strategy Expansion Pack shaders
+
+# Qualcomm's Vulkan compiler SIGSEGVs (libllvm-qgl, addr 0x48) while building compute pipelines whose subgroup
+# operations sit in called helpers (Adreno 735/740). The porter inlines those helpers with SPIRV-Tools; 55 of the
+# 202 compute modules need it, 202/202 then compile on Xiaomi (driver V@0762.36.1) and Vivo (512.676.1).
+android_shader_inline_helpers	on

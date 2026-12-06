@@ -3,7 +3,7 @@
 # the rewrite for DM_TARGET=android, the Vulkan shader bundle, the host built with the player's NDK, the APK, the data pack and the install.
 # Work files go where upstream's NSP script puts them, <game folder>/<title ID>_build/ (extract/, aoc/, shader/, logs/ are shared with an iOS build of the same folder),
 # with the Android ones in its android/ folder.
-import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, traceback
+import hashlib, importlib.util, json, os, platform, re, shlex, shutil, sys, time, traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +24,17 @@ def ui_font_assets():   # {name under assets/: file}: the overlay's font and its
 LETTER_FONTS = [f'{os.environ.get("WINDIR", "C:/Windows")}/Fonts/{f}' for f in ('ARLRDBD.TTF', 'arialbd.ttf')] + [
     '/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf',
     '/usr/share/fonts/liberation/LiberationSans-Bold.ttf', '/usr/share/fonts/noto/NotoSans-Bold.ttf']   # after DejaVu: a machine that has both keeps the font (and its cache key) it had
+
+
+def ndk_shader_tool(ndk, tool):
+    """The NDK's shader-tools copy of a SPIRV-Tools binary, mirroring nxnative/dm/android/build.py host_dir: the same
+    binary on every host, never a PATH or environment lookup, so the inline pass needs no extra install"""
+    if os.name == 'nt': host = 'windows-x86_64'
+    elif not sys.platform.startswith('linux'): host = 'darwin-x86_64'
+    elif platform.machine() in ('aarch64', 'arm64') and (Path(ndk) / 'shader-tools' / 'linux-aarch64' / tool).exists(): host = 'linux-aarch64'
+    else: host = 'linux-x86_64'
+    p = Path(ndk) / 'shader-tools' / host / (tool + '.exe' if os.name == 'nt' else tool)
+    return p if p.exists() else None
 
 
 def build_translator(dotnet, env, logs):
@@ -1010,9 +1021,11 @@ class Port:
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         def input_key():
-            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py')] + nsp.tool_files(NXNATIVE)),
+            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py', 'spv_inline.py')] + nsp.tool_files(NXNATIVE)),
                                    ('files', nsp.profile_files(self.g)), xkey, product_cache.inventory(Path(xlate).parent),
-                                   ('files', sorted(cap.glob('*.bin'))))
+                                   ('files', sorted(cap.glob('*.bin'))),
+                                   # Inlining rewrites modules of the published bundle: a toggle must not reuse the old one.
+                                   ('inline_helpers', self.g.get('android_shader_inline_helpers', 'off')))
         key = input_key()
         published_report = Path(str(self.dmsv) + '.report.json')
         if (note := product_cache.reused(kf, key, self.dmsv, companions=(published_report,))) is not None:
@@ -1037,6 +1050,19 @@ class Port:
         if not complete:
             note += f', {expected - count:,} failed (see shaders.dmsv.report.json)'
             say('[RED] ' + note)
+        # Qualcomm's compiler crashes (libllvm-qgl, addr 0x48) on compute modules whose subgroup operations sit in
+        # called helpers (Adreno 735/740: 55 of ROTK's 202 compute modules). The same three SPIRV-Tools passes as the
+        # D2R port move them into the entry point and the module compiles. Opt-in per profile: the transform is
+        # semantics-preserving but limited to the GPUs whose compiler needs it (games/<id>/game.tsv).
+        if self.g.get('android_shader_inline_helpers', 'off') == 'on':
+            opt, val = ndk_shader_tool(self.tools['ndk'], 'spirv-opt'), ndk_shader_tool(self.tools['ndk'], 'spirv-val')
+            if not (opt and val):
+                raise BuildError('android_shader_inline_helpers is on but the NDK has no shader-tools spirv-opt/spirv-val for this host (<ndk>/shader-tools/<host>/)')
+            def inline_line(s):
+                if s.startswith('[inline]') or s.startswith('[RED]'): say(s)
+            nsp.run([PY, DM / 'android/tools/spv_inline.py', tmp, '--spirv-opt', opt, '--spirv-val', val, '--jobs', str(self.o.jobs)],
+                    self.logs / 'android_shaders_inline.log', env=self.env, on_line=inline_line)
+            note += ', helper subgroup ops inlined'
         nsp.swap_in(tmp, self.dmsv)
         report.replace(published_report)
         product_cache.stamp(kf, key, self.dmsv, note, complete=complete, companions=(published_report,))

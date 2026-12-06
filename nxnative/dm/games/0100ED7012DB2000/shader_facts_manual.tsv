@@ -1,0 +1,6 @@
+# Hand-written translation facts, merged over the generated rows of shader_facts.tsv by dm/gfx/tools/shader_split.py: key <TAB> facts JSON.
+# Note (2026-12-06): the host's red line asked for this row — the compute shader reads texture slots 0-1 with 1D
+# integer fetches whose type the machine code does not give, and the game binds texture buffers there. Verified in the
+# device bundle's SPIR-V (OpTypeImage %float Buffer). It fixes binding semantics, NOT the driver crash:
+# afe3b29178c63f21 still crashes libllvm-qgl.so+0x463e84 in-game with this row applied (issue shirai91/nx2android#756).
+afe3b29178c63f21	{"tex":{"0":"buffer","1":"buffer"}}

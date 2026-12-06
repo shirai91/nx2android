@@ -1,0 +1,15 @@
+# ROMANCE OF THE THREE KINGDOMS XIV: Diplomacy and Strategy Expansion Pack on Android: boots and plays past the
+# title into the campaign; the full playable checklist was not run, so the status stays experimental.
+# Audited build: 1.0.10 (v458752). Tested 2026-12-07 with android_shader_inline_helpers on: Xiaomi 24091RPADG
+# (Adreno 735, Qualcomm V@0762.36.1) and Vivo I2212 (Adreno 740, 512.676.1): 202/202 compute pipelines compile
+# with the 55 transformed modules; without them the Xiaomi compiler SIGSEGVs at ~10 s (issue #756). That device
+# evidence was produced on nx2android step3-shader-inline e6b7030 stacked on the unmerged dirty-page fix
+# 49a0dc3, before this revision's NDK spirv-opt resolution and the on/off key rename.
+status	experimental
+package	org.nx2a.t0100ed7012db2000
+orientation	landscape
+requires	bcn
+setting	docked=1
+setting	overlay=1
+setting	rumble=1
+tested	1.0.10 Xiaomi 24091RPADG (Adreno 735, driver V@0762.36.1), Vivo I2212 (Adreno 740, driver 512.676.1)
