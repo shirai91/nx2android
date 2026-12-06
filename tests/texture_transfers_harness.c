@@ -7,6 +7,13 @@
 #include <string.h>
 #include <math.h>
 #include "nxnative/dm/gfx/nvn/nvn_obj.h"
+// setenv is POSIX, not C11: -std=c11 hides it on glibc, and mingw has none (its CRT's _putenv instead)
+#ifdef _WIN32
+int _putenv(const char *);
+static int setenv(const char *k, const char *v, int o) { (void)o; char b[256]; snprintf(b, sizeof b, "%s=%s", k, v); return _putenv(b); }
+#else
+int setenv(const char *, const char *, int);
+#endif
 /* TYPES */
 #define VKCHK(x) assert((x)==VK_SUCCESS)
 static int red_calls;
