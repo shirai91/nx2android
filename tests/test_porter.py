@@ -431,7 +431,7 @@ class Misc(unittest.TestCase):
                 self.assertIn('--alias-headroom', str(e.exception))
         finally: shutil.rmtree(t, ignore_errors=True)
 
-    def test_mem_profile(self):   # --alias-headroom on a version the profile was brought up on: a copy in profile-mem/ in front, without patches.py; none without the option
+    def test_mem_profile(self):   # --alias-headroom / --stack-headroom on a version the profile was brought up on: a copy in profile-mem/ in front, without patches.py; none without either option
         d = profile_dir([('status', 'playable')]); environ = dict(os.environ); t = Path(tempfile.mkdtemp(prefix='nx2a_test_build_'))
         try:
             (d / 'game.tsv').write_text((d / 'game.tsv').read_text(encoding='utf-8') + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\nsys_resource\t0x1000000\n',
@@ -444,6 +444,24 @@ class Misc(unittest.TestCase):
             self.assertFalse((port.g.dir / 'patches.py').exists()); self.assertEqual(os.environ.get('DM_GAMES_FIRST'), '1')
             shutil.rmtree(t / 'profile-mem')   # as extract() does before it
             port.o.alias_headroom = None; port.g = game.load(d.name); port.mem_profile()
+            self.assertFalse((t / 'profile-mem').exists()); self.assertEqual(port.g.dir, d.resolve())
+            # --stack-headroom alone: the copy has the bigger stack region and block, the alias region and the heap as they were
+            port.o.stack_headroom = 1; port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual(port.g.dir, (t / 'profile-mem' / d.name).resolve())
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_reserve'), port.g.int('mem_alias')), (0x50000000, 0x180000000, 0x118000000))
+            self.assertFalse((port.g.dir / 'patches.py').exists())
+            shutil.rmtree(t / 'profile-mem')
+            # both: one copy with both regions grown
+            port.o.alias_headroom = 16; port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_alias'), port.g.int('mem_reserve')), (0x50000000, 0x518000000, 0x580000000))
+            shutil.rmtree(t / 'profile-mem')
+            # --alias-headroom on a game without virtual address memory, with --stack-headroom: only the stack grows
+            tsv = d / 'game.tsv'; tsv.write_text(tsv.read_text(encoding='utf-8').replace('sys_resource\t0x1000000\n', 'sys_resource\t0\n'), encoding='utf-8')
+            port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_alias'), port.g.int('mem_reserve')), (0x50000000, 0x118000000, 0x180000000))
+            shutil.rmtree(t / 'profile-mem')
+            # --stack-headroom 0 and no --alias-headroom: no copy, the profile as it is
+            port.o.alias_headroom = None; port.o.stack_headroom = 0; port.g = game.load(d.name); port.mem_profile()
             self.assertFalse((t / 'profile-mem').exists()); self.assertEqual(port.g.dir, d.resolve())
         finally:
             os.environ.clear(); os.environ.update(environ); shutil.rmtree(d.parent, ignore_errors=True); shutil.rmtree(t, ignore_errors=True)

@@ -53,7 +53,7 @@ def _parser():
                     help='add N (0-65535) to the APK\'s versionCode, so a rebuild of the same game version installs over a build with a higher one and keeps its saves '
                          '(default: $NX2A_VERCODE_OFFSET, else 0)')
     po.add_argument('--stack-headroom', type=int, default=None, metavar='GB',
-                    help='GB (0-8) of extra thread stack region (default 256 MB in all) for a game that aborts a second or so in, in the SDK, after making a few dozen threads: '
+                    help='GB (0-8) added to the profile\'s thread stack region (256 MB in most profiles) for a game that aborts a second or so in, in the SDK, after making a few dozen threads: '
                          'the SDK maps each thread stack at a free address of the stack region and aborts when none is left (Dungeon Village 2 needs 1); it uses no memory')
     po.add_argument('--alias-headroom', type=int, default=None, metavar='GB',
                     help='GB (0-48) of extra guest address space (the alias region) for a game with virtual address memory, for a game whose log shows '
