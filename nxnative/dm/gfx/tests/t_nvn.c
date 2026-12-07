@@ -109,6 +109,9 @@ int main(void) {
     //    LINEAR 100×100 RGBA8: row pitch 400 aligned to 32 = 416; 416×100 = 41600, aligned to 32
     EXPECT("linear 100x100 RGBA8 size", 41600, tex_size(NVN_FORMAT_RGBA8, 100, 100, NVN_TEXTURE_FLAGS_LINEAR, &al));
     EXPECT("linear alignment", 32, al);
+    //    LINEAR_RENDER_TARGET alone (no LINEAR) is linear too: 16×16 RGBA8, row pitch 64 aligned to 128; 128×16 = 2048 (Persona 5 Royal, flags 0x44; block-linear gave 1024)
+    EXPECT("linear render target 16x16 RGBA8 size", 2048, tex_size(NVN_FORMAT_RGBA8, 16, 16, NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET, &al));
+    EXPECT("linear render target alignment", 128, al);
     // A cube array's depth counts layer-faces, as in OpenGL: 12 = two cubes, the size of a 12-layer 2D array (it used to be read as 12 cubes, six times the storage)
     EXPECT("64x64 RGBA8 cube array of depth 12 = 2D array of 12 layers", tex_size3(NVN_TEXTURE_TARGET_2D_ARRAY, NVN_FORMAT_RGBA8, 64, 64, 12),
            tex_size3(NVN_TEXTURE_TARGET_CUBEMAP_ARRAY, NVN_FORMAT_RGBA8, 64, 64, 12));
