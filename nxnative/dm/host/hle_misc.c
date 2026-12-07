@@ -2,6 +2,8 @@
 // On the real device each goes through IPC or a system applet; the host gives results as single-player offline. Pure-computation SDK parts (hash, util, software Opus) are not taken over, the original implementation is used directly.
 #include "hle.h"
 #include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 // ---------- aoc add-on content (the DLC NSPs in the player's folder) / ec shop (excluded) ----------
 // Owned add-on content indices (ascending), fixed at the first query:
@@ -10,6 +12,9 @@
 //   No DM_AOC_DIR: none (on a Switch 2 Mario 1.2.1 uses it to tell whether the upgrade pack is owned, and the user has no Mario add-on content files).
 //   DM_AOC_OWNED=0: always none (test switch, for runs without the DLC).
 // The list holds every index the scan accepts (1..AOC_MAX), or readdir order decides which DLC go unreported (Super Smash Bros. Ultimate has 99)
+// A DM_AOC_DIR the app may search but not list (opendir EACCES, as the RomFS of an Android data pack in issue #9, where open by name still worked; hle_fs.c path_component):
+// each index folder is looked up by name instead. Without that the host reported no DLC and the game ran on without it (issue #688: Pokémon Legends: Z-A's side missions
+// then ask to buy Mega Dimension, which it decides from the index-2 mount and its keyfile.dat)
 enum { AOC_MAX = 2000 };
 static int g_aoc[AOC_MAX], g_naoc = -1;
 static int aoc_int_cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
@@ -20,6 +25,12 @@ static void aoc_load(void) {
     if (e && !strcmp(e, "0")) why = "DM_AOC_OWNED=0";
     else if (dir && *dir) {
         why = dir; DIR *d = opendir(dir); struct dirent *ent;
+        if (!d) {
+            int err = errno; struct stat st; char p[1280];
+            LOG("[RED] aoc: cannot list %s (%s): looking up each DLC folder by name", dir, strerror(err));
+            for (int i = 1; i <= AOC_MAX && g_naoc < (int)(sizeof g_aoc / sizeof *g_aoc); i++)
+                if (snprintf(p, sizeof p, "%s/%d", dir, i) < (int)sizeof p && !stat(p, &st) && S_ISDIR(st.st_mode)) g_aoc[g_naoc++] = i;
+        }
         while (d && (ent = readdir(d)) && g_naoc < (int)(sizeof g_aoc / sizeof *g_aoc)) {
             char *end; long i = strtol(ent->d_name, &end, 10);
             if (ent->d_name[0] >= '1' && ent->d_name[0] <= '9' && !*end && i <= AOC_MAX) g_aoc[g_naoc++] = (int)i;
