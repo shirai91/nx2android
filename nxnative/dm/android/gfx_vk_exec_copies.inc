@@ -347,6 +347,15 @@ static void copy_t2t(const p_copy_t2t *c) {
     vk_watch(s, "copy source"); vk_watch(d, "copy destination");
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, s); vk_tex_prepare(cb, d); vk_img_barrier_all(cb);
     VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
+    // sub_of picks one aspect for VkBufferImageCopy; a texture-to-texture copy copies both depth and stencil on combined
+    // formats (The Legend of Zelda: Echoes of Wisdom copies its 1024x576 D24S8 depth-stencil target into a second one before
+    // its rift stencil-volume pass and samples the copy's stencil in its rift shaders), and STENCIL_BIT on STENCIL8 over D24S8.
+    if (!(c->flags & DM_COPY_RESOLVE)) {
+        VkImageAspectFlags as = (sf->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (sf->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags ad = (df->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (df->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags both = (as ? (s->aspect & as) : s->aspect) & (ad ? (d->aspect & ad) : d->aspect);
+        if (both) ss.aspectMask = ds.aspectMask = both;
+    }
     // Vulkan refuses (vkEndCommandBuffer fails for the whole submission) a region outside either image or a blit the format cannot do: regions are clipped
     // to both images' levels, a copy with nothing left is skipped
     int32_t sw = (int32_t)(s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1), sh = (int32_t)(s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1);
@@ -369,7 +378,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (k.sr.width <= 0 || k.sr.height <= 0 || k.dr.width <= 0 || k.dr.height <= 0) { vk_img_barrier_all(cb); return; }
     if (!(c->flags & DM_COPY_RESOLVE) && (mir || !(k.sr.width == k.dr.width && k.sr.height == k.dr.height && sf->vk == df->vk))) {   // a blit: both formats must allow it (and linear filtering)
         VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, sf->vk, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, df->vk, &dp);
-        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect)) {
+        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect) || ((s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) && s->fmt != d->fmt)) {
             if (depth_scale(cb, s, d, ss, ds, &k)) return;
             VKRED_ONCE(75, "texture blit between formats %d → %d that cannot be blitted (%dx%d → %dx%d, present %llu): skipped", s->fmt, d->fmt, k.sr.width, k.sr.height, k.dr.width, k.dr.height, (unsigned long long)g_tex_frame); vk_img_barrier_all(cb); return; }
         if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) || (s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) k.flags &= ~1u;   // nearest where linear is not allowed
