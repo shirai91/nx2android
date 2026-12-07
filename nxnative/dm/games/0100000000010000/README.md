@@ -42,4 +42,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- Not recorded.
+- A save could stay on "Saving..." for good, at random (issue #262): the game's save thread finished before the game had marked the save as started. Fixed by the profile's same-core scheduling (`core_preempt`, as the Switch schedules a core); port the game again to get it.

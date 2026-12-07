@@ -162,4 +162,31 @@ class SdCardWarning(unittest.TestCase):
         self.assertTrue(tab.romfs_sd_warn.isHidden())
 
 
+@unittest.skipIf(QApplication is None, 'PySide6 is needed for the GUI tests')
+class ModsAndAspect(unittest.TestCase):   # the Mods field (porter port --mod, once each) and Picture aspect (--aspect)
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def args(self, mods, aspect=None, typed=None):
+        with patch.object(PortTab, 'refresh_devices'):
+            tab = PortTab(None)
+        self.addCleanup(tab.deleteLater)
+        tab.folder.setText('/games/x'); tab.mods.setText(mods)
+        if aspect is not None: tab.aspect.setCurrentIndex(tab.aspect.findData(aspect))
+        if typed is not None: tab.aspect.setEditText(typed)
+        got = []
+        with patch('gui.app.config.load', return_value={'keys': '/k'}), patch.object(tab, 'run', side_effect=got.append): tab.start()
+        return got[0]
+
+    def test_each_mod_and_the_aspect_become_arguments(self):
+        a = self.args(' /mods/a.zip | /my mods/b folder |  ', '21:9')
+        self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '--mod'], ['/mods/a.zip', '/my mods/b folder'])
+        self.assertEqual(a[a.index('--aspect') + 1], '21:9')
+        a = self.args('')
+        self.assertNotIn('--mod', a); self.assertNotIn('--aspect', a)   # the game's own aspect: nothing passed
+        a = self.args('', typed='2.4:1')
+        self.assertEqual(a[a.index('--aspect') + 1], '2.4:1')
+
+
 if __name__ == '__main__': unittest.main()

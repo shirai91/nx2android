@@ -32,6 +32,7 @@ static struct {
     int (*update)(APerformanceHintSession *, int64_t);
     int (*report)(APerformanceHintSession *, int64_t);
     int (*set_threads)(APerformanceHintSession *, const int32_t *, size_t);
+    void (*close)(APerformanceHintSession *);   // (Android 13: a session made again with other threads, hint_threads_scan)
     // Android 15: the frame's GPU time beside its CPU time (the GPU's clock follows it too)
     int (*report2)(APerformanceHintSession *, AWorkDuration *);
     AWorkDuration *(*wd_create)(void);
@@ -39,7 +40,7 @@ static struct {
     // Android 16: a load that rises now, for the clocks to follow at once rather than over the next frames
     int (*increase)(APerformanceHintSession *, bool cpu, bool gpu, const char *name);
 } H;
-static APerformanceHintSession *g_hint; static int64_t g_hint_target; static int32_t g_hint_tids[8]; static int g_hint_n;
+static APerformanceHintManager *g_hint_mgr; static APerformanceHintSession *g_hint; static int64_t g_hint_target; static int32_t g_hint_tids[10]; static int g_hint_n;
 static AWorkDuration *g_wd;   // made once, its fields set for each frame's report
 
 static int64_t perf_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec; }
@@ -103,6 +104,10 @@ static void gpu_turbo(void) {
     pthread_mutex_lock(&g_turbo_mu);
     if (g_turbo_dead) { pthread_mutex_unlock(&g_turbo_mu); return; }
     const char *e = getenv("DM_GPU_TURBO"); int tm = dm_pacing_turbo(), want = tm == 2 ? turbo_auto(g_turbo_on) : tm == 3 ? turbo_need(g_turbo_on) : tm;   // dm_pacing.c; e names it in the log
+    // A run that ends without on_pause / on_destroy (force-stopped, killed, crashed) leaves the power control off for the whole device: on the Y700 the next
+    // runs of the app, built without the turbo, drew Link's Awakening's docked frames in 6.2 ms of GPU instead of 8.3-8.7 until DM_GPU_TURBO=0 gave it back.
+    // So the first call gives it back whatever the last run left, unless this run wants the turbo now; a device without KGSL refuses quietly
+    { static int first = 1; if (first) { first = 0; if (!want && !turbo_set(0)) LOG("[perf] the GPU's own clock control set at start-up (a run that ended with DM_GPU_TURBO on leaves it off for the whole device)"); } }
     if (want != g_turbo_on) {
         if (turbo_set(want)) {
             g_turbo_dead = 1;
@@ -127,6 +132,7 @@ static void hint_init(int64_t target) {
     H.get = dlsym(lib, "APerformanceHint_getManager"); H.create = dlsym(lib, "APerformanceHint_createSession");
     H.update = dlsym(lib, "APerformanceHint_updateTargetWorkDuration"); H.report = dlsym(lib, "APerformanceHint_reportActualWorkDuration");
     H.set_threads = dlsym(lib, "APerformanceHint_setThreads");   // Android 14
+    H.close = dlsym(lib, "APerformanceHint_closeSession");
     H.report2 = dlsym(lib, "APerformanceHint_reportActualWorkDuration2");   // Android 15
     H.wd_create = dlsym(lib, "AWorkDuration_create");
     H.wd_start = dlsym(lib, "AWorkDuration_setWorkPeriodStartTimestampNanos"); H.wd_total = dlsym(lib, "AWorkDuration_setActualTotalDurationNanos");
@@ -135,15 +141,18 @@ static void hint_init(int64_t target) {
     H.increase = dlsym(lib, "APerformanceHint_notifyWorkloadIncrease");   // Android 16
     if (!H.get || !H.create || !H.report) { LOG("[perf] no APerformanceHint on this Android: CPU hints off"); return; }
     APerformanceHintManager *m = H.get(); if (!m) return;
-    g_hint_tids[0] = (int32_t)gettid(); g_hint_n = 1;
+    g_hint_mgr = m; g_hint_tids[0] = (int32_t)gettid(); g_hint_n = 1;
     g_hint = H.create(m, g_hint_tids, (size_t)g_hint_n, target); g_hint_target = target;
     LOG("[perf] ADPF session %s (target %.2f ms, thread %d; GPU time %s, load increases %s)", g_hint ? "open" : "refused", target / 1e6, g_hint_tids[0],
         H.report2 ? "reported" : "not reported", H.increase ? "signalled" : "not signalled");
 }
 // The other threads that do frame work: the presenting thread is the game's render thread, and its main thread (the simulation) and job workers set
 // the pace as much. Every 300 frames the threads that used at least 15% of a core since the last look join the session (up to 5 besides the
-// presenting one), the ones that went idle leave it. Without them NEO's main thread ran on mid cores at 1.9 of 3.5 GHz and its bursts made
-// 45 to 80 ms frames. Needs APerformanceHint_setThreads (Android 14)
+// presenting ones), the ones that went idle leave it. Without them NEO's main thread ran on mid cores at 1.9 of 3.5 GHz and its bursts made
+// 45 to 80 ms frames. Android 14 changes the session's threads (APerformanceHint_setThreads). Android 13 has no such call, and the session held the presenting
+// thread alone (AYN Thor: every port's log said "ADPF session open" and never listed threads): there a session with the new threads replaces the old one (made
+// first, so a refusal keeps the old), only when a busy thread is missing from it or one of its threads ended. A new session starts the hint's history again,
+// so a thread that went idle stays in until then. DM_ADPF_BUSY=<percent> (start-up) sets the share of a core that makes a thread busy (default 15; a lower one shows the thread changes on a light title screen)
 static uint64_t task_ticks(int tid) {
     char p[64], b[512]; snprintf(p, sizeof p, "/proc/self/task/%d/stat", tid);
     FILE *f = fopen(p, "r"); if (!f) return 0;
@@ -160,9 +169,15 @@ static void hint_threads_scan(int32_t self) {
     struct { int tid; uint64_t used; } cur[512]; int nc = 0; struct dirent *e;
     while ((e = readdir(d)) && nc < 512) { int tid = atoi(e->d_name); if (tid <= 0) continue; cur[nc].tid = tid; cur[nc].used = task_ticks(tid); nc++; }
     closedir(d);
-    int32_t pick[8]; int npick = 0; pick[npick++] = self;
+    // The other threads seen presenting (the last 3) stay in while they live: Pokémon Sword / Shield present from three threads in turn, and with only the one
+    // presenting at the scan the set changed every 10-60 s (Android 13 made the session again each time, and one of them at a time had the hint)
+    static int32_t pres[4]; int seen = 0; for (int j = 0; j < 4; j++) seen |= pres[j] == self;
+    if (!seen) { memmove(pres + 1, pres, sizeof pres - sizeof pres[0]); pres[0] = self; }
+    int32_t pick[10]; int npick = 0; pick[npick++] = self;
+    for (int j = 0; j < 4; j++) { if (!pres[j] || pres[j] == self) continue; for (int i = 0; i < nc; i++) if (cur[i].tid == pres[j]) { pick[npick++] = pres[j]; break; } }
     if (secs > 0) {
-        long hz = sysconf(_SC_CLK_TCK); double need = 0.15 * secs * (double)(hz > 0 ? hz : 100);
+        static double busy = -1; if (busy < 0) { const char *e = getenv("DM_ADPF_BUSY"); double v = e ? atof(e) : 0; busy = v > 0 && v <= 100 ? v / 100 : 0.15; }
+        long hz = sysconf(_SC_CLK_TCK); double need = busy * secs * (double)(hz > 0 ? hz : 100);
         for (int k = 0; k < 5; k++) {   // the busiest first
             int best = -1; uint64_t bu = 0;
             for (int i = 0; i < nc; i++) {
@@ -177,13 +192,22 @@ static void hint_threads_scan(int32_t self) {
         }
     }
     np = 0; for (int i = 0; i < nc; i++) { prev[np].tid = cur[i].tid; prev[np].ticks = cur[i].used; np++; }
-    if (!g_hint || !H.set_threads) return;
+    if (!g_hint || (!H.set_threads && (!H.close || !g_hint_mgr))) return;
     int same = npick == g_hint_n; for (int i = 0; same && i < npick; i++) { int in = 0; for (int j = 0; j < g_hint_n; j++) in |= g_hint_tids[j] == pick[i]; same = in; }
     if (same) return;
-    if (H.set_threads(g_hint, pick, (size_t)npick)) { LOG("[perf] ADPF: the session refused threads"); return; }
+    if (H.set_threads) { if (H.set_threads(g_hint, pick, (size_t)npick)) { LOG("[perf] ADPF: the session refused threads"); return; } }
+    else {
+        int join = 0, gone = 0;   // a busy thread outside the session; a session thread no longer in the process
+        for (int i = 0; i < npick; i++) { int in = 0; for (int j = 0; j < g_hint_n; j++) in |= g_hint_tids[j] == pick[i]; join |= !in; }
+        for (int j = 0; j < g_hint_n; j++) { int live = 0; for (int i = 0; i < nc; i++) live |= cur[i].tid == g_hint_tids[j]; gone |= !live; }
+        if (!join && !gone) return;
+        APerformanceHintSession *s = H.create(g_hint_mgr, pick, (size_t)npick, g_hint_target);
+        if (!s) { static int said; if (!said++) LOG("[perf] ADPF: a session with the busy threads was refused: the old one stays"); return; }
+        H.close(g_hint); g_hint = s;
+    }
     memcpy(g_hint_tids, pick, sizeof(int32_t) * (size_t)npick); g_hint_n = npick;
     char l[160]; size_t o = 0; for (int i = 0; i < npick; i++) o += snprintf(l + o, sizeof l - o, " %d", pick[i]);
-    LOG("[perf] ADPF session threads:%s", l);
+    LOG("[perf] ADPF session threads:%s%s", l, H.set_threads ? "" : " (a new session: no setThreads before Android 14)");
 }
 
 // DM_PIN_REPLAY (start-up): the replay thread (DM_NVN_ASYNC, hle_nvn.c replay_main) kept to the fastest cores. prime: the cores of the highest maximum clock
@@ -264,6 +288,7 @@ static int g_step = 0; static _Atomic int g_adapt = 1; static int64_t g_work_his
 static int64_t g_last_change, g_last_up, g_up_hold = 2000000000; static int g_ok_frames; static uint64_t g_game_period;   // the period the game asks for, before the adaptive step
 static int g_nshown;
 static _Atomic int g_android_game_mode, g_game_mode_performance;
+static _Atomic int g_game_paces;   // the game runs its own 60/30 controller: the governor went back to the top step and takes no more steps (adapt_frame)
 static _Atomic int g_fps_pin = -1;
 void dm_perf_game_mode(int mode) { atomic_store(&g_android_game_mode, mode); }   // main-thread onResume; policy changes stay on the presenting thread
 static int adaptive_enabled(void) {
@@ -296,6 +321,7 @@ static int64_t work_p95(void) { return work_pct(95); }
 // Cardfight!! Vanguard Dear Days 2 presents at interval 1 (60 fps on the Switch) and steps by the time that really passed: its boot screens changed every 3.0 s at 60 and at
 // 30 fps alike (screen recordings on the Odin 2), so a 30 cap halves the work without slowing the game
 __attribute__((weak)) int dm_fps_ceiling(void) { return 0; }
+__attribute__((weak)) uint64_t dm_nvn_interval_changes(void) { return 0; }   // hle_nvn.c: the game's own present interval changes so far (adapt_frame)
 __attribute__((weak)) int dm_opmode(void) { return 0; }   // hle_oe.c: 0 handheld, 1 docked (DM_ADAPT_OPMODE_RESET)
 static int fps_pin(void);
 static int fps_cap_step(void) {
@@ -379,6 +405,20 @@ static void adapt_frame(int64_t work, int64_t now) {
     g_work_hist[g_nwork++ % 64] = work;
     { static unsigned k; if (++k % 600 == 0) LOG("[perf] adaptive frame rate: %.0f fps, frame work p50 %.1f / p90 %.1f / p95 %.1f ms (last %.1f ms); late on screen %d of 64, step-downs held back %u", 1e9 / STEPS[g_step], work_pct(50) / 1e6, work_pct(90) / 1e6, work_p95() / 1e6, work / 1e6, shown_late(), g_held_back); }
     int pin = fps_pin(); if (pin >= 0) { if (g_step != pin) { g_step = pin; g_last_change = now; g_nshown = 0; } return; }
+    // The first frames start the 4 s settle as a change does (g_last_change 0: launch, or Game Mode's reset). Without it the start-up frames were judged at once:
+    // Link's Awakening stepped to 40 fps 1.2 s after launch on its boot frames (p90 27.6 ms, no display readings yet), where its own 60/30 controller flipped the
+    // present interval 1 ↔ 2 about 20 times a second, and the rate stayed there for 42 s (Y700, docked)
+    if (!g_last_change) { g_last_change = now; return; }
+    // A game that runs its own 60/30 controller (it sets present interval 2 after a frame that ran long, 1 again after a short one) slows itself down already, and
+    // a step of ours under it is a frame that runs long in its own measure, every frame: Link's Awakening at 40 fps flipped its interval 1 ↔ 2 about 10 times a
+    // second, frames p95 50 ms, and in its measure the work never fitted 60 again (p90 21 ms against 14-16 at 60; Y700, docked, Mabe Village). Six changes of
+    // the game's interval within a second while a step of ours holds it take the rate back to the top for good: the game's own controller paces it from there.
+    // At the top the interval changes are not ours (Super Mario Bros. Wonder's controller, judged against its hold in dm_perf_present) and decide nothing here
+    if (atomic_load(&g_game_paces)) return;
+    { static uint64_t c0; static int64_t t0; uint64_t c = dm_nvn_interval_changes();
+      if (g_step == fps_cap_step() || now - t0 >= 1000000000ll) { c0 = c; t0 = now; }
+      else if (c - c0 >= 6) { atomic_store(&g_game_paces, 1); g_step = fps_cap_step(); g_last_change = now; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
+          LOG("[perf] adaptive frame rate: %.0f fps for good: the game changed its own present interval %llu times in %.1f s under the step (its own 60/30 controller paces it)", 1e9 / STEPS[g_step], (unsigned long long)(c - c0), (now - t0) / 1e9); return; } }
     // DM_ADAPT_OPMODE_RESET (profile, default off): an operation mode change starts the governor again from the top step, as at launch. Fire Emblem: Three Houses
     // rebuilds its render targets on the switch (frames p90 29.7 ms, 7 of 64 late on the AYN Odin 2) and stepped down to 40 fps; at 40 the clocks dropped and its
     // work stayed over the 60 fps budget (p90 17.8 ms handheld, 19.7 docked), so it never stepped back up, even after going back to handheld where it had held 60

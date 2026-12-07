@@ -22,6 +22,9 @@ class AdaptiveFrameRate(unittest.TestCase):
         controller = csrc.between(src, 'static const int64_t STEPS[]', '// hle_nvn.c, the first acquire')
         hint, shown = controller.index('// The frame\'s work to the CPU hint'), controller.index('// The frames\' time on screen')
         controller = controller[:hint] + controller[shown:]   # without hint_report: the Android hint API (H, g_hint), called only from dm_perf_frame
+        weak = '__attribute__((weak)) uint64_t dm_nvn_interval_changes(void) { return 0; }'
+        self.assertIn(weak, controller)
+        controller = controller.replace(weak, 'static uint64_t g_test_itv; uint64_t dm_nvn_interval_changes(void) { return g_test_itv; }')   # the game's interval changes, set by the test
         harness = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -43,6 +46,13 @@ int main(int argc, char **argv) {
     if (median) setenv("DM_ADAPT_UP_PCT", "50", 1); else unsetenv("DM_ADAPT_UP_PCT");
     game_mode_sync();   // presenting-frame policy initialization
     assert(dm_present_period_adapt(16666667) == 16666667);
+    // launch: the first frame starts the four-second settle, so slow start-up frames step nothing down
+    for (int i = 0; i < 64; i++) g_work_hist[i] = 30000000;
+    g_nwork = 64;
+    adapt_frame(30000000, 500000000ll);
+    assert(g_step == 0 && g_last_change == 500000000ll);
+    adapt_frame(30000000, 3000000000ll);
+    assert(g_step == 0);
     g_step = 1; g_last_change = 1000000000ll; g_up_hold = 20000000000ll;
     g_nwork = 64; g_nshown = 64;
     for (int i = 0; i < 64; i++) g_work_hist[i] = mixed_work(i);
@@ -65,6 +75,18 @@ int main(int argc, char **argv) {
     assert(g_step == 1 && g_last_change == 26000000000ll);
     assert(g_up_hold == 40000000000ll);  // a failed recovery doubles the hold
     assert(g_nwork == 0 && g_nshown == 0 && g_ok_frames == 0);
+
+    // a game that flips its own present interval under our 40 fps step (its own 60/30 controller) goes back to the top step for good
+    g_last_change = 26000000000ll;   // (the changes are counted from the last frame at the top step)
+    adapt_frame(19000000, 26100000000ll);
+    g_test_itv += 5; adapt_frame(19000000, 26600000000ll);
+    assert(g_step == 1 && !g_game_paces);   // five changes: not yet
+    g_test_itv += 1; adapt_frame(19000000, 26900000000ll);
+    assert(g_step == 0 && g_game_paces);
+    g_nwork = 64; g_nshown = 64; for (int i = 0; i < 64; i++) { g_work_hist[i] = 30000000; g_late[i] = 1; }
+    adapt_frame(30000000, 40000000000ll);
+    assert(g_step == 0);   // no more steps
+    assert(dm_present_period_adapt(16666667) == 16666667);
     return 0;
 }
 '''
