@@ -128,7 +128,6 @@ class GlslcNroDetectionTests(unittest.TestCase):
                 env={},
                 aoc=aoc_dir if has_aoc else None,
                 GLSLC_SECS=Port.GLSLC_SECS,
-                GLSLC_KEYS=Port.GLSLC_KEYS,
                 GLSLC_SMALL=10,
                 glslc_todo=lambda: (None, ['v0']),
             )

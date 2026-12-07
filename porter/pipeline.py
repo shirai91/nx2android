@@ -566,11 +566,6 @@ class Port:
         ue_cached = self.ue_why and all((self.dirs[v] / 'ue_shaders/stamp').is_file() and
                                       (self.dirs[v] / 'ue_shaders/stamp').read_text() == nsp.ue_stamp(self.dirs[v]) for v in self.versions)
         self.glslc_why = src['glslc_capture'][1] if src['glslc_capture'][0] else ''
-        # A profile's glslc_capture device (game.tsv): no boot capture. The game compiles at run time on the device as usual, and a program the
-        # bundle lacks is saved by the Vulkan host (gfx_vk_shader.c vk_shader_missing) for the next port (Crash Team Racing Nitro-Fueled compiles none in a headless boot)
-        gc = self.g.get('glslc_capture', '')
-        if gc not in ('', 'device'): raise BuildError(f'{self.g.id}: glslc_capture must be device or absent: {gc}')
-        if gc == 'device': self.glslc_why = ''
         capture_needed = self.glslc_why and self.glslc_todo()[1]
         why = ('' if self.oodle_mac else self.oodle_why) or ('' if ue_cached else self.ue_why) or ('' if uel_cached else self.uel_why) or (self.glslc_why if capture_needed else '')
         if why:
@@ -586,9 +581,6 @@ class Port:
 
     # ---- shaders compiled by the game's GLSLC at boot, captured on the Android device ----
     GLSLC_SECS = 60
-    # A every 4 s from 5 s on during the capture run (DM_KEYS, as upstream's build_ipa_from_nsp.py GLSLC_KEYS): Crash Team Racing Nitro-Fueled compiles its two run-time
-    # programs only once its title screen has had a button press; the run keeps its own save and temporary storage, so whatever the presses choose is thrown away with them
-    GLSLC_KEYS = '5:A*7/4'
     GLSLC_SMALL = 16 << 20   # Preserve main's small-file startup RomFS staging.
 
     def glslc_todo(self):
@@ -610,7 +602,9 @@ class Port:
         import uuid
         want, todo = self.glslc_todo()
         # A profile's glslc_capture_route (game.tsv): seconds, DM_KEYS steps and optional DM_KBD text in separate columns, for a game that compiles after interactive setup
-        secs, keys, keyboard = self.GLSLC_SECS, self.GLSLC_KEYS, ''
+        # (Crash Team Racing Nitro-Fueled compiles its two run-time programs only once its title screen has had a button press). Without one the boot presses no keys;
+        # the run keeps its own save and temporary storage, so whatever the presses choose is thrown away with them
+        secs, keys, keyboard = self.GLSLC_SECS, '', ''
         route = self.g.get('glslc_capture_route', '')
         if route:
             duration, _, steps = route.partition('	')
@@ -679,8 +673,9 @@ class Port:
             if aoc_dir: env_pairs.append(('AOC_DIR', 'aoc'))
             env_pairs += [('SAVE', 'save'), ('TEMP', 'temp'), ('GLSLC_CAPTURE', 'capture'), ('NVN_SHMAP', 'shader_map.tsv')]
             env = {f'DM_{key}': f'{dev}/{value}' for key, value in env_pairs}
-            env['DM_KEYS'] = keys
-            if keyboard: env['DM_KBD'] = keyboard
+            if route:   # only a profile's glslc_capture_route presses keys or types text
+                env['DM_KEYS'] = keys
+                if keyboard: env['DM_KBD'] = keyboard
             command = ' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())
             PROG.set(step='capturing run-time shaders')
             say(f'booting {self.app_name} on the Android device to capture its run-time shaders (up to {secs} seconds)')
