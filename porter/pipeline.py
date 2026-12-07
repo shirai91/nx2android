@@ -527,7 +527,10 @@ class Port:
         if self.gl: say(f"{self.app_name} renders with OpenGL ({src['graphics'][1]}): the Android host hands its GL calls to the device's OpenGL ES driver"); return
         if gfx != 'nvn': raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): the Android host replays NVN or OpenGL ES only so far')
         import ue3
-        self.ue3_packages = {v: list(ue3.packages(self.dirs[v] / 'RomFS')) for v in self.versions}
+        self.ue3_packages = {}
+        for v in self.versions:
+            try: self.ue3_packages[v] = list(ue3.packages(self.dirs[v] / 'RomFS'))
+            except ValueError as e: raise BuildError(f'{v}: invalid UE3 package: {e}') from e
         self.ue3_why = 'UE3 packages need the game decoder' if any(self.ue3_packages.values()) else ''
         # Game Freak's GFPAKs and Trinity packs with Oodle entries: decoded by the game's own decoder on the Android device (device_oodle); PKZ packs still need the Mac host
         self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
@@ -826,8 +829,7 @@ class Port:
             PROG.set(step="building the host as a tool for the game's Oodle decoder")
             nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', host, '--exe', '--jobs', str(self.o.jobs)] + ([] if self.o.debug else ['--release']),
                     self.logs / 'android_oodle_host.log', env=self.env)
-            self.ODEV = adb.shell('mktemp -d /data/local/tmp/nx2a-oodle.XXXXXXXX').strip()
-            adb.shell(f'mkdir -p {self.ODEV}/mods')
+            adb.shell(f'rm -rf {self.ODEV}; mkdir -p {self.ODEV}/mods', check=False)
             adb.push_file(host / 'dmhost', f'{self.ODEV}/dmhost'); adb.push_tree(self.patched, f'{self.ODEV}/mods')
             self.oodle_adb = adb
         adb.push_file(job, f'{self.ODEV}/job.bin'); nsp.rmtree(job)

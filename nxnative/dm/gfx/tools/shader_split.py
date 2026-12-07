@@ -1982,7 +1982,9 @@ def scan_file(args):
             with open(cache, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
                 found = ue3_shaders(d, '/' + rel)
             return rel, uniq_keys(found), var_pairs(found), {}
-        if ue3.shader_blocks(path) is not None: red(f'/{rel}: UE3 shader cache has not been decoded')
+        try: blocks = ue3.shader_blocks(path)
+        except ValueError as e: red(f'/{rel}: {str(e).removeprefix(f"{path}: ")}')
+        if blocks is not None: red(f'/{rel}: UE3 shader cache has not been decoded')
     if ue_modern_pack(path):   # an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
         print(f'skipped {rel}: {os.path.getsize(path):,} bytes, an Unreal modern pak or an IoStore container (the shaders are in the shader code archives)', flush=True)
         return rel, {}, set(), {}
