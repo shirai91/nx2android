@@ -294,9 +294,13 @@ class Pak:
         return b''.join(out)
 
     def legacy_shader_entries(self):
-        """The files the split needs: versions 4 and 7 keep shaders inline in the cooked packages, version 8 in shader code libraries; an inline version 11 pak (inline_set) its cooked packages and the global shader cache"""
+        """The files the split needs: versions 4 and 7 keep shaders inline in the cooked packages, version 8 in shader code libraries (.ushaderbytecode) or, for a game that ships none
+        (Trials of Mana), inline as well: the engine's global shaders in GlobalShaderCache-*.bin and each material's shader map in its .uexp; an inline version 11 pak (inline_set) its
+        cooked packages and the global shader cache"""
         if self.version == 11: return ((name, self.entry(name)) for name in self.files if name.endswith(INLINE_SUFFIXES))
-        return ((name, entry) for name, entry in self.files.items() if self.version < 8 or name.endswith('.ushaderbytecode'))
+        def inline(name):
+            return name.endswith('.uexp') or (name.endswith('.bin') and name.rsplit('/', 1)[-1].startswith('GlobalShaderCache-'))
+        return ((name, entry) for name, entry in self.files.items() if self.version < 8 or name.endswith('.ushaderbytecode') or inline(name))
 
 def archive_v1_shaders(b):
     """An Unreal 4.22 version 1 shader library: yield (decoded record, frequency) in table order"""

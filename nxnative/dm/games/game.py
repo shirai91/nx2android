@@ -174,6 +174,8 @@ def header(g):
     if slb not in ('on', 'off'): sys.exit(f'{g.id}: sock_loopback must be on or off: {slb}')
     mml = g.get('mem_map_limit', 'off')   # MapPhysicalMemory refused beyond the application pool, as on Horizon (hle_svc.c): on / off
     if mml not in ('on', 'off'): sys.exit(f'{g.id}: mem_map_limit must be on or off: {mml}')
+    aw = g.get('alias_writable', 'off')   # the alias region stays writable whole and unmapping only drops its pages to zero (hle_svc.c; Android and Linux): on / off
+    if aw not in ('on', 'off'): sys.exit(f'{g.id}: alias_writable must be on or off: {aw}')
     gts = g.get('gpu_timestamps', 'submission')   # counter timestamps (nvn_mtl.m rep_ticks): submission = one time per submission, segment = the GPU start / end of the segment holding the report
     if gts not in ('submission', 'segment'): sys.exit(f'{g.id}: gpu_timestamps must be submission or segment: {gts}')
     gtr = g.get('gpu_tick_rate', '19.2')   # the unit of counter timestamps in MHz (nvnDeviceGetTimestampInNanoseconds converts back): 19.2 = the system counter's, 614.4 = the GPU clock Unreal's NVN RHI divides by
@@ -203,6 +205,7 @@ def header(g):
          f'#define DM_GAME_ARGS {q(g.get("game_args", ""))}',   # game arguments when the command line gives none (main.c; Octopath Traveler 0: Unreal's -SwitchVirtualAddressSpaceSize=)
          f'#define DM_GAME_ENV {q(g.get("game_env", ""))}',   # KEY=VALUE pairs getenv answers (hle_os.c; Absolum: .NET's DOTNET_GCRegionRange)
          f'#define DM_GAME_MEM_MAP_LIMIT {int(mml == "on")}',
+         f'#define DM_GAME_ALIAS_WRITABLE {int(aw == "on")}',
          f'#define DM_GAME_SOCK_LOOPBACK {int(slb == "on")}',
          f'#define DM_GAME_SMALL_VPOOL_SPARSE {int(svs == "on")}',
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
