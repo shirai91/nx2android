@@ -160,6 +160,8 @@ def header(g):
     if tcu not in ('on', 'off'): sys.exit(f'{g.id}: tex_cpu_uncached must be on or off: {tcu}')
     tds = g.get('tex_dyn_slots', 'off')   # shaders whose texture handle the translator could not trace to one slot: slot indices in c2, the bound slots in the fallback arrays (nvn_mtl.m): on / off
     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tex_dyn_slots must be on or off: {tds}')
+    tsu = g.get('tex_sparse_upload', 'off')   # a SPARSE-flagged 2D texture on a physical pool is uploaded at its first use with DM_NVN_CPU_TEX2D_FIRST_USE, compressed or not (gfx_vk_tex.c): on / off
+    if tsu not in ('on', 'off'): sys.exit(f'{g.id}: tex_sparse_upload must be on or off: {tsu}')
     ok = g.get('order_keep', 'off')   # Android: NVN barriers of only ORDER_PRIMITIVES / ORDER_FRAGMENTS(_TILED) keep the pass open unless the next draw needs them (android/gfx_vk_exec.c g_order_keep): on / off
     if ok not in ('on', 'off'): sys.exit(f'{g.id}: order_keep must be on or off: {ok}')
     t2r = g.get('android_tbuf_2d_row', 'off')   # Android: a 2D texture bound in a texture buffer slot is read as its row 0 (gfx_vk_tex.c vk_tex_row_view): on / off
@@ -221,6 +223,7 @@ def header(g):
          f'#define DM_GAME_TEX_DIRTY_UPLOAD {int(tdu == "on")}',
          f'#define DM_GAME_TEX_DYN_SLOTS {int(tds == "on")}',
          f'#define DM_GAME_TEX_CPU_UNCACHED {int(tcu == "on")}',
+         f'#define DM_GAME_TEX_SPARSE_UPLOAD {int(tsu == "on")}',
          f'#define DM_GAME_GPU_TS_SEGMENT {int(gts == "segment")}',
          f'#define DM_GAME_GPU_TICK_NUM {384 if gtr == "614.4" else 12}ull',   # counter ticks per 625 ns
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',

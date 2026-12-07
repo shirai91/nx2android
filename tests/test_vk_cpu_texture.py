@@ -66,6 +66,7 @@ int main(void) {
  if (!TEX2D_ON) {   /* without the profile switch an uncompressed 2D texture keeps its old path; compressed ones are still uploaded */
   assert(cpu_content_tex(&t,&rgba)==0 && marked==0); assert(cpu_content_tex(&t,&bc)==1);
   assert(cpu_content_tex(&t,&dec_bc)==1);   /* and a CPU-decoded one is uploaded without the 2D switch too */
+  t.d.flags=NVN_TEXTURE_FLAGS_SPARSE; assert(cpu_content_tex(&t,&rgba)==0);   /* nor does the sparse row's own switch help without the 2D one */
   return 0; }
  assert(cpu_content_tex(&t,&rgba)==1 && marked==1);
  vkimg_t alias={.gpu_w=1,.pool=(uint64_t)(uintptr_t)&pool,.off=16,.size=16}; g_by_key.vals[0]=&alias;
@@ -78,6 +79,10 @@ int main(void) {
  memset(pixels,0,sizeof pixels); assert(cpu_content_tex(&t,&rgba)==0);
  pixels[63]=255; assert(cpu_content_tex(&t,&bc)==1);
  assert(cpu_content_tex(&t,&dec_bc)==1);   /* the same for a CPU-decoded BC format, with the 2D switch on */
+ /* SPARSE on a physical pool is a 2D table of its own row: uploaded compressed or not (Refunct's block-compressed tables) */
+ t.d.flags=NVN_TEXTURE_FLAGS_SPARSE;
+ if (DM_GAME_TEX_SPARSE_UPLOAD) { assert(cpu_content_tex(&t,&rgba)==1); assert(cpu_content_tex(&t,&bc)==1); assert(cpu_content_tex(&t,&dec_bc)==1); }
+ else assert(cpu_content_tex(&t,&rgba)==0);
  return 0;
 }
 '''
@@ -90,7 +95,8 @@ class CpuTexture(unittest.TestCase):
             for on in (0,1):
                 for uncached in (0,1):
                     for image in (0,1):
-                        exe=p/f'test{on}_{uncached}_{image}'
-                        subprocess.run(['cc','-std=c11',f'-DTEX2D_ON={on}',f'-DIMAGE_ON={image}',
-                                        f'-DDM_GAME_TEX_CPU_UNCACHED={uncached}',str(p/'test.c'),'-o',str(exe)],check=True)
-                        subprocess.run([str(exe)],check=True)
+                        for sparse in (0,1):
+                            exe=p/f'test{on}_{uncached}_{image}_{sparse}'
+                            subprocess.run(['cc','-std=c11',f'-DTEX2D_ON={on}',f'-DIMAGE_ON={image}',
+                                            f'-DDM_GAME_TEX_CPU_UNCACHED={uncached}',f'-DDM_GAME_TEX_SPARSE_UPLOAD={sparse}',str(p/'test.c'),'-o',str(exe)],check=True)
+                            subprocess.run([str(exe)],check=True)
