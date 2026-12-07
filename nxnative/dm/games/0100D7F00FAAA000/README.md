@@ -7,7 +7,7 @@
 |---|---|
 | Status | **wip** |
 | Title ID | `0100D7F00FAAA000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v0 OPPO Pad OPD2101 (Snapdragon 870, Adreno 650, Android 15) |
 | App package | `org.nx2a.t0100d7f00faaa000` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |

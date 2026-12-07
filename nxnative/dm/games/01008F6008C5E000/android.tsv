@@ -22,4 +22,4 @@ env	DM_VK_ZC_CHUNK_MB=512
 # Scarlet's DM_VK_X_FLAT_VS=45cd97ab0aae9cdc:8 (alpha coverage off on the paving-stone vertex shader, env_titanmaterialstandard.bnsh here) is not carried over:
 # on the Odin 2 the Cabo Poco paving-stone path, shown magenta with :1 to confirm the shader, drew no black seams without the row, from two camera angles.
 readme_image	docs/images/pokemon-violet.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.0

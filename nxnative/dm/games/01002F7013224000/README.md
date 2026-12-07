@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `01002F7013224000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.runefactory5` |
 

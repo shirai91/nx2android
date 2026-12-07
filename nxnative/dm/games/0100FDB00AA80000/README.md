@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `0100FDB00AA80000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v65536 iQOO 9 V2171A (Snapdragon 8 Gen 1, Adreno 730, Android 15) |
 | App package | `org.nx2a.t0100fdb00aa80000` |
 
