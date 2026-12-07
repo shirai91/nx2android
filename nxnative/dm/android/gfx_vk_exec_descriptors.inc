@@ -54,10 +54,15 @@ static uint32_t ubo_word(int st, int reg, int off) {
     if (u && u->addr && off >= 0 && (uint64_t)off + 4 <= (u->size ? u->size : 4) && vk_pool_of(u->addr + off, 4)) vk_ubd_read(u->addr + off, 4, (uint8_t *)&v);   // with the deferred updates
     return v;
 }
-// Type 1 combines two raw UBO words before either pool ID is extracted.
+static int ubo_sampler_merge(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("DM_VK_UBO_SAMPLER_MERGE"); on = e && atoi(e) != 0; }
+    return on;
+}
+// Type 1 combines two raw UBO words before either pool ID is extracted (opt-in DM_VK_UBO_SAMPLER_MERGE=1).
 static uint32_t ubo_tex_raw(int st, const dmsv_bind *b) {
     uint32_t a = ubo_word(st, b->reg, b->off), c = 0;
-    if (b->samp == RS_UBO && b->count == 1) c = ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8);
+    if (ubo_sampler_merge() && b->samp == RS_UBO && b->count == 1) c = ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8);
     return a | c;
 }
 // The texture and sampler pools the replayed command buffer last bound, as bases in the host's tables (hle_nvn.c dpool_base; 0 for the first pool of each kind). Handles that bind
@@ -113,7 +118,7 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int nearest
     case RS_TEX: sid = (int)(texh >> 20); seq = g_tex_sseq; break;
     case RS_SLOT: sid = b->samp_arg >= 0 && b->samp_arg < 128 ? (int)(S.samp[st][b->samp_arg] >> 20) : 0; seq = sid ? S.samp_sseq[st][b->samp_arg] : 0; break;
     case RS_ID: sid = b->samp_arg; break;
-    case RS_UBO: sid = b->kind == RK_TEX_UBO && b->count == 1 ? (int)(texh >> 20) : (int)(mem_handle(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) & ~0xfffffull) >> 20); break;
+    case RS_UBO: sid = ubo_sampler_merge() && b->kind == RK_TEX_UBO && b->count == 1 ? (int)(texh >> 20) : (int)(mem_handle(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) & ~0xfffffull) >> 20); break;
     default: break;
     }
     VkSampler vk_samp_by_id_nearest(int sid), vk_samp_at(int sid, uint64_t seq, int nearest); uint64_t mtl_samp_seq(void);
@@ -505,8 +510,10 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
         if (k == RK_SBUF || k == RK_SBUF_UBO || k == RK_IMG || k == RK_IMG_UBO || k == RK_IMG_TBUF) { vk_readback_unknown(); break; }
         if (d != RD_UBO && d != RD_SAMPLED && d != RD_TBUF && d != RD_IMAGE && d != RD_SAMPLER) { vk_readback_unknown(); break; }
     }
-    // Writable graphics buffers must be collected every draw: a later CPU-decoded handle can depend on this draw's writes.
-    int memo = st < 3 && !shader_wmem(s) && !g_x_nosetmemo && !g_tracing && !g_var_now && !g_x_nosetc && !g_x_nodrvc && !g_ubolog_key && g_td_off < 0 && set_memo_ok(s), verify = 0;
+    // Writable graphics buffers must be collected every draw (opt-in DM_VK_GRAPHICS_STORAGE_WRITE=1): a later CPU-decoded handle can depend on this draw's writes.
+    static int gfx_storage_write = -1; if (gfx_storage_write < 0) { const char *e = getenv("DM_VK_GRAPHICS_STORAGE_WRITE"); gfx_storage_write = e && atoi(e) != 0; }
+    int gfx_wmem = st != 5 && gfx_storage_write && shader_wmem(s);
+    int memo = st < 3 && !gfx_wmem && !g_x_nosetmemo && !g_tracing && !g_var_now && !g_x_nosetc && !g_x_nodrvc && !g_ubolog_key && g_td_off < 0 && set_memo_ok(s), verify = 0;
     uint32_t vd[96]; uint64_t vum = 0, vim = 0;   // verify: what the memo gave
     if (!memo) g_memo_why[5]++;
     // the constant buffer descriptors now, unless the last set holds without looking at them (nothing moved since)
@@ -557,8 +564,8 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
                 // bound from the 256-byte boundary below it, the boundary the translator offsets every access from (shader_vk.py SB_ALIGN; a multiple of any device's minimum alignment)
                 const VkDeviceSize al = SB_ALIGN; if (V.props.limits.minStorageBufferOffsetAlignment > al) VKRED_ONCE(41, "storage buffer alignment %llu above %llu", (unsigned long long)V.props.limits.minStorageBufferOffsetAlignment, (unsigned long long)al);
                 bi[nw] = (VkDescriptorBufferInfo){buf, p->boff + off - off % al, n + off % al};
-                // Writable graphics buffers too: later bindless handles need their completed bytes.
-                if (b->kind != RK_UBO_PTR && (st == 5 || shader_wmem(s))) { void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(a, n); }   // a dispatch's storage buffers: taken as written
+                // Writable graphics buffers too (opt-in DM_VK_GRAPHICS_STORAGE_WRITE=1): later bindless handles need their completed bytes.
+                if (b->kind != RK_UBO_PTR && (st == 5 || gfx_wmem)) { void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(a, n); }   // a dispatch's storage buffers: taken as written
             } else if (b->kind == RK_SBUF && st != 5 && !shader_wmem(s) && sparse_sbuf_desc(guest_a, n, &bi[nw])) { /* read-only sparse storage: snapshot into this submission */ }
             else bi[nw] = (VkDescriptorBufferInfo){vk_zero_buffer(), 0, 65536};
             break; }

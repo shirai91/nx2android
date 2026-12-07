@@ -190,6 +190,7 @@ typedef struct {
 vkshader_t *vk_shader(uint64_t key, int stage);   // NULL when the bundle has no such shader
 vkshader_t *vk_shader_gs_topo(vkshader_t *gs, VkPrimitiveTopology topo);   // the geometry shader translated for the draw's input primitive (shader_vk.py gs_variant_key); gs when there is none
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi, uint32_t colors);   // the module, or its variant (integer views; extra outputs; fragment depth written)
+int vk_typed_color_output(void);   // DM_VK_TYPED_COLOR_OUTPUT=1 (start-up, default 0): build typed colour-output fragment variants
 int vk_shader_gs_split_ready(vkshader_t *s); // both modules exist before either pass may be recorded
 void vk_shaders_open(const char *path);
 VkBuffer vk_support_buffer(void);

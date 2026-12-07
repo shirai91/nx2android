@@ -77,6 +77,8 @@ DM_MOVIE	str		debug	?	main.c
 DM_MOVIE_AAC_MPEG_ORDER	str		debug	?	audioconverter_mediacodec.c	
 DM_MOVIE_AUDIO_SLOTS	int		profile	start	hle_movie.c	audio output buffers of a movie with sound (4 up to the decoder's maximum). Default: the maximum
 DM_MOVIE_FAST	bool		profile	start	movie_avc.c hle_nvn.c nvn_deswizzle.c	the movie frame's NEON NV12 -> RGBA conversion (bit-exact) and block-linear copies a whole GOB at a time (the same addresses). MMBN Legacy Collection Vol. 1 and 2: 30 -> 60 fps on an Odin 2 in Standard mode
+DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP	bool	0	profile	start	hle_movie.c	1 = native-texture video output accepts client buffer capacity 0 when Data() is a valid NVNtexture object (capacities 1..7 and NULL data are still rejected)
+DM_MOVIE_RESET_STATE	bool	0	profile	start	hle_movie.c movie_avc.c	1 = clear stale AAC packet state on movie decoder reset and reset AVC timestamp remapping on codec close/flush
 DM_MOVIE_TRACE	str		debug	?	hle_movie.c	
 DM_MOVIE_TRUST_FRAME_BUFFER	bool		profile	start	hle_movie.c	a video decoder in CPU mode writes a whole NV12 frame into the client buffer even when the capacity the game gave is smaller: Dying Light: Platinum Edition sets 8 on a buffer it allocated for the whole frame (main+0x2ee49c), and the check left the screen without movie frames
 DM_MSL_DIR	str		debug,ios	?	hle_gl.m nvn_mtl.m hle_vk.m	
@@ -219,6 +221,7 @@ DM_RUMBLE_LOG	str		debug	?	hle_hid.c	Count input values before deduplicating mot
 DM_SAVE	str		app	?	saves_android.c nvn_mtl.m hle_fs.c	the save folder (the Android front end sets it)
 DM_SCREEN_MATCH	str		debug,ios	?	front_mac.m	
 DM_SF_TRACE	str		debug	?	hle_sf.c	
+DM_SHADER_CBUF_BOUNDS	bool	0	profile	start	shader_vk.py	1 = translator treats RZ-based LDC offsets as unsigned absolute and clamps folded constant-buffer loads to the 64 KiB bank (shader_vk.py)
 DM_SHAKE_G	float		debug	start	front_android.c DmGamepad.m	how hard (in G beyond gravity, 1.5 by default) the device must be shaken for the controller's six-axis sensor to be shaken (`DM_BTN_SHAKE`, `host/hle_hid.c`; Super Mario Odyssey's cap throw). Each detected shake logs `front end: device shaken (peak … G)`; `ctl.txt` `Shake~0.4` shakes it without the 
 DM_SHARED_FONT	str		porter	?	hle_sdk16.c	the standard shared font the player chose (porter --shared-font)
 DM_SHARED_FONT_EXT	str		porter	?		the Nintendo extension shared font the porter made (nintendo_ext.ttf)
@@ -276,6 +279,7 @@ DM_VK_FDZ	bool	1	profile	live	gfx_vk_exec.c	no fragment-depth variants: draws th
 DM_VK_FLIPY	bool		debug	live	gfx_vk_exec.c	the old clip-space y convention (pictures flip)
 DM_VK_FMT_4444	bool	0	profile	start	gfx_vk_tex.c	1 = NVN RGBA4 textures (format 0x39) get VK_FORMAT_A4B4G4R4_UNORM_PACK16 where the device samples it, not the 16-bit table value (64033, not a format); Star Ocean First Departure R's UI text
 DM_VK_FRONT	int		debug	start	gfx_vk_exec.c	2`
+DM_VK_GRAPHICS_STORAGE_WRITE	bool	0	profile	start	gfx_vk_exec_descriptors.inc	1 = disable descriptor-set memoization and mark bound storage buffers GPU-written for graphics shaders that write memory, so later CPU-decoded bindless handles see their writes
 DM_VK_GS_SPLIT	bool	0	profile	live	gfx_vk_exec.c	1 = split geometry-shader draws (gfx_vk_gs_split.c)
 DM_VK_GS_SPLIT_BATCH	bool	1	debug	live	gfx_vk_exec.c	0 = run each split geometry-shader draw in its own pass instead of batching effects into one attachment-less pass (A/B)
 DM_VK_IMG_BLOCKS	bool		debug	start	gfx_vk_core.c	small images take a slot of a shared memory block (default); 0: every image gets memory of its own (A/B)
@@ -365,11 +369,13 @@ DM_VK_TEXDUMP_LEVEL	int		debug	?	gfx_vk_exec.c	=n: that mip level instead of lev
 DM_VK_TRACE_FRAME	str		debug	live	gfx_vk_exec.c	trace every pass of the next submission whose targets match (a whole effect chain in one log); trace lines also describe each sampler (wrap, filters, LOD, border)
 DM_VK_TRACE_PASS	int		debug	live	gfx_vk_exec.c	`-2` lists one submission's passes; `n` logs every draw of pass n once (targets, depth target, textures, pipeline state); the `-2` list also shows each barrier's NVN bits and where each pass was ended from (an offset in `libdmhost.so`), each dispatch's storage buffers (`s<n> <address>+<size>`, for a
 DM_VK_TRACE_SIZE	str		debug	live	gfx_vk_exec.c	trace the (n+1)th pass whose first colour target has that size (and formats): pass numbers move by tens from frame to frame
+DM_VK_TYPED_COLOR_OUTPUT	bool	0	profile	start	gfx_vk_shader.c	1 = build fragment shader variants that bitcast declared colour outputs to match integer or float attachment formats (falls back to the original module on unsupported SPIR-V shapes)
 DM_VK_UBD_HEAP	hex		debug	live	gfx_vk_exec.c	a deferred uniform update keeps no copy in ordinary memory, and the shadows read its bytes back from the submission's scratch buffer, as before (`gfx_vk_core.c` `vk_sub_update`). Scratch is mapped GPU memory, not cached on Adreno: those reads were 17 to 33% of the replay thread on Breath of the Wild
 DM_VK_UBD_KEEP	hex		debug	live	gfx_vk_exec.c	every landed uniform update stays listed until its submission completes, as before (`gfx_vk_core.c` `vk_ubd_land`: one of the same range replaces the one in flight), for A/B runs against `replay per frame`
 DM_VK_UBO_COMPONENT	bool	0	profile	start	gfx_vk_shader.c	1 = fragment shaders' uniform buffer loads that pick a vector component at a non-constant index load the whole vector and take the component with OpVectorExtractDynamic (gfx_vk_ubo_comp.c). Turnip (Mesa) as vulkan.ad07xx.so on the Odin 2 (Adreno 740) did not give each invocation its own component: Pokémon Violet's lighting shader drew hair white in 8-row waves
 DM_VK_UBO_LOG	hex		debug	live	gfx_vk_exec.c	log the next n uniform buffers that shader reads (every word up to 512 bytes, a hash; for register 0 of a vertex shader also its vertex stream 0; for an indexed draw, the index data's hash and range, every word of the first vertex the draw reads, and once per index data every index and vertex). Use 
 DM_VK_UBO_LOG_FROM	int		debug	live	gfx_vk_exec.c	with `DM_VK_UBO_LOG`: the 512 bytes logged start at that offset (a multiple of 16), for fields deeper in a buffer (Unreal's 4 KB view buffer). A memdump of a logged address comes too late: ring buffers are reused within the 2 s a ctl line takes
+DM_VK_UBO_SAMPLER_MERGE	bool	0	profile	start	gfx_vk_exec_descriptors.inc	1 = OR the separate UBO sampler word into the raw UBO texture handle for single-element RS_UBO bindless bindings before extracting pool IDs
 DM_VK_UBWC	int	3	profile	start	gfx_vk_tex.c	framebuffer compression mode bits (Adreno UBWC)
 DM_VK_VALIDATE	str		debug	start	gfx_vk_core.c	Khronos validation layer; its messages go to the log. The APK must carry it (`mkapk.py --extra-so <libVkLayer_khronos_validation.so>`; built copy in `tools/vvl`)
 DM_VK_VATTR_LOG	hex		debug	start	gfx_vk_exec.c	once, the vertex inputs that shader's first draw really has: location, NVN format, stream, offset, stride, divisor, buffer address

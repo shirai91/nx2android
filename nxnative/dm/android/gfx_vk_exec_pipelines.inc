@@ -274,9 +274,9 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         if ((kind == 2 && (stg[0]->local[1] >> l & 1)) || (kind == 1 && (stg[0]->local[2] >> l & 1))) vi_flip |= 1u << l;
     }
     // Two bits per colour location: 0 inactive, 1 float/normalized/scaled, 2 uint, 3 sint.
-    // Classify the actual Vulkan attachment, including format views, not the texture's base format.
+    // Classify the actual Vulkan attachment, including format views, not the texture's base format (opt-in DM_VK_TYPED_COLOR_OUTPUT=1).
     uint32_t colors = 0;
-    for (uint32_t a = 0; fs && a < k->ncol && a < 8; a++) {
+    if (vk_typed_color_output() && fs) for (uint32_t a = 0; a < k->ncol && a < 8; a++) {
         uint32_t cls = 1;
         switch ((VkFormat)k->cfmt[a]) {
         case VK_FORMAT_UNDEFINED: cls = 0; break;
