@@ -17,3 +17,4 @@ uint64_t guest_ns(void) { return now_ns(); }
 int dm_detclock_enabled(void) { return 0; }
 __thread _Atomic int dm_host_work;   // referenced by hle_thread.c; in the host it is defined in hle_nvn.c
 pthread_key_t g_key18;   // read by hle_thread.c's SVC entry and pause signal; in the host it is defined in loader.c (never created here: those paths do not run)
+uint64_t dm_bigstack_call(uint64_t (*fn)(void *), void *arg) { return fn(arg); }   // hle_bigstack.c: the test's threads run on host stacks, so no switch
