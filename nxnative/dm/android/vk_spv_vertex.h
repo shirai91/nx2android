@@ -3,7 +3,7 @@
 // Scaled inputs: a float input whose USCALED / SSCALED format the device cannot fetch (Adreno 740 has no vertex-buffer support for R8G8B8A8_USCALED,
 // the D3D9 UBYTE4 bone indices of Toy Story 3 Complete Edition's skinned characters: without this every character pipeline was skipped) is fetched as
 // UINT / SINT of the same layout and converted on load (OpConvertUToF / OpConvertSToF), which gives exactly the values the scaled fetch would.
-// Integer inputs fetched by a float format (UNORM / SNORM / half float) are retyped to float and bitcast back on load.
+// Integer inputs fetched by a float format (DM_VK_INT_ATTR_FLOAT_FETCH: UNORM / SNORM / half float) are retyped to float and bitcast back on load.
 // The mask: bits 0..15 flip signedness (int inputs), 16..31 float input fetched as uint, 32..47 float input fetched as sint, 48..63 int input fetched as float (bit = location).
 #include <stdint.h>
 #include <stdlib.h>

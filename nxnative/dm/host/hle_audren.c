@@ -115,17 +115,17 @@ static void ev_check(void) {
                  LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
     if (g_ev_layout == 1) g_handle[1] = (void *)own; else *(void **)g_handle[1] = own;
 }
-// A second renderer the game opens while the first is running is driven too (every game, as seedds nxnative drives up to 4 renderers), by the same render thread right after each frame of the first, its
+// DM_AUDREN_SECOND=1 (profile): a second renderer the game opens while the first is running is driven too, by the same render thread right after each frame of the first, its
 // DeviceSink output mixed into the same block. Crash Team Racing Nitro-Fueled's Bink movies open their own renderer (48 kHz, 32 voices) beside the game's (32 kHz); closing a movie
 // stops its voice, requests the memory pool detach, updates, and waits on that renderer's event until the pool is detached (main+0x46f7a0). Undriven, its event never signaled and
-// the main thread waited forever after the first logo movie
-static int g_second = 1;                     // on for every game
+// the main thread waited forever after the first logo movie. Off: the second renderer is left undriven, as before
+static int g_second = -1;                    // the switch (read once)
 static void *g2_handle[2]; static int g2_open;   // the second renderer, under g2_mu (Close takes it before the SDK frees the renderer)
 static pthread_mutex_t g2_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *g_sys_main;                  // the first renderer's AudioRenderSystem (its updates keep the catch-up logic; the second's go straight to the SDK)
 static __thread int t_which;                 // 1: this exec is the render thread's for the first renderer, 2: for the second
 static int16_t g2_frame[FRAME_MAX * 2]; static int g2_frame_n;
-static int second_on(void) { return g_second; }
+static int second_on(void) { if (g_second < 0) { const char *e = getenv("DM_AUDREN_SECOND"); g_second = e && *e == '1'; } return g_second; }
 static void render_main(void *arg) {
     (void)arg;
     void (*exec)(void *, void *) = gsym("_ZN2nn5audio29ExecuteAudioRendererRenderingENS0_19AudioRendererHandleE");
@@ -155,7 +155,7 @@ static void render_main(void *arg) {
             ev_check(); g_frame_n = 0; t_which = 1; exec(g_handle[0], g_handle[1]); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
         }
         pthread_mutex_unlock(&g_order_mu);
-        if (g_second > 0) {   // the second renderer: one frame per block, mixed in
+        if (g_second > 0) {   // the second renderer (DM_AUDREN_SECOND): one frame per block, mixed in
             pthread_mutex_lock(&g2_mu);
             if (g2_open) {
                 g2_frame_n = 0; t_which = 2; exec(g2_handle[0], g2_handle[1]); t_which = 0;
@@ -223,7 +223,7 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
             pthread_mutex_lock(&g2_mu);
             int busy = g2_open; if (!busy) { g2_handle[0] = handle[0]; g2_handle[1] = handle[1]; g2_open = 1; }
             pthread_mutex_unlock(&g2_mu);
-            if (!busy) { LOG("audren: a second renderer, driven by the render thread and mixed in"); return r; }
+            if (!busy) { LOG("audren: a second renderer, driven by the render thread and mixed in (DM_AUDREN_SECOND)"); return r; }
         }
         LOG("[RED] audren: a second renderer (the host drives only one)"); return r;
     }
@@ -246,6 +246,7 @@ HLE_FORCE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", "close 
     // Join the render thread first (it checks g_open every round and at most every 10 ms while waiting for the output): it may be inside exec(), which uses the renderer the SDK is about to free.
     // A fixed 20 ms sleep used to stand in for this, and a renderer reopened inside that window ran a second thread over the first one's static buffers
     if (obj == g_handle[0] && g_render_tt) { atomic_store(&g_open, 0); dm_guest_thread_join(g_render_tt); g_render_tt = NULL; }
+    if (obj == g_handle[0]) g_sys_main = NULL;   // a renderer opened after this one is the first again: its AudioRenderSystem takes g_sys_main on its first update
     if (g_second > 0) { pthread_mutex_lock(&g2_mu); if (g2_open && obj == g2_handle[0]) { g2_open = 0; LOG("audren: second renderer closed"); } pthread_mutex_unlock(&g2_mu); }
     void *owned = objmap_del(obj);
     orig(obj, state);
@@ -455,7 +456,7 @@ static Result render_once(uint8_t *sys, int16_t *dst, int *nout) {
     pthread_mutex_unlock(&g_render_mu);
     return RES_OK;
 }
-// The render thread's exec of the second renderer renders into its own frame; its first renderer's exec records that renderer's AudioRenderSystem
+// The render thread's exec of the second renderer (DM_AUDREN_SECOND) renders into its own frame; its first renderer's exec records that renderer's AudioRenderSystem
 static Result h_ars_ExecAny(uint8_t *sys) {
     if (t_which == 2) return render_once(sys, g2_frame, &g2_frame_n);
     if (t_which == 1 && !g_sys_main) g_sys_main = sys;
@@ -482,7 +483,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRendering
 HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
           Result, h_ars_Update, uint8_t *sys, void *o, size_t on, void *p, size_t pn, const void *in, size_t inn) {
     static Result (*orig)(void *, void *, size_t, void *, size_t, const void *, size_t); if (!orig) orig = gsym("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
-    if (g_second > 0 && g_sys_main && sys != g_sys_main) return orig(sys, o, on, p, pn, in, inn);   // the second renderer: the render thread renders it every frame
+    if (g_second > 0 && g_sys_main && sys != g_sys_main) return orig(sys, o, on, p, pn, in, inn);   // the second renderer (DM_AUDREN_SECOND): the render thread renders it every frame
     static uint64_t last_r = ~0ull;
     static _Atomic uint64_t last_u_ns; static _Atomic int ntr;
     const char *tre = getenv("DM_AUDREN_TRACE"); int tr = tre != NULL;   // (live: a DM_CTL env line)
