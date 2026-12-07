@@ -1915,10 +1915,12 @@ def zlib_shaders(d, label):
         o = m.start()
         if o < end or (d[o] << 8 | d[o + 1]) % 31: continue
         z = zlib.decompressobj()
-        try: x = z.decompress(mv[o:o + 4096]); x += b'' if z.eof else z.decompress(mv[o + 4096:])   # the first 4 KB alone: zlib copies its whole input, and most candidates fail in a few bytes
+        try:
+            x = z.decompress(mv[o:o + 4096]); fed = min(o + 4096, len(d))   # the first 4 KB alone: zlib copies its whole input, and most candidates fail in a few bytes
+            if not z.eof: x += z.decompress(mv[o + 4096:]); fed = len(d)
         except zlib.error: continue
         if not z.eof or CTL_MAGIC not in x: continue
-        end = len(d) - len(z.unused_data)   # a stream's own bytes hold no other stream
+        end = fed - len(z.unused_data)   # a stream's own bytes hold no other stream; unused_data is the rest of the last call's input only
         tag = 'TFXO' if x.startswith(TFXO) else 'ZLIB'; got = []; bad = []
         for c in re.finditer(re.escape(CTL_MAGIC), x):
             a = c.start(); nctl = struct.unpack_from('<I', x, a + 0x20)[0] if a + 0x708 <= len(x) else 0
@@ -1930,8 +1932,8 @@ def zlib_shaders(d, label):
         if not got:   # control sections, but not each followed by its code area
             n = len(out); lb = f'{label}#{tag}-{o:#x}'; scan_blob(x, lb, out); out += glslc_shaders(x, lb, need=False)   # '-', not '@': not SINGLE_STAGE, a BNSH in it pairs its own
             if len(out) > n: continue
-        for a, why in bad: red(f'{label} {tag}@{o:#x} @{a:#x}: {why}')
-        if not got: red(f'{label} {tag}@{o:#x}: a zlib stream with NVN control sections, none read')
+        for a, why in bad: print(f'[RED] {label} {tag}@{o:#x} @{a:#x}: {why}; left out', flush=True)   # not red(): this reader runs on every game's main, and a 4-byte magic may match by chance; a shader left out still makes the tables differ from the profile
+        if not got: print(f'[RED] {label} {tag}@{o:#x}: a zlib stream with NVN control sections, none read', flush=True)
         out += got
     return out
 
