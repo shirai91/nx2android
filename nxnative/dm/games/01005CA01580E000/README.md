@@ -11,6 +11,12 @@
 | Tested build and device | v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.persona5royal` |
 
+The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
+
+| Row | What it does |
+|---|---|
+| `DM_VK_TEX_CLEAR_MASK=1` | 1 = a texture clear (ClearTexture) of some channels only writes only those channels, with a draw whose colour write mask is the clear's; skipped where the draw … |
+
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
 

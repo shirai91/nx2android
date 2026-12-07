@@ -182,9 +182,13 @@ int main(int argc,char **argv) {
             assert(fabsf(last_clear.float32[1]-(shared?0.04044994f:0.0031308f))<0.00001f);
             assert(fabsf(last_clear.float32[2]-1.0f)<0.00001f && last_clear.float32[3]==0.25f);
         }
-        if(!strcmp(argv[1],"clear_mask")) {   // a clear of some channels only (Persona 5 Royal's alpha-only clear, mask 0x8) is the masked draw, not ClearColorImage
+        if(!strcmp(argv[1],"clear_mask")) {   // a clear of some channels only (Persona 5 Royal's alpha-only clear, mask 0x8) is the masked draw with DM_VK_TEX_CLEAR_MASK=1, not ClearColorImage
             setup(fmt[f],srgb[f/2],srgb[f/2]);masked_clears=0;last_clear=(VkClearColorValue){{-1,-1,-1,-1}};
-            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.mask=0x8,.c.f={0,0,0,1}};clear_tex(&c);
+            p_clear_tex c={.tex=&dst,.r={0,0,0,32,32,1},.mask=0x8,.c.f={0,0,0,1}};
+            setenv("DM_VK_TEX_CLEAR_MASK","0",1);clear_tex(&c);   // off (the default): the whole clear, as before
+            assert(masked_clears==0 && last_clear.float32[3]==1);
+            last_clear=(VkClearColorValue){{-1,-1,-1,-1}};
+            setenv("DM_VK_TEX_CLEAR_MASK","1",1);clear_tex(&c);
             assert(masked_clears==1 && last_clear.float32[0]==-1);
             c.mask=0xf;clear_tex(&c);assert(masked_clears==1 && last_clear.float32[3]==1);
         }

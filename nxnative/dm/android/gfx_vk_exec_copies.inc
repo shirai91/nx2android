@@ -493,9 +493,9 @@ static void clear_tex(const p_clear_tex *c) {
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
-        // ClearColorImage writes every channel: a clear of some channels only is a masked draw (tex_clear_masked), as seedds
+        // ClearColorImage writes every channel: with DM_VK_TEX_CLEAR_MASK=1 (a profile sets it) a clear of some channels only is a masked draw (tex_clear_masked), as seedds
         // nxnative's Metal backend draws it (clear_tex_tri), and skipped only where the draw cannot be done (Persona 5 Royal clears only the alpha of its 1920x1080 scene target after a battle's 3D pass; cleared whole, the battle was black
-        // under the menus).
+        // under the menus). Default 0: every channel is cleared, as before.
         {   // the channels the image has: a mask that keeps all of them is a whole clear (an R8 target cleared with mask 0x1)
             VkFormat x = im->fmt; uint32_t have = 0xf;
             if (x == VK_FORMAT_R8_UNORM || x == VK_FORMAT_R8_SNORM || x == VK_FORMAT_R8_UINT || x == VK_FORMAT_R8_SINT || x == VK_FORMAT_R16_UNORM || x == VK_FORMAT_R16_SFLOAT ||
@@ -504,7 +504,8 @@ static void clear_tex(const p_clear_tex *c) {
                      x == VK_FORMAT_R16G16_SFLOAT || x == VK_FORMAT_R16G16_UINT || x == VK_FORMAT_R16G16_SINT || x == VK_FORMAT_R32G32_SFLOAT || x == VK_FORMAT_R32G32_UINT ||
                      x == VK_FORMAT_R32G32_SINT) have = 0x3;
             else if (x == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || x == VK_FORMAT_R5G6B5_UNORM_PACK16 || x == VK_FORMAT_B5G6R5_UNORM_PACK16) have = 0x7;
-            if ((c->mask & have) != have) {
+            const char *e = getenv("DM_VK_TEX_CLEAR_MASK");
+            if ((c->mask & have) != have && e && atoi(e)) {
                 if (rg.layerCount == 1 && tex_clear_masked(cb, c, l)) { vk_img_barrier_all(cb); return; }
                 VKRED_ONCE(178, "texture clear of channels %#x only: skipped", c->mask); vk_img_barrier_all(cb); return; }
         }
