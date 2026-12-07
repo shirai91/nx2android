@@ -7,6 +7,13 @@
 #include <string.h>
 #include <math.h>
 #include "nxnative/dm/gfx/nvn/nvn_obj.h"
+// setenv is POSIX, not C11: -std=c11 hides it on glibc, and mingw has none (its CRT's _putenv instead)
+#ifdef _WIN32
+int _putenv(const char *);
+static int setenv(const char *k, const char *v, int o) { (void)o; char b[256]; snprintf(b, sizeof b, "%s=%s", k, v); return _putenv(b); }
+#else
+int setenv(const char *, const char *, int);
+#endif
 /* TYPES */
 #define VKCHK(x) assert((x)==VK_SUCCESS)
 static int red_calls;
@@ -80,8 +87,8 @@ static void vkCmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage
 }
 static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearColorValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)r;assert(n==1);last_clear=*v;}
 static void vkCmdClearDepthStencilImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearDepthStencilValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)v;(void)n;(void)r;abort();}
-// t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so these are never reached
-#define VKLOG(...) abort()
+// t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so vk_buf_at and the rest are never reached (transfer_image logs the images it makes)
+#define VKLOG(...) ((void)0)
 static int vk_buf_at(uint64_t a,uint64_t n,VkBuffer *b,VkDeviceSize *o) {(void)a;(void)n;(void)b;(void)o;abort();}
 static void vk_readback_unknown(void) {abort();}
 void vk_gpu_wrote(uint64_t a,uint64_t n) {(void)a;(void)n;abort();}
@@ -91,6 +98,8 @@ static int g_defer_clear, P_cleared;
 static struct { int pass_open; uint32_t pass_w, pass_h; } S;
 static struct { vkimg_t *im; } P_att[9];
 static VkRenderingAttachmentInfo P_da, P_sa;
+// blit_draw (a blit drawn instead of transfer images) is the Vulkan device's: here every blit takes the transfer path, which these cases check
+static int blit_draw(VkCommandBuffer cb,vkimg_t *s,vkimg_t *d,const vkfmt_t *sf,const vkfmt_t *df,VkImageSubresourceLayers ss,VkImageSubresourceLayers ds,const p_copy_t2t *c,int mir) {(void)cb;(void)s;(void)d;(void)sf;(void)df;(void)ss;(void)ds;(void)c;(void)mir;return 0;}
 /* FUNCTIONS */
 static p_copy_t2t setup(int fmt,VkFormat sf,VkFormat df) {
     src=(tex_t){.d={.format=fmt}};dst=src;nimages=2;copies=blits=resolves=retired=barriers=same_image=red_calls=0;fail_alloc=dedicated=direct_allocs=pool_calls=pooled_retired=direct_retired=destroyed=0;bound_offset=0;create_calls=0;fail_n=1;
@@ -100,6 +109,16 @@ static p_copy_t2t setup(int fmt,VkFormat sf,VkFormat df) {
 }
 int main(int argc,char **argv) {
     assert(argc==2);
+    // the other cases check transfer images made and retired per copy (DM_VK_XFER_KEEP=0); "keep" checks the kept ones
+    if(strcmp(argv[1],"keep"))setenv("DM_VK_XFER_KEEP","0",1);
+    if(!strcmp(argv[1],"keep")) {
+        setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UNORM);
+        VkImage a=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8),b=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8);
+        assert(a && a==b && create_calls==1 && !retired && barriers==2);   // the same image again, a layout barrier before each use
+        VkImage c=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8),d=transfer_image(vk_cmd(),VK_FORMAT_B8G8R8A8_SRGB,8,8);
+        assert(c!=a && d!=a && d!=c && create_calls==3 && !retired);   // another size or format: an image of its own
+        assert(transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8)==c && create_calls==3);
+    }
     if(!strcmp(argv[1],"memory")) for(int own=0;own<2;own++) {
         setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UNORM);dedicated=own;
         assert(transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8));

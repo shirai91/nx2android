@@ -31,6 +31,10 @@ static int g_x_tracepass = -1, g_sub_pass, g_prof_on, g_prereset = 1;
 static uint64_t g_prof_ns[8], g_fence;
 static long long g_td_off = -1;
 static struct { uint64_t dispatches; } g_vkst;
+enum { FB_MAX = 32 };
+typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
+static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3], g_coll_st = -1, g_fb_redirect;
+static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }
 static nvn_hmap g_cpipes = {.klen = 24};
 static pthread_mutex_t g_cpipe_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t tick(void) { return 0; }
@@ -45,6 +49,7 @@ void vk_pass_ts(int a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {}
 int vk_readback_ranges(void) { return 0; }
 void vk_readback_unknown(void) { abort(); }
 void vk_gpu_wrote(uint64_t a, uint64_t n) {}
+void vk_cross_invalidate(uint64_t a, uint64_t n) { (void)a; (void)n; }
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {}
 uint64_t vk_fence_done(void) { return 0; }
 static uint64_t mem_handle(uint64_t h) { abort(); }

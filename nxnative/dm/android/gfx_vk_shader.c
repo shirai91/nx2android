@@ -156,6 +156,92 @@ static int spv_is_vec4(const uint32_t *w, uint32_t fn, uint32_t t) {   // a vec4
         if (w[found + 3] != 4) return 0; for (i = 5; i < fn;) { if ((w[i] & 0xffff) == 22 && w[i + 1] == w[found + 2]) return w[i + 2] == 32; i += w[i] >> 16; } return 0; }
     return 0;
 }
+// VQ_S2F_MASK: each OpConvertSToF of an OpSelect between the integer constants -1 and 0 becomes an OpSelect between the float constants -1.0 and 0.0 of
+// the module's 32-bit float type (added before the first function where the module lacks them). Conversions to other types (the translator declares
+// Float64 in every shader; vectors) stay. → NULL when the module has none
+static uint32_t *spv_s2f_mask(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *sites) {
+    uint32_t bound = w[3], ftype = 0, fneg = 0, fzero = 0, n = 0, first_fn = 0;   // ftype: OpTypeFloat 32
+    uint8_t *kind = calloc(bound, 1);   // 1: the constant -1, 2: the constant 0, 3: select(c, -1, 0), 4: select(c, 0, -1), 5: a conversion to rewrite
+    uint32_t *cond = calloc(bound, sizeof *cond);
+    if (!kind || !cond) { free(kind); free(cond); return NULL; }
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff; if (!k || i + k > nw) { n = 0; break; }
+        if (op == 54 && !first_fn) first_fn = i;   // OpFunction
+        if (op == 22 && k == 3 && w[i + 2] == 32 && !first_fn) ftype = w[i + 1];   // OpTypeFloat
+        if (op == 43 && k == 4 && w[i + 2] < bound && (w[i + 3] == 0xFFFFFFFFu || w[i + 3] == 0)) kind[w[i + 2]] = w[i + 3] ? 1 : 2;   // OpConstant
+        if (op == 169 && k == 6 && w[i + 2] < bound && w[i + 4] < bound && w[i + 5] < bound) {   // OpSelect
+            uint8_t a = kind[w[i + 4]], b = kind[w[i + 5]];
+            if ((a == 1 && b == 2) || (a == 2 && b == 1)) { kind[w[i + 2]] = a == 1 ? 3 : 4; cond[w[i + 2]] = w[i + 3]; } }
+        if (op == 111 && k == 4 && w[i + 2] < bound && w[i + 3] < bound && kind[w[i + 3]] >= 3 && kind[w[i + 3]] <= 4 && ftype && w[i + 1] == ftype) {   // OpConvertSToF
+            kind[w[i + 2]] = 5; n++; }
+        i += k; }
+    for (uint32_t i = 5; n && i < first_fn;) { uint32_t k = w[i] >> 16;   // the float constants the module has
+        if ((w[i] & 0xffff) == 43 && k == 4 && w[i + 1] == ftype) { if (w[i + 3] == 0xBF800000u) fneg = w[i + 2]; else if (!w[i + 3]) fzero = w[i + 2]; }
+        i += k; }
+    uint32_t *o = n && first_fn ? malloc((size_t)(nw + 8 + 2 * n) * 4) : NULL, no = 5;
+    if (!o) { free(kind); free(cond); return NULL; }
+    memcpy(o, w, 5 * 4);
+    uint32_t add_neg = !fneg, add_zero = !fzero;
+    if (add_neg) fneg = bound++;
+    if (add_zero) fzero = bound++;
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+        if (i == first_fn) {
+            if (add_neg) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fneg; o[no++] = 0xBF800000u; }
+            if (add_zero) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fzero; o[no++] = 0; } }
+        if (op == 111 && k == 4 && w[i + 2] < w[3] && kind[w[i + 2]] == 5) {
+            uint32_t s = w[i + 3], t = kind[s] == 3;
+            o[no++] = 6u << 16 | 169; o[no++] = w[i + 1]; o[no++] = w[i + 2]; o[no++] = cond[s]; o[no++] = t ? fneg : fzero; o[no++] = t ? fzero : fneg;
+        } else { memcpy(&o[no], &w[i], (size_t)k * 4); no += k; }
+        i += k; }
+    o[3] = bound; *onw = no; *sites = n; free(kind); free(cond); return o;
+}
+// A vertex or tessellation evaluation shader may write ViewportIndex with the translator's capability (ShaderViewportIndexLayerEXT) only where the device has
+// VK_EXT_shader_viewport_index_layer; the translator writes it wherever Maxwell's shader does. Super Smash Bros. Ultimate's last draw of every frame, its copy into the window texture
+// (vertex shader 5d5d42775abf6b19), stores InstanceIndex − BaseInstance (0) there, and the PowerVR CXTP-48-1536 (Pixel 11 Pro), which lacks the feature, drew
+// nothing: a black screen over a correct picture. The variable becomes Private, written and never output, so every primitive goes to viewport 0.
+// NULL with *why empty when the module writes no ViewportIndex variable. NULL with *why naming the reason when it does but is not in the translator's form (a
+// scalar int Output variable, no initializer, only loaded and stored through), or also writes Layer, which shares the capability: the module stays invalid there
+static uint32_t *spv_strip_vpi(const uint32_t *w, uint32_t nw, uint32_t *onw, const char **why) {
+    uint32_t bound = w[3], fn = 0, var = 0, vtype = 0, pointee = 0, scalar = 0; int layer = 0;
+    *why = "";
+    for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) return NULL;
+        if (op == 54) { fn = i; break; }
+        if (op == 15 && n < 4) return NULL;   // OpEntryPoint: execution model, function and a name at least
+        if (op == 71 && n == 4 && w[i + 2] == 11) { if (w[i + 3] == 10) var = w[i + 1]; else if (w[i + 3] == 9) layer = 1; }   // OpDecorate BuiltIn ViewportIndex / Layer
+        if (op == 72 && n == 5 && w[i + 3] == 11 && (w[i + 4] == 10 || w[i + 4] == 9)) { *why = "a block member"; return NULL; }
+        i += n; }
+    if (!fn || !var) return NULL;
+    if (layer) { *why = "beside a Layer output"; return NULL; }
+    for (uint32_t i = 5; i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 59 && w[i + 2] == var) {   // OpVariable
+        if ((w[i] >> 16) != 4 || w[i + 3] != 3) { *why = "not a plain Output variable"; return NULL; }
+        vtype = w[i + 1]; }
+    for (uint32_t i = 5; vtype && i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 32 && w[i + 1] == vtype) pointee = w[i + 3];
+    for (uint32_t i = 5; pointee && i < fn; i += w[i] >> 16) if ((w[i] & 0xffff) == 21 && w[i + 1] == pointee) scalar = 1;   // OpTypeInt
+    if (!scalar) { *why = "not a scalar int"; return NULL; }
+    for (uint32_t i = fn; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) return NULL;
+        // uses of a pointer other than OpLoad / OpStore through it would keep its Output type: access chains, copies, calls, atomics, OpSelect / OpPhi, pointer compares
+        int ptr_use = op == 57 || op == 63 || op == 64 || op == 65 || op == 66 || op == 67 || op == 70 || op == 83 || op == 169 || op == 245 || (op >= 227 && op <= 242) || (op >= 401 && op <= 403);
+        for (uint32_t j = i + 1; ptr_use && j < i + n; j++) if (w[j] == var) { *why = "used other than by OpLoad and OpStore"; return NULL; }
+        if (op == 62 && n >= 3 && w[i + 2] == var) { *why = "stored as a value"; return NULL; }
+        i += n; }
+    uint32_t privp = bound++;   // a pointer the module may declare already can come after the variable (the translator orders declarations by id), so always a new one
+    uint32_t *o = malloc(((size_t)nw + 4) * 4), no = 5; if (!o) return NULL;
+    memcpy(o, w, 5 * 4);
+    for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (i < fn) {
+            if (op == 17 && n == 2 && w[i + 1] == 5254) { i += n; continue; }   // OpCapability ShaderViewportIndexLayerEXT
+            if (op == 10 && n == 10 && !memcmp(&w[i + 1], "SPV_EXT_shader_viewport_index_layer", 36)) { i += n; continue; }   // OpExtension
+            if (op == 71 && n == 4 && w[i + 1] == var && w[i + 2] == 11) { i += n; continue; }
+            if (op == 15 && w[1] < 0x10400) {   // OpEntryPoint: its interface lists only Input and Output variables before SPIR-V 1.4
+                uint32_t j = i + 3; while (j < i + n) { uint32_t x = w[j++]; if (!(x & 0xff) || !(x & 0xff00) || !(x & 0xff0000) || !(x >> 24)) break; }   // past the name
+                uint32_t at = no; memcpy(&o[no], &w[i], (size_t)(j - i) * 4); no += j - i;
+                for (; j < i + n; j++) if (w[j] != var) o[no++] = w[j];
+                o[at] = (no - at) << 16 | 15; i += n; continue; }
+            if (op == 59 && w[i + 2] == var) {
+                o[no++] = 4u << 16 | 32; o[no++] = privp; o[no++] = 6; o[no++] = pointee;
+                o[no++] = 4u << 16 | 59; o[no++] = privp; o[no++] = var; o[no++] = 6; i += n; continue; } }
+        memcpy(&o[no], &w[i], (size_t)n * 4); no += n; i += n; }
+    o[3] = bound; *onw = no; return o;
+}
 static void spv_io_locs(const uint32_t *w, uint32_t nw, uint32_t *in, uint32_t *out) {
     *in = *out = 0; uint32_t fn = nw;
     for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16; if (!n) return; if ((w[i] & 0xffff) == 54) { fn = i; break; } i += n; }
@@ -343,6 +429,9 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
       if (w2) { free(w); w = w2; nw = n2; VKLOG("shader %016llx (stage %d): subgroups of one invocation (the device's subgroup operations in this stage: %#x)", (unsigned long long)key, stage, ops); }
       else if (why[0]) VKLOG("[RED] shader %016llx (stage %d) uses subgroup operations the device lacks in this stage (it has %#x), and %s is not covered by the one-invocation rewrite: left as it is", (unsigned long long)key, stage, ops, why); }
     if (stage == 0) { uint32_t n2 = 0, *w2 = spv_vs_init(w, nw, &n2); if (w2) { free(w); w = w2; nw = n2; } }
+    if ((stage == 0 || stage == 4) && !V.has_vp_out) { uint32_t n2 = 0; const char *why; uint32_t *w2 = spv_strip_vpi(w, nw, &n2, &why);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: ViewportIndex outputs dropped, every primitive to viewport 0 (no VK_EXT_shader_viewport_index_layer; first: shader %016llx)", (unsigned long long)key); }
+        else if (why[0]) VKLOG("[RED] shader %016llx writes ViewportIndex, which the device does not allow (no VK_EXT_shader_viewport_index_layer), and its ViewportIndex output is %s: left as it is, so it may draw nothing", (unsigned long long)key, why); }
     // Maxwell's FMNMX returns the operand that is a number when the other is NaN, and its saturate turns NaN into 0 (IEEE minNum / maxNum, as Metal's fmin / fmax).
     // The translator emits GLSL.std.450 FMin / FMax / FClamp, whose result is undefined for a NaN operand, and Adreno passes the NaN on: their NaN-aware forms NMin /
     // NMax / NClamp give Maxwell's results. Xenoblade Chronicles 3's fur pixel shaders (4fd6e9e891e821cf, f8cc7339c930dc07) take max(0, sqrt(1 - x² - y²)) of
@@ -355,6 +444,8 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           else if (op == 12 && n >= 5 && glsl && w[i + 3] == glsl) { uint32_t *x = &w[i + 4];   // OpExtInst: FMin 37 → NMin 79, FMax 40 → NMax 80, FClamp 43 → NClamp 81
               if (*x == 37) *x = 79; else if (*x == 40) *x = 80; else if (*x == 43) *x = 81; }
           i += n; } }
+    if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;
@@ -556,20 +647,70 @@ static uint32_t *spv_dual(const uint32_t *w, uint32_t nw, uint32_t *onw) {
     memcpy(&o[at + 8], &w[at + 4], (size_t)(nw - at - 4) * 4); *onw = nw + 4;
     return o;
 }
+// A fragment shader's alpha-test variant (gfx_vk_exec.c pkey atest): NVN's alpha test (nvnColorStateSetAlphaTest / nvnCommandBufferSetAlphaRef) compares the
+// alpha of colour output 0 with a reference and discards the fragment when the comparison fails. Vulkan has no fixed-function alpha test, so before each return
+// of the entry point the variant loads output 0, compares its .w with the reference (func: NVN's NEVER 1 .. GEQUAL 7) and kills the invocation on failure.
+// NULL when there is no vec4 float output at location 0
+static uint32_t *spv_alpha_test(const uint32_t *w, uint32_t nw, int func, uint32_t refbits, uint32_t *onw) {
+    static const uint16_t cmp[8] = {0, 0, 184, 180, 188, 186, 183, 190};   // LESS FOrdLessThan, EQUAL FOrdEqual, LEQUAL, GREATER, NOTEQUAL FUnordNotEqual, GEQUAL
+    if (func < 1 || func > 7) return NULL;
+    spvi c = {.w = w, .fn = nw, .bound = w[3]};
+    uint32_t ep = 0, epfn = 0, out0 = 0, ptype = 0; uint8_t *out = calloc(w[3], 1);
+    for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n || i + n > nw) { free(out); return NULL; }
+        if (op == 15) { if (ep || n < 3 || w[i + 1] != 4) { free(out); return NULL; } ep = i; epfn = w[i + 2]; }   // one entry point, a Fragment one
+        if (op == 59 && n >= 4 && w[i + 3] == 3 && w[i + 2] < w[3]) out[w[i + 2]] = 1;   // OpVariable ... Output
+        if (op == 54) { c.fn = i; break; }
+        i += n; }
+    for (uint32_t i = 5; i < c.fn;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (op == 71 && n == 4 && w[i + 2] == 30 && w[i + 3] == 0 && w[i + 1] < w[3] && out[w[i + 1]]) out0 = w[i + 1];   // Location 0
+        i += n; }
+    free(out);
+    if (!ep || !out0 || c.fn == nw) return NULL;
+    for (uint32_t i = 5; i < c.fn;) { uint32_t n = w[i] >> 16; if ((w[i] & 0xffff) == 59 && n >= 4 && w[i + 2] == out0) ptype = w[i + 1]; i += n; }
+    c.nt = malloc(4096 * 4);
+    uint32_t o32[1] = {32}; uint32_t f32 = spvi_decl(&c, 22, o32, 1, 1);
+    uint32_t ov4[2] = {f32, 4}; uint32_t v4 = spvi_decl(&c, 23, ov4, 2, 1);
+    uint32_t op3[2] = {3, v4}; uint32_t pout4 = spvi_decl(&c, 32, op3, 2, 1);
+    uint32_t bt = spvi_decl(&c, 20, o32, 0, 1);   // OpTypeBool
+    if (!f32 || !v4 || !bt || pout4 != ptype || c.nnt + 8 > 4096) { free(c.nt); return NULL; }   // output 0 is not a vec4 of floats
+    uint32_t refc = c.bound++, kf = 0;
+    c.nt[c.nnt++] = 4u << 16 | 43; c.nt[c.nnt++] = f32; c.nt[c.nnt++] = refc; c.nt[c.nnt++] = refbits;   // OpConstant float ref
+    if (func == 1) { kf = c.bound++; c.nt[c.nnt++] = 3u << 16 | 42; c.nt[c.nnt++] = bt; c.nt[c.nnt++] = kf; }   // NEVER: OpConstantFalse
+    uint32_t kill = w[1] >= 0x10600 ? 4416 : 252;   // OpTerminateInvocation from SPIR-V 1.6, OpKill before
+    uint32_t nret = 0; for (uint32_t i = c.fn; i < nw;) { uint32_t n = w[i] >> 16; if (!n) { free(c.nt); return NULL; } nret += (w[i] & 0xffff) == 253; i += n; }
+    uint32_t *o = malloc(((size_t)nw + c.nnt + 26 * nret) * 4), no = c.fn; memcpy(o, w, (size_t)c.fn * 4);
+    memcpy(&o[no], c.nt, c.nnt * 4); no += c.nnt;
+    int in_ep = 0;
+    for (uint32_t i = c.fn; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
+        if (op == 54) in_ep = w[i + 2] == epfn; else if (op == 56) in_ep = 0;   // OpFunction / OpFunctionEnd
+        if (op == 253 && in_ep) {
+            uint32_t a = c.bound++, x = c.bound++, cond = kf ? kf : c.bound++, k = c.bound++, m = c.bound++;
+            o[no++] = 4u << 16 | 61; o[no++] = v4; o[no++] = a; o[no++] = out0;                       // OpLoad output 0
+            if (!kf) { o[no++] = 5u << 16 | 81; o[no++] = f32; o[no++] = x; o[no++] = a; o[no++] = 3;     // OpCompositeExtract .w
+                       o[no++] = 5u << 16 | cmp[func]; o[no++] = bt; o[no++] = cond; o[no++] = x; o[no++] = refc; }   // alpha <func> ref: the fragment passes
+            o[no++] = 3u << 16 | 247; o[no++] = m; o[no++] = 0;                                        // OpSelectionMerge
+            o[no++] = 4u << 16 | 250; o[no++] = cond; o[no++] = m; o[no++] = k;                        // OpBranchConditional
+            o[no++] = 2u << 16 | 248; o[no++] = k; o[no++] = 1u << 16 | kill;                          // fails: discard
+            o[no++] = 2u << 16 | 248; o[no++] = m; }                                                   // passes: the original return
+        memcpy(&o[no], &w[i], n * 4); no += n; i += n; }
+    o[3] = c.bound; *onw = no; free(c.nt); return o;
+}
 static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi);
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi) { extern int g_prof_on; extern uint64_t g_prof_ns[8]; struct timespec a, b; if (g_prof_on) clock_gettime(CLOCK_MONOTONIC, &a);
     VkShaderModule m = vk_shader_module_(s, um, im, xo, fd, vi); if (g_prof_on) { clock_gettime(CLOCK_MONOTONIC, &b); g_prof_ns[3] += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); } return m; }
 static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi) {
-    int dual = fd >> 1 & 1; fd &= 1;   // fd bit 1: the dual-source variant
+    int dual = fd >> 1 & 1, at = fd >> 2 & 15; fd &= 1;   // fd bit 1: the dual-source variant; bits 2-5: the alpha test's function, its reference in vi
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if (dual && s->stage != 1) dual = 0;
-    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | vi) || !s->spv) return s->mod;
+    if (s->stage != 1) at = 0;
+    if (s->stage == 1 && !at) vi = 0;
+    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | (uint64_t)at | vi) || !s->spv) return s->mod;
     if (xo == 1u << 31) {   // DM_VK_SPV_ALT
         pthread_mutex_lock(&g_sh_mu); for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
         VkShaderModule m = alt_module(s); if (s->nvar < 8) s->var[s->nvar++] = (typeof(s->var[0])){0, 0, xo, 0, m}; pthread_mutex_unlock(&g_sh_mu); return m; }
     xo &= ~(1u << 31);
     pthread_mutex_lock(&g_sh_mu);
-    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == (fd | dual << 1) && s->var[i].vi == vi) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
+    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == (fd | dual << 1 | at << 2) && s->var[i].vi == vi) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
     uint16_t bind[64]; uint8_t kind[64]; int nb = 0;
     for (int i = 0; i < s->nbind && i < 64; i++) if ((um | im) >> i & 1) { bind[nb] = s->b[i].binding; kind[nb++] = um >> i & 1 ? 1 : 2; }
     uint32_t nw = s->nspv, *w = nb ? spv_int_images(s->spv, s->nspv, bind, kind, nb, &nw) : NULL; VkShaderModule m = s->mod;
@@ -577,13 +718,14 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
         if (w && s->stage == 0) { uint32_t n3 = 0, *w3 = spv_vs_init(w, nw, &n3); if (w3) { free(w); w = w3; nw = n3; } } }   // the added outputs start as (0, 0, 0, 1) too
     if (fd && (w || !(nb || xo))) { uint32_t n2 = 0, *w2 = spv_frag_depth(w ? w : s->spv, nw, &n2); free(w); w = w2; nw = n2; }
     if (dual && (w || !(nb || xo || fd))) { uint32_t n2 = 0, *w2 = spv_dual(w ? w : s->spv, nw, &n2); free(w); w = w2; nw = n2; }
-    if (vi) { uint32_t n2 = 0, *w2 = spv_vertex_signedness(w ? w : s->spv, nw, vi, &n2); free(w); w = w2; nw = n2; }
+    if (at && (w || !(nb || xo || fd || dual))) { uint32_t n2 = 0, *w2 = spv_alpha_test(w ? w : s->spv, nw, at, (uint32_t)vi, &n2); free(w); w = w2; nw = n2; }
+    if (vi && s->stage == 0) { uint32_t n2 = 0, *w2 = spv_vertex_signedness(w ? w : s->spv, nw, vi, &n2); free(w); w = w2; nw = n2; }
     if (w) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
-        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) { m = s->mod; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual); }
-        else VKLOG("shader %016llx: variant for bindings %#llx (uint texels) %#llx (int texels), outputs added %#x, fragment depth written %d, dual source %d", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual);
+        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) { m = s->mod; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d, alpha test %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual, at); }
+        else VKLOG("shader %016llx: variant for bindings %#llx (uint texels) %#llx (int texels), outputs added %#x, fragment depth written %d, dual source %d, alpha test %d ref %08x", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual, at, at ? (uint32_t)vi : 0);
         free(w); }
-    else VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual);
-    if (s->nvar < 8) s->var[s->nvar++] = (typeof(s->var[0])){um, im, xo, fd | dual << 1, m, vi};
+    else VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d, alpha test %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual, at);
+    if (s->nvar < 8) s->var[s->nvar++] = (typeof(s->var[0])){um, im, xo, fd | dual << 1 | at << 2, m, vi};
     pthread_mutex_unlock(&g_sh_mu);
     return m;
 }

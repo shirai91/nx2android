@@ -16,6 +16,22 @@
 # causes 16.7/33.3 ms judder and slow-motion gameplay. A save survived leaving the app: opening it again
 # continued that progress. Loading a new area can still stall for about 100 ms; that is not the interval path.
 # Not checked: a full playthrough, traditional Chinese and Korean text.
+# Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm's driver), 2026-12-05/06, docked and handheld, Mabe Village after a new
+# file (English, DejaVuSans as --shared-font), for issue #748 (Adreno 740: 20 fps docked, the replay 14.5 ms and the GPU 31 ms a frame, in sequence). Found:
+# the game waits for the last frame's GPU work right after each window acquire (DM_NVN_SEQ: syncwait on the sync it fenced after the last submission), so
+# its frame is record + replay + GPU tail whatever the host does (DM_NVN_ASYNC, DM_VK_MT_REPLAY, DM_VK_CB_DRAWS=48 changed nothing at 60 fps: about 4 + 4 + 6.5
+# ms); the levers are the replay and the GPU. (1) The replay: its scene blit (1920x1080 B10G11R11 into an sRGB texture over a UNORM image) went through
+# transfer images made and retired every frame, and Qualcomm's driver allocated memory for each (kgsl_sharedmem_alloc ioctls: 42-55% of the replay thread in
+# simpleperf). Transfer images are now kept, and such blits are drawn (gfx_vk_exec_copies.inc blit_draw): replay 4.2 -> 1.9 ms of ~340 draws a frame,
+# GPU 9.4 -> 8.5-8.9 ms, pictures the same (DM_VK_BLIT_DRAW=0 A/B, menus pixel-identical). (2) Pacing: the governor stepped to 40 fps on the boot frames
+# (1.2 s after launch) and again on the load into the village, and at 40 the game's own 60/30 controller flipped its present interval ~10 times a second
+# (frames p95 50 ms) and its work never fitted 60 again; the governor now waits 4 s after launch and goes back to 60 for good when the game flips its
+# interval under a step (perf_android.c adapt_frame; "60 fps for good" in the log). After both: docked p50 16.67 / p95 17.1-18.0 ms walking, GPU 8.5-9.2
+# ms, late on screen 0 of 64; handheld p95 18.7 ms, GPU 6.2 ms; a 4-minute walk kept the same process and no new [RED] line. Still the game's own: the
+# main scene pass (93 draws, 3.1 ms of GPU) and the wait after each acquire. Tried with nothing to gain on the Y700: Turnip 26.2.6 (replay 1.7 ms, GPU 9.2), DM_VK_ORDER_KEEP=1
+# (GPU -0.2 ms), DM_VK_SUBMIT_SPLIT=0 / DM_VK_CB_DRAWS=48, DM_VK_MT_REPLAY=1 (replay -2 ms before the blit fix, frame time the same). DM_GPU_TURBO=auto took
+# the GPU from 8.5-9 to 6.3 ms a frame, but it went on at the village load's late frames and stayed on (its off rule is a mean under 3.5 ms): not in the
+# profile, as the Y700 holds 60 without it; README.md names it for weaker GPUs (the Adreno 740 of #748 was at 64% GPU busy, so not at its top clock).
 status	playable
 tested	v131072 Lenovo TB323FU (Snapdragon 8 Elite Gen 5, Adreno 840, Android 16)
 package	org.nx2a.t01006bb00c6f0000

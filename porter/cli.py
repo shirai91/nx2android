@@ -26,6 +26,13 @@ def _parser():
     po.add_argument('--native-keyboard', action='store_true', help='use the Android Unicode keyboard (requires JDK and Android SDK platform/build-tools)')
     po.add_argument('--external-display', action='store_true', help='build the external-screen gamepad activity (requires Android SDK platform and build-tools)')
     po.add_argument('--fps60', action='store_true', help='60 fps: the profile\'s own frame-rate cap, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub')
+    po.add_argument('--mod', dest='mods', action='append', default=[], metavar='PATH',
+                    help='a mod of yours to build in, once per mod: a folder or .zip as emulators read them (exefs/<build ID>.ips or .pchtxt code patches, a romfs '
+                         'folder; Atmosphère\'s atmosphere/ layout too) or one .ips / .pchtxt file. Code patches are applied to the module of their build ID before it is '
+                         'rewritten, so they need a port again to change; RomFS files are read before the game\'s. PATH::FOLDER picks one mod of a pack that holds several')
+    po.add_argument('--aspect', default='', metavar='W:H',
+                    help='the picture\'s aspect (DM_PRESENT_ASPECT in env.txt) for a mod that makes the game draw a wider scene into its 16:9 frame, such as an '
+                         'ultrawide mod: 21:9; the pause menu\'s Display Fit and Fill keep this aspect, Stretch fills the screen')
     po.add_argument('--touch', action='store_true',
                     help='a game played by touch: the on-screen gamepad starts hidden, so every touch but the menu button\'s goes to the game (the pause menu shows it again; '
                          'the first launch\'s default: the app keeps the player\'s own settings)')
@@ -43,6 +50,9 @@ def _parser():
     po.add_argument('--shared-font', default=None, metavar='FILE',
                     help='a TrueType font (.ttf, one font, not a collection) to pack as the system font the game asks for, instead of the device\'s Roboto: one with CJK '
                          'characters shows the Chinese and Korean text of a game that draws it with the system font (DM_SHARED_FONT in env.txt); never shipped with the tool')
+    po.add_argument('--pipelines', default=None, metavar='FILE',
+                    help='a starter list of pipelines to build before they are met (vk_pipelines.seed.bin in the data pack): the distinct records of other runs, '
+                         'made by devtools/pipeline_seed.py from devices\' vk_pipelines.bin; the app\'s own record still grows as it plays')
     po.add_argument('--firmware', default=None, metavar='DIR',
                     help="a folder of your console's system content files (.nca: its firmware dump, NAND SYSTEM Contents/registered) for a game that reads system data "
                          "(android.tsv sysdata: Mario Kart 8 Deluxe's Mii heads come from MiiModel); never shipped with the tool (default: the configured one)")

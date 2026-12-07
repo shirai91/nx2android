@@ -65,6 +65,17 @@ class PushTree(unittest.TestCase):
             self.assertEqual(adb.push_tree(t, '/sdcard/f', exclude=('RomFS',), skip=('env.txt',), have={}), 1)
             self.assertEqual(adb.pushed, ['/sdcard/f/mods/main']); self.assertIn('(1 already on the device)', said[0])   # env.txt: skipped, as before
 
+    def test_non_ascii_folder(self):   # issue #670: from a folder named Pokémon, each file goes to its full device name, not into a folder
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / 'Pokémon'
+            for rel in ('main.fixups.tsv', 'sdk.patched.bin'): p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b'x')
+            adb, cmds = self.FakeAdb(), []
+            adb.run = lambda *a, **kw: cmds.append(a) or ''
+            adb.log = lambda s: None
+            adb.push_tree(root, '/data/local/tmp/nx2a-oodle/mods', have={})
+            self.assertEqual(sorted(c[-1] for c in cmds if c[0] == 'push'), ['/data/local/tmp/nx2a-oodle/mods/main.fixups.tsv', '/data/local/tmp/nx2a-oodle/mods/sdk.patched.bin'])
+            self.assertTrue(all(len(c) == 4 for c in cmds if c[0] == 'push'))   # push -Z <one file> <its device name>
+
 
 class PushTars(unittest.TestCase):
     class FakeAdb(Adb):   # pushes are unpacked into a local folder standing in for the device's

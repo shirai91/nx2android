@@ -7,6 +7,8 @@
 // DuplicateSession, and ConvertToDomainImpl on QueryPointerBufferSize and ConvertSessionToDomain. DM_SF_TRACE=1 dumps every request.
 // Bluetooth clients also connect at boot (Scarlet 4.0.0 aborts in InitializeBle without bt). bt and btm:u expose no remote devices: acquisition returns real, unsignalled
 // kernel events, scans return no devices, and connection/GATT operations fail. The command layouts are libnx's bt.c / btmu.c; no Android Bluetooth access is implied.
+// Super Smash Bros. Ultimate 13.0.5 links its own capture clients (caps:su, caps:u) and aborts on the refusal when single-player mode starts (upstream nxnative df7fa667, #495).
+// The host has no album, so a list reads as empty and a save does nothing.
 // Message layout (Atmosphère / libnx): HIPC header {u16 type, counts of X / A / B / W descriptors; u32 data words, receive list, special header flag}, the special header and descriptors,
 // then the data words, whose CMIF part starts 16-byte aligned to the buffer: in a domain session the domain header {u8 type, u8 objects, u16 size, u32 object, u32, u32 token} first,
 // then {"SFCI", version, command, token} and the arguments. The response is the same with {u32 objects, 3 × u32} and {"SFCO", version, result, token}
@@ -17,7 +19,7 @@
 #define SF_MAX 64
 static struct { char name[16]; int used, domain; unsigned seen; } g_sf[SF_MAX];
 static pthread_mutex_t g_sf_mu = PTHREAD_MUTEX_INITIALIZER;
-static const char *const sf_served[] = {"olsc:u", "bt", "btm:u"};
+static const char *const sf_served[] = {"olsc:u", "bt", "btm:u", "caps:su", "caps:u", "caps:a", "caps:c", "caps:sc", "caps:ss"};
 int svc_thread(int num, uint64_t *regs);
 
 static uint32_t sf_event(void) {

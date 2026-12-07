@@ -1,0 +1,8 @@
+# Engine frame limits kept in game memory that the host raises to the frame-rate target (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the
+# profile header as DM_GAME_FPS_LOCKS). Each row runs only on its main build. ptr_off: a pointer at main + ptr_off to the object holding the field (0: the field is at
+# main + field); kind: FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32; copies: consecutive copies of the value; ptr2: a second pointer at that object + ptr2 (0 = none).
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Pokemon Shining Pearl 1.3.0: Unity's Application.targetFrameRate, the same Unity 2019.4.27f1 build as Brilliant Diamond. The getter at main+0x5fa624
+# (ldr w0,[x8,#0x868] under adrp x8,#0x4afc000) and the setter at main+0x5fa634 (str w0,[x8,#0x868]) both name main+0x4afc868, the same address as Diamond's.
+# The game sets 30 when entering the field; display pacing alone does not remove that cap.
+38f59cbda2eb9c44b72f94c4d25935a2	Unity targetFrameRate	0x0	0x4afc868	FPS_I32	1	0x0
