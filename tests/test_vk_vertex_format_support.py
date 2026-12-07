@@ -50,6 +50,7 @@ static VkShaderModule vk_shader_module(vkshader_t *s, uint64_t a, uint64_t b, ui
     if (no_variant && s && e) return s->mod;
     return (VkShaderModule)(uintptr_t)12;
 }
+static int vk_typed_color_output(void) { return 0; }
 static const void *vk_sg_pin(VkShaderStageFlagBits stage, const uint32_t *local) {
     (void)stage; (void)local; return NULL;
 }
