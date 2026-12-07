@@ -54,5 +54,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - 8 shaders print a `[RED]` "reads texture slot N as a texel buffer but a texture of target 1 is bound" line in the log (`269f64bd2d41279f` slots 0 and 1, `786729fa8e95596d` slots 16-18 and 20, `d9d6d8a8e907d78f`, and slot 20 of `61214045037cfe52`, `0442cee8af5b7903`, `4c4527d6b21ececc`, `3440f5a75b174028`, `e64ee125c53ad81c`). The game binds a compressed 512x512 or 4x4 texture there, not a buffer. The characters draw right, so these look like stale or placeholder bindings. No visible effect was found.
 - The log has a `yield watchdog` red line once a run, about a minute after launch: the main thread yields about 60,000 times a second for 30 s. Frames stay at 30 fps and nothing looks wrong.
 - In one scene Patricia's hair was drawn pink. It went back to normal after a restart of the game, and it did not come back after a clean reinstall. The cause is unknown.
-- Experimental: tested only up to the title, Load Game and the field; battles, synthesis in depth and the later story are unchecked.
-- Not tested: battles, synthesis in depth, the later story, and the DLC.
+- Experimental: played for a bit over an hour (title, a new game, Load Game, the first ruins, battles and synthesis).
+- Not tested: the later story and the DLC.
