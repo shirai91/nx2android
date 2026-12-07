@@ -20,16 +20,23 @@ static struct { uintptr_t tid; uint64_t last_ns; int start[16], end[16]; } g_r[T
 static int reader_of(uintptr_t tid, uint64_t now) {
     int oldest = 0;
     for (int i = 0; i < TOUCH_READERS; i++) { if (g_r[i].tid == tid) return i; if (g_r[i].last_ns < g_r[oldest].last_ns) oldest = i; }
+    static int warned;   // a slot that read in the last 0.5 s is taken over: that thread, reading again, is told Start again for a finger still held (once in the log)
+    if (g_r[oldest].tid && now - g_r[oldest].last_ns < 500000000ull && !warned) {
+        warned = 1; LOG("touch: more than %d threads read the touch screen; the slot of thread %#lx, which read in the last 0.5 s, is reused (it will be told Start again for a finger that is held)", TOUCH_READERS, (unsigned long)g_r[oldest].tid);
+    }
     memset(&g_r[oldest], 0, sizeof g_r[oldest]); g_r[oldest].tid = tid; g_r[oldest].last_ns = now; return oldest;
 }
 static int started_by_any(int id) { for (int i = 0; i < TOUCH_READERS; i++) if (g_r[i].tid && g_r[i].start[id] == g_f[id].gen) return 1; return 0; }
 static struct { int down, pend; float x, y; } g_gf[16];   // the gesture recognizer's own view of the fingers; pend: pressed since its last sample (a press and lift between two samples still counts once)
-// A lifted finger is released once every recently active reader has had End (or after 0.4 s); a re-press in the meantime becomes a new press
+// A lifted finger is released once every recently active reader (read in the last 0.5 s) has had End; a reader that has not had Start for this press is waited for 0.4 s at most,
+// one that has had Start always gets End (unless it stops reading). A re-press in the meantime becomes a new press
 static void maybe_release(int id) {
     if (g_f[id].st != F_LIFTED) return;
-    uint64_t now = now_ns(); int all = 1;
-    for (int i = 0; i < TOUCH_READERS; i++) if (g_r[i].tid && now - g_r[i].last_ns < 500000000ull && g_r[i].end[id] != g_f[id].gen) all = 0;
-    if (!all && now - g_f[id].lift_ns <= 400000000ull) return;
+    uint64_t now = now_ns();
+    for (int i = 0; i < TOUCH_READERS; i++) {
+        if (!g_r[i].tid || now - g_r[i].last_ns >= 500000000ull || g_r[i].end[id] == g_f[id].gen) continue;   // unused, stopped reading, or has had End
+        if (g_r[i].start[id] == g_f[id].gen || now - g_f[id].lift_ns <= 400000000ull) return;   // had Start: End is owed; had none: 0.4 s of waiting
+    }
     if (g_f[id].again) { g_f[id].st = F_DOWN; g_f[id].gen++; g_f[id].again = 0; g_f[id].x = g_f[id].ax; g_f[id].y = g_f[id].ay; }
     else g_f[id].st = F_EMPTY;
 }
@@ -91,7 +98,7 @@ int touch_fill_n(void *out, int max, uint64_t now_ns) {
         int32_t x, y, d = 30, zero = 0, fid = id; touch_xy(g_f[id].x, g_f[id].y, &x, &y);
         memcpy(s + 0x00, &dt, 8); memcpy(s + 0x08, &attr, 4); memcpy(s + 0x0c, &fid, 4);
         memcpy(s + 0x10, &x, 4); memcpy(s + 0x14, &y, 4); memcpy(s + 0x18, &d, 4); memcpy(s + 0x1c, &d, 4); memcpy(s + 0x20, &zero, 4);
-        maybe_release(id);
+        if (!(attr & 1)) maybe_release(id);   // not in the read that told Start: this reader gets its End in a later read, as with one reader before
     }
     pthread_mutex_unlock(&g_tl);
     int32_t cnt = k; memcpy(o + 0, &samp, 8); memcpy(o + 8, &cnt, 4);
