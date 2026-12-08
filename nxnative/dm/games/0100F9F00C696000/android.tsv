@@ -1,0 +1,22 @@
+# Crash Team Racing Nitro-Fueled, update 1.0.15 (v983040), on an AYN Odin 2 (Adreno 740, Turnip):
+# - the shader split reads the Alchemy IGA archives (iga_members, migrated from seedds nxnative): 1,945 shaders from archives/*.pak and main. Before it, Crash's body and almost
+#   all of Crash Cove did not render. The 2 run-time GLSL programs of the movies come from the capture boot (glslc_capture_route, glslc_full_files)
+# - tested by hand: the Activision and opening movies render, the menus and the track select, a race on Crash Cove with Crash and the track drawn whole
+# - 30 fps as on the Switch, held in the race: 300 frames shown, 0 dropped, p99 33.33 ms; no shader missing from the bundle
+status	playable
+tested	v983040 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.crashteamracing
+orientation	landscape
+# the game sets present interval 2 (main+0x15a8a6c): 30 fps, as on the Switch. A race's frame work is ~15 ms on an Odin 2, so the game's own limit holds 30 with no governor
+pacing	game
+# the Bink movies open a second AudioRenderer (48 kHz, 32 voices) beside the game's 32 kHz one. Closing a movie waits on that renderer's event until its
+# memory pool detaches; undriven, the main thread hung after the Activision logo. The render thread drives it and mixes its output in (DM_AUDREN_SECOND, hle_audren.c)
+env	DM_AUDREN_SECOND=1
+# the UI vertex shader 4965aa6de476ebdb reads its colour (RGBA8 UNORM) as an ivec4 and bitcasts it to float. Fetched as R8G8B8A8_SINT the colour was 0/1 integers,
+# near-zero floats: every UI text and icon (the title's prompt, the network dialog) was drawn black at zero alpha, invisible. Fetched as UNORM, read as float, bitcast (gfx_vk_exec_formats.inc)
+env	DM_VK_INT_ATTR_FLOAT_FETCH=1
+# the skinning vertex shader aa6513a5485a1bc5 reads its bone matrices as 322 single floats from vp_c3. The component of each is a constant, but behind the
+# translator's shifts and function variables the driver saw run-time indices: the G-buffer pass took ~42 ms of a ~48 ms frame, GPU at 100 %. Made constant (DM_VK_UBO_CONST_COMPONENT, gfx_vk_ubo_comp.c)
+env	DM_VK_UBO_CONST_COMPONENT=1
+readme_image	docs/images/crash-team-racing-nitro-fueled.jpg
+readme_tag	v0.4.0
