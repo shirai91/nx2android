@@ -69,14 +69,13 @@ public final class RuntimeBundle {
         JSONObject data = new JSONObject(new String(source, java.nio.charset.StandardCharsets.UTF_8));
         if (manifest.getInt("format") != 1 || !manifest.getString("package").equals(context.getPackageName()))
             throw new IOException("Runtime manifest format or package mismatch");
-        String profile = manifest.getString("profile_h");
-        if (!manifest.getString("title_id").equals(data.optString("title_id"))
-                || !manifest.getString("version").equals(data.optString("version"))
-                || ((data.has("runtime_bundle") || !profile.isEmpty()) && !profile.equals(data.optString("profile_h")))
-                || (data.has("package") && !context.getPackageName().equals(data.optString("package"))))
+        String titleId = manifest.optString("title_id", "");
+        String version = manifest.optString("version", "");
+        if (titleId.isEmpty() || version.isEmpty()
+                || !titleId.equals(data.opt("title_id"))
+                || !version.equals(data.opt("version"))
+                || (data.has("package") && !context.getPackageName().equals(data.opt("package"))))
             throw new IOException("External game data identity does not match the bundled runtime");
-        if (data.has("runtime_bundle") && !hex(MessageDigest.getInstance("SHA-256").digest(raw)).equals(data.optString("runtime_bundle")))
-            throw new IOException("External game data runtime bundle does not match this APK");
     }
 
     static void validateData(Context context, byte[] source) throws Exception {

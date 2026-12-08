@@ -19,7 +19,8 @@ _p.add_argument('--game-mode-performance', action='store_true', help='declare Pe
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
 PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label
-if ARGS.activity != 'android.app.NativeActivity' and not ARGS.dex: _p.error('--activity requires --dex')
+BUNDLED_RUNTIME = any(a.partition('=')[0] == 'runtime/manifest.json' for a in ARGS.asset)
+if (ARGS.activity != 'android.app.NativeActivity' or BUNDLED_RUNTIME) and not ARGS.dex: _p.error('--activity and bundled runtime require --dex')
 if bool(ARGS.icon_fg) != bool(ARGS.icon_bg) or (ARGS.icon_fg and not ARGS.icon): _p.error('--icon-fg and --icon-bg go together, with --icon')
 MIN_SDK, TARGET_SDK = 29, 36
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'
@@ -69,14 +70,22 @@ MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.ver
         # #294: opt in only with the matching native performance policy; this mode replaces OEM interventions.
         ('meta-data', [(True, 'name', 'android.game_mode_config'), (True, 'resource', ('ref', GAME_MODE_ID))], []),
         ('meta-data', [(True, 'name', 'com.android.app.gamemode.performance.enabled'), (True, 'value', True)], []),   # Android 12, before XML config
-        ] if ARGS.game_mode_performance else []) + [
+        ] if ARGS.game_mode_performance else []) + ([
+        # Bundled runtime routes fresh installs through LaunchActivity before NativeActivity loads native/GPU state.
+        ('activity', [(True, 'name', 'org.nx2a.LaunchActivity'), (True, 'exported', True), (True, 'configChanges', ('hex', CONFIG_CHANGES))], [
+            ('meta-data', [(True, 'name', 'org.nx2a.game_activity'), (True, 'value', ARGS.activity)], []),
+            ('intent-filter', [], [
+                ('action', [(True, 'name', 'android.intent.action.MAIN')], []),
+                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])])]),
+        ('activity', [(True, 'name', ARGS.activity), (True, 'exported', False), (True, 'configChanges', ('hex', CONFIG_CHANGES))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
+            ('meta-data', [(True, 'name', 'android.app.lib_name'), (True, 'value', LIB)], [])]),
+        ('activity', [(True, 'name', 'org.nx2a.DataImportActivity'), (True, 'exported', False), (True, 'configChanges', ('hex', CONFIG_CHANGES))], [])
+        ] if BUNDLED_RUNTIME else [
         ('activity', [(True, 'name', ARGS.activity), (True, 'exported', True), (True, 'configChanges', ('hex', CONFIG_CHANGES))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
             ('meta-data', [(True, 'name', 'android.app.lib_name'), (True, 'value', LIB)], []),
             ('intent-filter', [], [
                 ('action', [(True, 'name', 'android.intent.action.MAIN')], []),
-                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])])])] +
-        ([('activity', [(True, 'name', 'org.nx2a.DataImportActivity'), (True, 'exported', False), (True, 'configChanges', ('hex', CONFIG_CHANGES))], [])]
-         if any(a.partition('=')[0] == 'runtime/manifest.json' for a in ARGS.asset) else []))])
+                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])])])]))])
 
 def axml(root):
     # string pool: attribute names that carry resource IDs come first, in resource-map order
