@@ -14,7 +14,7 @@ tested	v1703936 RedMagic 11 Pro NX809J (Adreno 840; Turnip Gen8 V39 patched, Mes
 package	org.nx2a.mk11
 orientation	landscape
 readme_image	docs/images/mortal-kombat-11.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.1
 env	DM_FPS_PIN=60
 env	DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP=1
 env	DM_MOVIE_RESET_STATE=1
