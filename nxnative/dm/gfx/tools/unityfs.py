@@ -238,6 +238,13 @@ SHADER_2019_4 = (SHADER_2018_3.replace('vector<data:UInt16> m_KeywordIndices;', 
                  .replace('vector<data:unsigned int> offsets; vector<data:unsigned int> compressedLengths; vector<data:unsigned int> decompressedLengths;',
                           'vector<data:vector<data:unsigned int>> offsets; vector<data:vector<data:unsigned int>> compressedLengths; vector<data:vector<data:unsigned int>> decompressedLengths;'))
 assert SHADER_2019_4.count('m_LocalKeywordIndices') == SHADER_2019_4.count('progRayTracing') == 1 and SHADER_2019_4.count('vector<data:vector<data:unsigned int>>') == 3
+# The Unity 2017.1 Shader (Kingdom: New Lands, Unity 2017.1.2p1: no bundles, its shaders in Data/*.assets and Data/Resources), from 2017.1.2p1's type tree as AssetRipper's TypeTreeDumps
+# records it (StructsDump/release/2017.1.2p1.dump), checked node for node with the flags: 2018.3's without the zClip state, the multisampled texture flag, struct parameters in constant
+# buffers, the shader requirements per subprogram, the procedural instancing flag and the non-modifiable textures
+SHADER_2017_1 = (SHADER_2018_3.replace(' SerializedShaderFloatValue zClip;', '').replace(' bool m_MultiSampled;', '').replace(' vector<data:StructParameter> m_StructParams;', '')
+                 .replace('; int m_ShaderRequirements', '').replace('bool m_HasInstancingVariant; bool! m_HasProceduralInstancingVariant;', 'bool! m_HasInstancingVariant;')
+                 .replace(' map<data:pair(string,PPtr<Texture>)>~ m_NonModifiableTextures;', ''))
+assert not any(f in SHADER_2017_1 for f in ('zClip', 'm_MultiSampled', 'm_StructParams', 'm_ShaderRequirements', 'm_HasProceduralInstancingVariant', 'm_NonModifiableTextures'))
 # The Unity 2022.3 ComputeShader (Monster Train 2, Unity 2022.3.54f1: 12 in Data/sharedassets2.assets, which carries no type trees, and no bundle has one), from Unity 2022.3.54f1's type tree
 # as AssetRipper's TypeTreeDumps records it (StructsDump/release/2022.3.54f1.dump). Each kernel variant's code is a program code of one stage, compute (the layout of a Shader's subprogram code)
 COMPUTE_2022_3 = '''ComputeShaderResource: string name; string generatedName; int bindPoint; int samplerBindPoint; int texDimension
@@ -273,6 +280,7 @@ KNOWN_TREES = {(CLASS_SHADER, bytes.fromhex('ea424a5fc1e48db62144df956f9e1005'))
                (CLASS_SHADER, bytes.fromhex('a30e3dcf6c6d25153d6f64e5e41caf4e')): ('Shader', SHADER_2020_3),
                (CLASS_SHADER, bytes.fromhex('8db760073e1392061e4a36995f0735af')): ('Shader', SHADER_2018_3),
                (CLASS_SHADER, bytes.fromhex('ed2a06ce7fb8203f6efb5ab5e0ce20d5')): ('Shader', SHADER_2019_4),
+               (CLASS_SHADER, bytes.fromhex('5d6434c04f879e08410f59355c6dfe0a')): ('Shader', SHADER_2017_1),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('1a95529ac2eb1a97cd9d2a4356bd722f')): ('ComputeShader', COMPUTE_2019_4),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('d0171b849bb064b2424893e7d4809be5')): ('ComputeShader', COMPUTE_2020_3),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('bfdf63ab0ce84d5a2c765ee560d90fe7')): ('ComputeShader', COMPUTE_2022_3),
