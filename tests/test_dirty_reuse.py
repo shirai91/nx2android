@@ -2,14 +2,14 @@
 
 Stages (deterministic, no timing dependence apart from one bounded wait):
   1) a protection is in flight while its pool retires: the retirement is staged from a second thread and the
-     hook waits for it (bounded, 2.5 s > BUSY_WAIT_MS) BEFORE the read-only mprotect lands. With the slot
+     hook waits for it (bounded, 5 s > BUSY_WAIT_MS) BEFORE the read-only mprotect lands. With the slot
      mutex held from find_span through the last mprotect (nvn_dirty_protect), the retirement blocks until the
      protection releases, so the page is writable again after the join; without the lock the retirement
      completes first and the protection leaves the page read-only with no live range (SEGV_ACCERR on the
      device, ROTK XIV 0100ED7012DB2000) — the staged write below then faults and the test fails.
   2) generations of register/protect/retire/re-register over the same base: a protected page is read-only
      (a write faults), and after re-registration the base starts writable (write succeeds).
-Writability is checked with a write and a SIGSEGV handler (sigsetjmp), not /proc/self/maps, so the harness
+Writability is checked with a write and a SIGSEGV/SIGBUS handler (sigsetjmp), not /proc/self/maps, so the harness
 runs on macOS as well as Linux (the old C rule could not).
 """
 from pathlib import Path
@@ -55,12 +55,12 @@ static void dm_guest_write_prep_register(void (*fn)(void *, size_t)) { (void)fn;
 
 static sigjmp_buf g_jb;
 static void on_segv(int s) { (void)s; siglongjmp(g_jb, 1); }
-static int try_write(void *p) {   // 1 = writable, 0 = the write faulted (a SIGSEGV handler longjmps here)
+static int try_write(void *p) {   // 1 = writable, 0 = the write faulted (a SIGSEGV/SIGBUS handler longjmps here)
     if (sigsetjmp(g_jb, 1) == 0) { *(volatile uint8_t *)p = 0x5a; return 1; }
     return 0;
 }
 
-static uint8_t *g_p; static size_t g_pg;
+static uint8_t *g_p; static size_t g_hpg;
 static atomic_int g_armed, g_retire_done, g_retire_created, g_staged_done;
 static pthread_t g_retirer;
 void nvn_dirty_remove_range(const void *mem);
@@ -85,22 +85,23 @@ DIRTY
 
 int main(void) {
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_segv; sigemptyset(&sa.sa_mask); assert(sigaction(SIGSEGV, &sa, NULL) == 0);
-    g_pg = (size_t)getpagesize();
-    g_p = mmap(NULL, 8 * g_pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(sigaction(SIGBUS, &sa, NULL) == 0);   // macOS reports protected-page writes as SIGBUS, not SIGSEGV
+    g_hpg = (size_t)getpagesize();
+    g_p = mmap(NULL, 8 * g_hpg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (g_p == MAP_FAILED) { perror("mmap"); return 2; }
-    printf("t_dirty_reuse: page=%zu bytes, base=%p\n", g_pg, (void *)g_p);
+    printf("t_dirty_reuse: page=%zu bytes, base=%p\n", g_hpg, (void *)g_p);
 
     // 1) the in-flight protection vs a staged retirement of its pool
     atomic_store(&g_armed, 1);
-    nvn_dirty_add_range(g_p, g_pg);
-    nvn_dirty_protect(g_p, g_pg);
+    nvn_dirty_add_range(g_p, g_hpg);
+    nvn_dirty_protect(g_p, g_hpg);
     if (atomic_load(&g_retire_created)) pthread_join(g_retirer, NULL);
     printf("RETIRE_BEFORE_MPROTECT=%d\n", (int)atomic_load(&g_staged_done));
     want(try_write(g_p) == 1, "1: the staged write must succeed (the retirement unprotects after the protection releases)");
 
     // 2) generations: protect makes the base read-only; re-registration starts writable
     for (int gen = 0; gen < 6; gen++) {
-        size_t npg = 1 + (size_t)(gen % 3), sz = npg * g_pg; char nm[96];
+        size_t npg = 1 + (size_t)(gen % 3), sz = npg * g_hpg; char nm[96];
         nvn_dirty_add_range(g_p, sz);
         nvn_dirty_protect(g_p, sz);
         snprintf(nm, sizeof nm, "2 gen %d: a protected page is read-only", gen);
