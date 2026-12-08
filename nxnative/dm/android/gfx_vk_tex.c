@@ -838,9 +838,11 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);
     uci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (as_attachment) uci.usage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0) | (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
-    else if ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) &&
-             ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) || (display_storage() && (im->flags & NVN_TEXTURE_FLAGS_DISPLAY)) ||
-              (storage_usage() && !imf->compressed && !imf->dec && !f->compressed && !f->dec && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT))) uci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    else if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) &&
+             ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) ||
+              ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
+               ((display_storage() && (im->flags & NVN_TEXTURE_FLAGS_DISPLAY)) ||
+                (storage_usage() && !imf->compressed && !imf->dec && !f->compressed && !f->dec && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT))))) uci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &uci, 0, im->img, type, fmt, swz, {aspect, lv0, nlv, ly0, nly}};
     VkImageView view; VkResult r = vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { pthread_mutex_unlock(&g_view_mu); VKRED_ONCE(15, "vkCreateImageView failed (%d): type %d format %d levels %u+%u layers %u+%u of image %ux%ux%u", r, type, fmt, lv0, nlv, ly0, nly, im->w, im->h, im->layers); return VK_NULL_HANDLE; }
