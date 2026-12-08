@@ -95,20 +95,25 @@ static pthread_mutex_t g_order_mu = PTHREAD_MUTEX_INITIALIZER;   // the render t
 static void cq_popped(void) { pthread_mutex_lock(&g_cq_mu); pthread_cond_broadcast(&g_cq_cv); pthread_mutex_unlock(&g_cq_mu); }
 
 typedef struct { void *ptr; uint64_t cap, size; } gbuf;       // same as the front of hle_audio.c's AudioOutBuffer
-// The event ExecuteAudioRendererRendering signals after each render (the SystemEventType the game gave OpenAudioRenderer, kept at the handle's second word): FM24 Touch's was
-// valid when the renderer opened (state 1) and no longer by the first render, which the host runs in manual mode, so SignalSystemEvent (state at +0x28 neither 1 nor 2) aborted
-// (sdk+0x1e1390 → sdk+0x12bc10). On the Switch the service signals the game's event through its kernel handle and the game does not call ExecuteAudioRendererRendering. Such an
-// event is replaced with one the host owns (auto-clear), which nothing waits on
-static int g_ev_layout;   // the event's state byte read 1 or 2 when the renderer opened: this SDK keeps the state there (otherwise the check stays off)
-// Not on SDK 10 and older (DM_SDK_OLD): OCTOPATH TRAVELER (SDK 3.5.1) passes the event at open too, but at the first render its state read 0, the host's event went over the slot, and
-// the next read faulted on what the game had put there (SIGSEGV here, before the title, on every driver). FM24 Touch, which needs the check, is on SDK 16
+// The event ExecuteAudioRendererRendering signals after each render (the SystemEventType the game gave OpenAudioRenderer, kept at the handle's second word; SDK 11 and newer put
+// a slot at that word): FM24 Touch's was valid when the renderer opened (state 1) and no longer by the first render, which the host runs in manual mode, so SignalSystemEvent
+// (state at +0x28 neither 1 nor 2) aborted (sdk+0x1e1390 → sdk+0x12bc10). On the Switch the service signals the game's event through its kernel handle and the game does not call
+// ExecuteAudioRendererRendering. Such an event is replaced with one the host owns (auto-clear), which nothing waits on
+static int g_ev_layout;   // 1: the handle's second word is the event itself (SDK 10 and older, with DM_AUDREN_EVENT_DIRECT: Refunct's sdk+0x8adf8 stores it and
+                          // ExecuteAudioRendererRendering passes it to SignalSystemEvent); 2: it holds a slot whose first word is the event (SDK 11 and newer, FM24 Touch).
+                          // 0: this SDK keeps neither, and the check stays off
+// Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
+// on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
+// (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
 static void ev_check(void) {
-    void **slot = (void **)g_handle[1]; if (!g_ev_layout || !slot || !*slot) return;
-    uint8_t st = ((const uint8_t *)*slot)[0x28]; if (st == 1 || st == 2) return;
+    if (!g_ev_layout || !g_handle[1]) return;
+    void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
+    if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
+    uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
     static uint64_t own[32]; static int made;
     if (!made) { Result (*cse)(void *, int, int) = gsym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"); Result rc = cse ? cse(own, 1, 0) : RES_FAIL; made = 1;
-                 LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", *slot, st, rc); }
-    *slot = own;
+                 LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
+    if (g_ev_layout == 1) g_handle[1] = (void *)own; else *(void **)g_handle[1] = own;
 }
 static void render_main(void *arg) {
     (void)arg;
@@ -191,7 +196,11 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (owned) objmap_put(handle[0], owned);   // Close releases it only after the render thread and the SDK have finished with it
     if (atomic_load(&g_open)) { LOG("[RED] audren: a second renderer (the host drives only one)"); return r; }
     g_handle[0] = handle[0]; g_handle[1] = handle[1];
-    { void **slot = (void **)handle[1]; uint8_t st = slot && *slot ? ((const uint8_t *)*slot)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev && *slot == ev && !DM_SDK_OLD(dm_sdk_major()); }
+    { static int direct = -1; if (direct < 0) { const char *e = getenv("DM_AUDREN_EVENT_DIRECT"); direct = e && atoi(e) != 0; }
+      void *ev0 = handle[1]; uint8_t st = 0; g_ev_layout = 0;   // every open decides anew (a close and reopen must not keep an earlier layout)
+      if (ev0 && direct && ev0 == ev) { st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = (st == 1 || st == 2) ? 1 : 0; }
+      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
+      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
     return r;
@@ -221,7 +230,11 @@ HLE_FORCE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", "close 
 //   and every command body sits 8 bytes earlier. DeviceSink is still ID 0x14 but 0x140 bytes (written at sdk+0x23a7b0): +0x18 device name, +0x120 upsample buffer, +0x128 input count, +0x12c input
 //   indices. Walked as SDK 20, the first command's enabled / ID / size bytes read as a magic of 0x181901 and the game was silent. With no magic, that walk must stay inside the generated list
 // SDK 4.4.0 (Mario Kart 8 Deluxe, GenerateDeviceSinkCommand at sdk+0x19e690) has the SDK 6 header, and its DeviceSink is ID 0xf and 0x130 bytes: +0x14 device name, +0x118 upsample buffer,
-//   +0x120 input count, +0x124 input indices as bytes (s8). No 0x148-byte command, so the first full command list's one 0x130-byte command with 1 to 6 inputs is the sink (g_sink4)
+//   +0x120 input count, +0x124 input indices as bytes (s8). No 0x148-byte command, so the first full command list's one 0x130-byte command with 1 to 6 inputs is the sink (g_sink4 1)
+// SDK 5.5 (BlazBlue Centralfiction, GenerateDeviceSinkCommand at sdk+0x233e60) has the SDK 6 header too; its DeviceSink is ID 0xf and 0x138 bytes: the SDK 4.4 fields, but the input
+//   indices are s16 at +0x124 (g_sink4 2). Its first command lists hold only ClearMixBuffer commands (ID 0x14, 0x14 bytes), which walk in the SDK 6 and the SDK 8–20 header alike
+//   (the ID at +6 read as the size is the size): the SDK 8–20 layout was taken from them and every later list was malformed at its third command, no sound. A list that more than
+//   one layout walks decides nothing; the first that only one walks decides
 static int g_sink_id = 0x13, g_hdr6, g_hdr21, g_sink4;
 static int cmd_size(const uint8_t *q) { return g_hdr21 ? *(const int16_t *)(q + 2) : g_hdr6 ? *(const int16_t *)(q + 4) : *(const int16_t *)(q + 6); }
 static int cmd_id(const uint8_t *q) { return g_hdr21 ? q[1] : g_hdr6 ? *(const int16_t *)(q + 6) : q[5]; }
@@ -272,24 +285,27 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
     uint32_t ncmd = *(const uint32_t *)(cl + 4), samples = *(const uint32_t *)(cl + 0x14), rate = *(const uint32_t *)(cl + 0x18);
     const int32_t *mix = *(const int32_t *const *)(cl + 8); const uint8_t *cend = cl + len;
     static int logged, hist_logged, layout_done;
-    if (!layout_done && ncmd) {   // first command list: the header layout (SDK 21's first lists have 4 commands or fewer, which the old layout would report as malformed)
-        layout_done = 1;
-        if (!cmd_walks(cl, ncmd, cend)) { g_hdr6 = 1; if (cmd_walks(cl, ncmd, cend)) { g_sink_id = 0x10; LOG("audren: command headers in the SDK 6 layout (+4 size, +6 command ID, +0x10 enabled), DeviceSink is ID 0x10"); } else g_hdr6 = 0; }
-        if (!g_hdr6 && !cmd_walks(cl, ncmd, cend)) { g_hdr21 = 1; if (cmd_walks(cl, ncmd, cend)) LOG("audren: command headers in the SDK 21 layout (no magic: +0 enabled, +1 command ID, +2 size), DeviceSink 0x140 bytes"); else g_hdr21 = 0; }
+    if (!layout_done && ncmd) {   // the header layout, from the first command list that one layout alone walks (SDK 21's first lists have 4 commands or fewer, which the old layout would report as malformed)
+        int w8 = cmd_walks(cl, ncmd, cend); g_hdr6 = 1; int w6 = cmd_walks(cl, ncmd, cend); g_hdr6 = 0; g_hdr21 = 1; int w21 = cmd_walks(cl, ncmd, cend); g_hdr21 = 0;
+        if (w8 + w6 + w21 != 1) { if (!w8 && !w6 && !w21) layout_done = 1; }   // none walks: the SDK 8–20 layout as before; several: wait for a list that tells them apart
+        else if ((layout_done = 1, w6)) { g_hdr6 = 1; g_sink_id = 0x10; LOG("audren: command headers in the SDK 6 layout (+4 size, +6 command ID, +0x10 enabled), DeviceSink is ID 0x10"); }
+        else if (w21) { g_hdr21 = 1; LOG("audren: command headers in the SDK 21 layout (no magic: +0 enabled, +1 command ID, +2 size), DeviceSink 0x140 bytes"); }
     }
-    if (!hist_logged && ncmd > 4) {   // first full command list: command ID histogram and the sink ID check
+    if (!hist_logged && layout_done && ncmd > 4) {   // first full command list (once the layout is known): command ID histogram and the sink ID check
         hist_logged = 1;
-        int hist[64] = {0}, cand = -1, ncand = 0, cand4 = -1, ncand4 = 0, sink_sz = 0x148 + sink_body(); const uint8_t *q = cl + 0x20; char line[512]; size_t o = 0;
+        int hist[64] = {0}, cand = -1, ncand = 0, cand4 = -1, ncand4 = 0, cand5 = -1, ncand5 = 0, sink_sz = 0x148 + sink_body(); const uint8_t *q = cl + 0x20; char line[512]; size_t o = 0;
         for (uint32_t i = 0; i < ncmd && cmd_ok(q, cend); i++) {
             int sz = cmd_size(q); hist[cmd_id(q) & 63]++;
             if (sz == sink_sz && *(const uint32_t *)(q + 0x130 + sink_body()) - 1 < 6) { cand = cmd_id(q); ncand++; }
             if (g_hdr6 && sz == 0x130 && *(const uint32_t *)(q + 0x120) - 1 < 6) { cand4 = cmd_id(q); ncand4++; }
+            if (g_hdr6 && sz == 0x138 && *(const uint32_t *)(q + 0x120) - 1 < 6) { cand5 = cmd_id(q); ncand5++; }
             q += sz;
         }
         for (int k = 0; k < 64; k++) if (hist[k]) o += snprintf(line + o, sizeof line - o, " %d×%d", k, hist[k]);
         LOG("audren: first-frame commands %u, by command ID: %s", ncmd, line);
         if (!hist[g_sink_id & 63] && ncand == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_sink_id, cand); g_sink_id = cand; }
         else if (!hist[g_sink_id & 63] && !ncand && ncand4 == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x130-byte command is ID %#x, taking it as the SDK 4 DeviceSink", g_sink_id, cand4); g_sink_id = cand4; g_sink4 = 1; }
+        else if (!hist[g_sink_id & 63] && !ncand && !ncand4 && ncand5 == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x138-byte command is ID %#x, taking it as the SDK 5 DeviceSink", g_sink_id, cand5); g_sink_id = cand5; g_sink4 = 2; }
         else if (!hist[g_sink_id & 63]) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: the game will have no sound", g_sink_id, ncand, sink_sz);
     }
     const uint8_t *c = cl + 0x20;
@@ -299,7 +315,7 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
         if (cmd_id(c) == g_sink_id && cmd_on(c)) {
             const uint8_t *b = c + sink_body();
             uint32_t nin = *(const uint32_t *)(b + (g_sink4 ? 0x120 : 0x130)); int16_t in[6];
-            for (uint32_t j = 0; j < 6; j++) in[j] = g_sink4 ? ((const int8_t *)(b + 0x124))[j] : ((const int16_t *)(b + 0x134))[j];
+            for (uint32_t j = 0; j < 6; j++) in[j] = g_sink4 == 1 ? ((const int8_t *)(b + 0x124))[j] : g_sink4 ? ((const int16_t *)(b + 0x124))[j] : ((const int16_t *)(b + 0x134))[j];
             const int32_t *up = *(const int32_t *const *)(b + (g_sink4 ? 0x118 : 0x128));
             if (!logged++) LOG("audren: DeviceSink inputs %u (%d %d …) rate %u samples per frame %u mix buffer %p upsample buffer %p%s", nin, nin ? in[0] : -1, nin > 1 ? in[1] : -1, rate, samples, (void *)mix, (void *)up,
                                rate == 32000 ? " (32 kHz: resampled to 48 kHz on the host)" : "");
@@ -481,7 +497,8 @@ HLE_FORCE("_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE", "act
 HLE_FORCE("_ZN2nn5audio41GetActiveAudioDeviceChannelCountForOutputEv", "output channel count: 2", int, h_ad_Channels, void) { return 2; }
 // Device volume: kept and read back (DRAGON QUEST VII Reimagined reads it at boot, main+0xee8edc), not applied: the host's output has the system's own volume
 static _Atomic float g_dev_vol = 1.0f;
-HLE_FORCE("_ZN2nn5audio26SetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameEf", "device volume; kept for the getter, not applied by the host", void, h_ad_SetVol, const char *name, float v) { (void)name; atomic_store(&g_dev_vol, v); }
+HLE_FORCE("_ZN2nn5audio26SetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameEf", "device volume; kept for the getter, not applied by the host", void, h_ad_SetVol, const char *name, float v) {
+    static int n; if (atomic_exchange(&g_dev_vol, v) != v && n < 16) { n++; LOG("audren: the game sets the device volume of %s to %.3f (not applied)", name ? name : "?", v); } }
 HLE_FORCE("_ZN2nn5audio26GetAudioDeviceOutputVolumeEPKNS0_15AudioDeviceNameE", "device volume: what the game last set (1.0 at start)", float, h_ad_GetVol, const char *name) { (void)name; return atomic_load(&g_dev_vol); }
 HLE_FORCE("_ZN2nn5audio39AcquireAudioDeviceNotificationForOutputEPNS_2os11SystemEventE", "output device change notification: bound, never signaled", void, h_ad_Notify, void *ev) { hle_bind_system_event(ev, 0); }
 // SDK 7 names of the two above (Super Mario Odyssey): the device-switch event and the active channel count

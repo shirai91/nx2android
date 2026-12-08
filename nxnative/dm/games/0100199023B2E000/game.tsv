@@ -1,0 +1,41 @@
+# Atelier Ryza: Ever Darkness & the Secret Hideout DX (Gust's engine, SDK 18.3.2, update 1.2.0). Started from porter's provisional profile (dm/games/profile_guess.py) and checked by hand
+# on 2026-12-03 against the survey: the modules (main, subsdk0 = NintendoSDK_movie, sdk), the 0 MB system resource from the NPDM, the heap main sets (below). Brought up on Android (android.tsv)
+
+# ---- Identity ----
+title_id	0100199023B2E000
+program_id	0100199023B2E000
+
+# ---- App ----
+name	Atelier Ryza: Ever Darkness & the Secret Hideout DX
+ipa	AtelierRyzaEverDarknessTheSecretHideoutDx.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.2.0	main=b1c897c145e684a16c0be1a9b96c4dcd	subsdk0=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/NX/Sound/pack01.ktsl2stbin
+zip_store	.gz:.ktsl2asbin:.ktsl2stbin:.mp4:.trmd:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Pacing ----
+# The game presents at interval 2 (30 fps) in the field and at interval 1 (60 fps) on the title, loading and menu screens. Its menus step by the time that really
+# passed: the main menu's open animation took 200-300 ms at 60 fps and 370 ms at 30 (screen recordings on the Odin 2; frame-stepped it would take twice as long), and the
+# save loaded in the same 56 s. With the main menu open, 30 fps drew 657 mA at GPU 10 % against 770 mA at GPU 20 % for 60; porter's --fps60 lifts the ceiling
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/Data/=data /Event/=event /Saves/=saves /Script/=script /DLC/=dlc
+shader_note	Atelier Ryza: Ever Darkness & the Secret Hideout DX shaders

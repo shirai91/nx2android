@@ -17,7 +17,15 @@ static void color_alias_map(uint32_t n, const VkImageView views[8], uint32_t mas
         for (uint32_t j=0;j<n && j<8;j++) if (j!=keep && views[j]==views[i] && !((mask>>(4*j))&15u)) map[j]=(uint8_t)keep;
     }
 }
+static uint32_t g_pruned_color;
+uint64_t g_prune_passes, g_prune_split_color, g_prune_split_clear, g_prune_split_a2c;
+static void pruned_color_end(uint64_t *reason) {
+    if (!g_pruned_color) return;
+    if (S.pass_open == 1) (*reason)++;
+    vk_end_pass();
+}
 static void bind_chmask(uint32_t mask) {
+    if (mask) pruned_color_end(&g_prune_split_color);   // restore omitted targets before colour writes resume
     if (S.pass_open && mask!=S.chmask.mask) {
         uint8_t map[8];color_alias_map((uint32_t)S.ncol,P_alias_views,mask,map);
         if (memcmp(map,P_alias,sizeof map)) vk_end_pass();
@@ -77,7 +85,7 @@ static VkFramebuffer fb_get(const fbkey *k) {
     pthread_mutex_unlock(&g_rp_mu); return fb;
 }
 // the attachments begin_pass found, for the render pass begin: each colour slot's (and the depth's) image, view, view format and layers, size at the view's level
-static struct { vkimg_t *im; VkImageView v; uint32_t fmt, layers, w, h, bc_lv, bc_ly, bc_nly; VkImageUsageFlags usage; } P_att[9];   // (bc_*: a block-compressed image's stand-in, the level and layers this pass draws)
+static struct { vkimg_t *im; VkImageView v; uint32_t fmt, layers, w, h, bc_lv, bc_ly, bc_nly, lv, ly; VkImageUsageFlags usage; } P_att[9];   // (bc_*: a block-compressed image's stand-in, the level and layers this pass draws)
 
 // Before a pass that goes on with a depth buffer (loads it), one texel of its depth is copied out: a transfer read makes Adreno's driver drop the buffer's
 // low-resolution depth (LRZ), which it otherwise kept from earlier passes even within one command buffer. NEO's menu → field wipe drew whole 32x32 squares of
@@ -107,9 +115,33 @@ static void lrz_touch(vkimg_t *im, int write) {
 // GPU +1 ms), as did writing back only the one a pass switches away from (0 genuine drops in about 140 frames, GPU +0.6-0.8 ms of 13-18)
 static vkimg_t *g_lrz_prev;
 void vk_lrz_forget(vkimg_t *im) { if (g_lrz_prev == im) g_lrz_prev = NULL; }   // an image dropped (gfx_vk_tex.c img_drop)
+static int pixel_history_busy(void);
+// Odyssey's depth passes bind four colour targets with every channel disabled.
+// Omit LOAD-only targets before commit; their contents remain available to later passes.
+// Pixel history needs the original targets. For colour-format-filtered pass dumps or traces,
+// use DM_VK_X_PRUNE_COLOR=0. Keep the slot count and extent for pipeline/pass compatibility.
+static void prune_masked_color(void) {
+    if (!g_x_prune_color || pixel_history_busy() || S.pass_open != 2 || S.chmask.mask ||
+        S.samples != 1 || S.ms.a2c || !(S.daspect & VK_IMAGE_ASPECT_DEPTH_BIT)) return;
+    for (int i = 0; i < S.ncol; i++) if (P_ca[i].imageView &&
+        (P_ca[i].loadOp != VK_ATTACHMENT_LOAD_OP_LOAD || P_ca[i].resolveImageView ||
+         !P_att[i].im || P_att[i].im->bc_of)) return;
+    for (int i = 0; i < S.ncol; i++) if (P_ca[i].imageView) {
+        g_pruned_color |= 1u << i;
+        P_ca[i].imageView = VK_NULL_HANDLE; S.cfmt[i] = VK_FORMAT_UNDEFINED; P_att[i].im = NULL;
+    }
+}
+static void pruned_color_commit(void) {
+    if (!g_pruned_color) return;
+    g_prune_passes++;
+    static unsigned logged;
+    if (logged < 5) { logged++; VKLOG("pruned colour: pass %d, %ux%u, depth format %d, omitted slots %#x (mask)",
+        g_sub_pass - 1, S.pass_w, S.pass_h, S.dfmt, g_pruned_color); }
+}
 // 0: no pass could be begun (no render pass or framebuffer, and no dynamic rendering to fall back on): the caller records nothing that needs one
 static int pass_commit(void) {
     if (S.pass_open != 2) return S.pass_open == 1;
+    vk_tbuf_land(vk_cmd());   // buffer textures read from a copy that GPU writes marked: copied on the GPU before the pass, where its draws' binds take them (#707)
     vkimg_t *dim = S.daspect ? P_att[8].im : NULL;
     if ((g_lrz_touch & LRZ_SWITCH) && dim && g_lrz_prev && g_lrz_prev != dim) lrz_touch(g_lrz_prev, 1);
     if (dim) g_lrz_prev = dim;
@@ -139,7 +171,9 @@ static int pass_commit(void) {
         else { VKRED_ONCE(76, "render pass or framebuffer failed without dynamic rendering: pass skipped"); return 0; }   // (still pass_open 2: vk_end_pass drops it)
     } else { vkCmdBeginRendering(vk_cmd(), &P_ri); S.rp_pass = 0; }
     S.pass_open = 1; g_vkst.passes++; g_sub_pass++; g_pass_wmem = 0;
-    for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (a && a->rt_last != g_tex_frame + 1) { a->rt_frames = a->rt_last == g_tex_frame ? a->rt_frames + 1 : 1; a->rt_last = g_tex_frame + 1; } }   // (async_pipe)
+    pruned_color_commit();
+    for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (a && a->rt_last != g_tex_frame + 1) { a->rt_frames = a->rt_last == g_tex_frame ? a->rt_frames + 1 : 1; a->rt_last = g_tex_frame + 1;
+            if (a->rt_left_out == 1 && a->rt_frames >= 3) { a->rt_left_out = 2; static int n; if (n++ < 50) VKLOG("young target %ux%u nvn format %#x that lost draws to the background threads drawn in 3 presents in a row since", a->w, a->h, a->nvn_format); } } }   // (async_pipe)
     { extern uint64_t g_cmd_gen; g_cmd_gen++; }   // the bind cache starts empty in each pass: Adreno does not keep the state a pass's draws set for the next pass (XC3 drew its lighting black)
     if (g_x_tracepass == -2) { g_x_listpasses = 1; list_reads("before it, dispatches");
         char t[512]; int n = 0; static const char LO[] = "LCD";   // load ops: Load, Clear, Don't care; each attachment's image by pool offset
@@ -251,7 +285,6 @@ static inline float half2f(uint16_t h) { uint32_t s = (uint32_t)(h >> 15) << 31,
     if (!e) { if (!m) f = s; else { e = 1; while (!(m & 1024)) { m <<= 1; e--; } m &= 1023; f = s | ((e + 112) << 23) | (m << 13); } } else if (e == 31) f = s | 0x7f800000 | (m << 13); else f = s | ((e + 112) << 23) | (m << 13);
     float r; memcpy(&r, &f, 4); return r; }
 static void pixel_history_poll(uint64_t done_fence);
-static int pixel_history_busy(void);
 void vk_pass_dump_poll(uint64_t done_fence) {   // gfx_vk_present.c, every present: start on the switch, write once the GPU finished
     pixel_history_poll(done_fence);
     if (pixel_history_busy()) return;
@@ -418,11 +451,31 @@ static void bc_draw_back(void) {
 }
 void vk_end_pass(void) {
     if (g_x_listpasses && S.pass_open == 1) { Dl_info di; void *ra = __builtin_return_address(0); uintptr_t base = dladdr((void *)vk_end_pass, &di) ? (uintptr_t)di.dli_fbase : 0; VKLOG("    ended from %#llx (%llu draws)", (unsigned long long)((uintptr_t)ra - base), (unsigned long long)g_pass_draws); list_reads("it"); }   // (DM_VK_TRACE_PASS=-2: who ends each pass)
+    if (S.pass_open == 2 && P_cleared && g_defer_clear) {
+        uint32_t last_c = 0;
+        for (uint32_t i = 0; i < P_ri.colorAttachmentCount && i < 8; i++) {
+            if (P_ca[i].imageView && P_ca[i].loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR && P_att[i].im != &g_s0_image) {
+                P_ca[i].imageView = VK_NULL_HANDLE; P_att[i].im = NULL; S.cfmt[i] = VK_FORMAT_UNDEFINED;
+            } else if (P_ca[i].imageView) last_c = i + 1;
+        }
+        if (last_c == 1 && P_att[0].im == &g_s0_image) {
+            P_ca[0].imageView = VK_NULL_HANDLE; P_att[0].im = NULL; S.cfmt[0] = VK_FORMAT_UNDEFINED; last_c = 0;
+        }
+        P_ri.colorAttachmentCount = last_c;
+        if ((P_ri.pDepthAttachment || P_ri.pStencilAttachment) &&
+            P_da.loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR &&
+            (!P_sa.imageView || P_sa.loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR)) {
+            P_ri.pDepthAttachment = NULL; P_ri.pStencilAttachment = NULL;
+            P_da.imageView = VK_NULL_HANDLE; P_sa.imageView = VK_NULL_HANDLE;
+            P_att[8].im = NULL; S.daspect = 0;
+        }
+    }
     if (S.pass_open == 2 && P_cleared) (void)pass_commit();   // only clears: the pass still runs, for its load ops
-    if (S.pass_open == 1) { if (S.rp_pass) vkCmdEndRenderPass(vk_cmd()); else vkCmdEndRendering(vk_cmd()); bc_draw_back(); void vk_pass_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws); vk_pass_ts(1, S.pass_w, S.pass_h, (uint32_t)S.cfmt[0], (uint32_t)g_pass_draws | (g_pass_draws ? (uint32_t)((g_pass_bb[2] - g_pass_bb[0]) & 0xffff) << 16 : 0));  pass_dump(); if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) { setenv("DM_VK_TRACE_PASS", "-1", 1); g_x_tracepass = -1; } }
+    if (S.pass_open == 1) { vk_oq_end_pass(); if (S.rp_pass) vkCmdEndRenderPass(vk_cmd()); else vkCmdEndRendering(vk_cmd()); bc_draw_back(); void vk_pass_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws); vk_pass_ts(1, S.pass_w, S.pass_h, (uint32_t)S.cfmt[0], (uint32_t)g_pass_draws | (g_pass_draws ? (uint32_t)((g_pass_bb[2] - g_pass_bb[0]) & 0xffff) << 16 : 0));  pass_dump(); if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) { setenv("DM_VK_TRACE_PASS", "-1", 1); g_x_tracepass = -1; } }
     if (S.pass_open == 1 && g_lin_back && g_pass_draws) lin_back();
     if (S.pass_open == 1) crumb_mark(0);
-    S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_tf_in_pass = 0;
+    S.pass_open = 0; g_pruned_color = 0; S.bound_pipe = VK_NULL_HANDLE; g_tf_in_pass = 0;
+    if (g_gs_qn && !g_gs_flushing) gs_batch_flush();
 }
 // a pass end before something that reads or writes pool memory other than through a uniform binding (copies, fills, dispatches, buffer ↔ texture
 // copies, the submission's end): the deferred uniform updates land first (draws read them through their shadows, so ordinary pass ends keep them)
@@ -501,7 +554,7 @@ static void pixel_history_poll(uint64_t done_fence) {
     g_ph.rows = calloc(PH_MAX, sizeof *g_ph.rows); if (!g_ph.rows) { vkDestroyBuffer(V.dev, g_ph.b, NULL); vkFreeMemory(V.dev, g_ph.mem, NULL); memset(&g_ph, 0, sizeof g_ph); VKLOG("[RED] pixel history: metadata allocation failed"); return; }
     memcpy(g_ph.area, area, sizeof area); g_ph.state = 1; VKLOG("pixel history: next frame at %ux%u:%u,%u (intrusive, at most %d events)", area[0], area[1], area[2], area[3], PH_MAX);
 }
-void vk_end_pass_land(void) { vk_end_pass(); if (vk_sub_open()) vk_ubd_land(vk_cmd()); }
+void vk_end_pass_land(void) { vk_end_pass(); if (vk_sub_open()) { vk_ubd_land(vk_cmd()); vk_tbuf_land(vk_cmd()); } }   // (vk_tbuf_land: tables GPU writes marked, #707)
 static int pass_whole(VkRect2D r) { return !r.offset.x && !r.offset.y && r.extent.width >= S.pass_w && r.extent.height >= S.pass_h; }
 // An empty colour slot 0 (DM_VK_SLOT0_FILL; opt-in, any GPU). A pass whose colour attachments start past slot 0 (slot 0 a null view, VK_ATTACHMENT_UNUSED in a render
 // pass) hung the GPU of an Adreno 830 and lost the device every frame: a OnePlus Pad 3 (driver 0x8032004a) whose pass bound a target in slot 5 with slots 0-4 empty, which a
@@ -554,12 +607,18 @@ fail:
 }
 static int begin_pass(void) {
     if (S.pass_open) return 1;
+    g_pruned_color = 0;
     int psplit = g_psplit_now; g_psplit_now = 0;   // a pass split (prepare_draw): taken before any early return, so the flag never forces a later pass's cut
     VkCommandBuffer cb = vk_cmd();
     VkRenderingAttachmentInfo *ca = P_ca; memset(ca, 0, sizeof P_ca);
     for (int i = 0; i < 9; i++) P_att[i].im = NULL;
     VkRenderingAttachmentInfo da = {0}, sa = {0};
     uint32_t w = UINT32_MAX, h = UINT32_MAX, layers = UINT32_MAX, samples = 1; int ncol = 0, have = 0;
+    if (g_gs_fx_pass) {
+        w = 1; h = 1; layers = 1; samples = 1; ncol = 0; have = 1;
+        for (int i = 0; i < 8; i++) S.cfmt[i] = VK_FORMAT_UNDEFINED;
+        S.dfmt = VK_FORMAT_UNDEFINED; S.daspect = 0;
+    } else {
     for (int i = 0; i < S.rt_n; i++) {
         S.cfmt[i] = VK_FORMAT_UNDEFINED;
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO; ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL; ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -576,7 +635,7 @@ static int begin_pass(void) {
               static int said; if (!said++) VKLOG("colour target: block-compressed format %#x drawn through view format %#x: pass in blocks, %ux%u", S.rt_col[i].d.format, S.rt_cview[i].format, iw, ih); } }
         if (iw < w) w = iw; if (ih < h) h = ih; samples = im->samples; have = 1;
         ca[i].imageView = v; S.cfmt[i] = vk_view_fmt; ncol = i + 1; P_att[i].im = im;   // (the view's format: a render pass's attachment and its pipelines take it)
-        P_att[i].fmt = vk_view_fmt; P_att[i].layers = vk_view_layers ? vk_view_layers : 1; P_att[i].w = iw; P_att[i].h = ih; P_att[i].usage = vk_view_usage;
+        P_att[i].fmt = vk_view_fmt; P_att[i].layers = vk_view_layers ? vk_view_layers : 1; P_att[i].lv = vk_view_lv0; P_att[i].ly = vk_view_ly0; P_att[i].w = iw; P_att[i].h = ih; P_att[i].usage = vk_view_usage;
         P_att[i].bc_lv = im->bc_lv; P_att[i].bc_ly = im->bc_ly; P_att[i].bc_nly = im->bc_nly;
         if (im->bc_of) bc_fill(im, im->bc_lv, im->bc_ly, im->bc_nly);   // (before the pass begins: what it does not cover keeps the image's blocks)
         if (P_att[i].layers < layers) layers = P_att[i].layers;
@@ -597,7 +656,7 @@ static int begin_pass(void) {
             uint32_t iw = im->w >> lv ? im->w >> lv : 1, ih = im->h >> lv ? im->h >> lv : 1;
             if (iw < w) w = iw; if (ih < h) h = ih; samples = im->samples; have = 1;
             da = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, v, VK_IMAGE_LAYOUT_GENERAL, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
-            S.dfmt = im->fmt; S.daspect = im->aspect; P_att[8].im = im; P_att[8].fmt = vk_view_fmt; P_att[8].layers = vk_view_layers ? vk_view_layers : 1; P_att[8].w = iw; P_att[8].h = ih; P_att[8].usage = vk_view_usage;
+            S.dfmt = im->fmt; S.daspect = im->aspect; P_att[8].im = im; P_att[8].fmt = vk_view_fmt; P_att[8].layers = vk_view_layers ? vk_view_layers : 1; P_att[8].lv = vk_view_lv0; P_att[8].ly = vk_view_ly0; P_att[8].w = iw; P_att[8].h = ih; P_att[8].usage = vk_view_usage;
             if (P_att[8].layers < layers) layers = P_att[8].layers;
             if (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) sa = da;
         }
@@ -617,6 +676,7 @@ static int begin_pass(void) {
         for (int i = 0; i < 8; i++) S.cfmt[i] = VK_FORMAT_UNDEFINED;
         S.dfmt = VK_FORMAT_UNDEFINED; S.daspect = 0;
         static int said; if (!said++) VKLOG("draw with no render target: attachment-less pass %ux%u", w, h);
+    }
     }
     if (have && slot0_fill_wanted(ncol, ca[0].imageView != VK_NULL_HANDLE, samples, layers) && slot0_scratch(w, h)) {   // an empty slot 0 gets the scratch (DM_VK_SLOT0_FILL, opt-in; above)
         ca[0] = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, g_s0_view, VK_IMAGE_LAYOUT_GENERAL, 0, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -716,6 +776,7 @@ static int clear_masked(const p_clear_color *c, VkRect2D r) {   // 1 = done
     VkPipeline p = mc_pipeline(c->mask); if (!p) return 0;
     if (!pass_commit()) return 1;
     VkCommandBuffer cb = vk_cmd();
+    vk_oq_end_pass();   // a masked clear is a host draw, and NVN's clears add no samples: the next guest draw begins a query of its own
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
     VkViewport vp = {0, 0, (float)S.pass_w, (float)S.pass_h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
     vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, c->rgba);
@@ -723,13 +784,16 @@ static int clear_masked(const p_clear_color *c, VkRect2D r) {   // 1 = done
     g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
     return 1;
 }
+extern uint64_t g_cmd_gen;
+static void fb_wrote(vkimg_t *im) { if (im) { im->fb_dirty = 1; im->fb_wgen = g_cmd_gen; } }   // a clear inside the begun pass (gfx_vk_exec_draws.inc fb_copy); one folded into a load op is P_cleared
 static void clear_color(const p_clear_color *c) {
+    pruned_color_end(&g_prune_split_clear);   // clears are independent of the draw channel mask
     if (!begin_pass()) return;
     if (c->index < 0 || c->index >= S.ncol) return;
     p_clear_color mapped=*c;mapped.index=P_alias[c->index];c=&mapped;
     if (S.cfmt[c->index] == VK_FORMAT_UNDEFINED || P_att[c->index].im == &g_s0_image || !c->mask) return;   // (slot 0's scratch is the game's empty slot: nothing to clear)
     if ((c->mask & 0xf) != 0xf) { VkRect2D r = scissor_rect(); if (!r.extent.width || !r.extent.height) return;
-        if (clear_masked(c, r)) return;
+        if (clear_masked(c, r)) { fb_wrote(P_att[c->index].im); return; }
         VKRED_ONCE(31, "partial channel clear mask %#x cleared in full", c->mask); }
     VkClearAttachment a = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)c->index, {{{c->rgba[0], c->rgba[1], c->rgba[2], c->rgba[3]}}}};
     const vkfmt_t *f = vk_fmt(S.rt_col[c->index].d.format);
@@ -743,7 +807,7 @@ static void clear_color(const p_clear_color *c) {
         P_ca[c->index].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; P_ca[c->index].clearValue.color = a.clearValue.color; P_cleared = 1; g_vkst.folded++; return;
     }
     if (!pass_commit()) return;
-    if (r.rect.extent.width && r.rect.extent.height) vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r);
+    if (r.rect.extent.width && r.rect.extent.height) { vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r); fb_wrote(P_att[c->index].im); }
 }
 static void clear_ds(const p_clear_ds *c) {
     if (!begin_pass() || !S.daspect) return;
@@ -761,6 +825,6 @@ static void clear_ds(const p_clear_ds *c) {
         P_cleared = 1; g_vkst.folded++; return;
     }
     if (!pass_commit()) return;
-    if (r.rect.extent.width && r.rect.extent.height) vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r);
+    if (r.rect.extent.width && r.rect.extent.height) { vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r); fb_wrote(P_att[8].im); }
 }
 

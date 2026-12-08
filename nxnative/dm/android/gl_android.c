@@ -23,6 +23,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define GLOG(...) LOG("[gl] " __VA_ARGS__)
 #define RED1(...) do { static int once_; if (!once_) { once_ = 1; LOG("[gl] [RED] " __VA_ARGS__); } } while (0)
@@ -323,10 +324,44 @@ GLW(glClipControl, void, GLenum origin, GLenum depth) {
 }
 GLW(glFrameTerminatorGREMEDY, void, void) {}
 GLW(glStringMarkerGREMEDY, void, GLsizei n, const void *s) { (void)n; (void)s; }
+// Opt-in (env DM_GL_STRAY_SEMI=1, a profile's env row): a ';' after a function body, `void main() {...};`, is accepted by NVIDIA's compiler but is a syntax error on Adreno's ("ERROR: 0:17: ';'
+// : Syntax error"), so the game's movie shaders failed and its frames stayed black. Each such ';' becomes a space (line numbers stay); struct and block bodies keep theirs.
+static int sp_(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static char *strip_stray_semi(const char *src, size_t n, int *hits) {
+    char *o = malloc(n + 1); if (!o) return NULL; memcpy(o, src, n); o[n] = 0;
+    int depth = 0; long open = -1;
+    for (size_t i = 0; i < n; i++) {
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '/') { while (i < n && o[i] != '\n') i++; continue; }
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '*') { i += 2; while (i + 1 < n && !(o[i] == '*' && o[i + 1] == '/')) i++; i++; continue; }
+        if (o[i] == '{') { if (depth++ == 0) open = (long)i; }
+        else if (o[i] == '}' && depth > 0 && --depth == 0) {
+            long b = open - 1; while (b >= 0 && sp_(o[b])) b--;
+            size_t j = i + 1; while (j < n && sp_(o[j])) j++;
+            if (b >= 0 && o[b] == ')' && j < n && o[j] == ';') { o[j] = ' '; (*hits)++; }
+        }
+    }
+    return o;
+}
+GLW(glShaderSource, void, GLuint sh, GLsizei count, const char *const *str, const GLint *len) {
+    REAL(void, glShaderSource, GLuint, GLsizei, const char *const *, const GLint *);
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_GL_STRAY_SEMI"); on = e && *e == '1'; }
+    if (!on || count <= 0 || !str) { r_glShaderSource(sh, count, str, len); return; }
+    char **cp = calloc((size_t)count, sizeof *cp); const char **ps = calloc((size_t)count, sizeof *ps);
+    if (!cp || !ps) { free(cp); free(ps); r_glShaderSource(sh, count, str, len); return; }
+    int hits = 0;
+    for (GLsizei i = 0; i < count; i++) {
+        size_t n = !str[i] ? 0 : (len && len[i] >= 0) ? (size_t)len[i] : strlen(str[i]);
+        cp[i] = str[i] ? strip_stray_semi(str[i], n, &hits) : NULL; ps[i] = cp[i] ? cp[i] : str[i];
+    }
+    { static int said; if (hits && !said++) GLOG("shader %u: %d stray ';' after a function body removed (DM_GL_STRAY_SEMI)", sh, hits); }
+    r_glShaderSource(sh, count, ps, len);
+    for (GLsizei i = 0; i < count; i++) free(cp[i]);
+    free(cp); free(ps);
+}
 
 // ---------- EGL ----------
 // Android's EGL objects are handed to the game as they are; the window surface is a pbuffer, and the frames reach the screen through Vulkan (below)
-typedef struct { AHardwareBuffer *ahb; void *img; GLuint tex, fbo; vkimg_t *vk; uint64_t ticket; } slot_t;
+typedef struct { AHardwareBuffer *ahb; void *img; GLuint tex, fbo; vkimg_t *vk; uint64_t ticket; int w, h; } slot_t;   // w, h: the buffer's size, at least the window surface's (slot_make)
 static struct { EGLDisplay dpy; EGLConfig cfg; EGLSurface surf; EGLContext ctx; int w, h, interval; slot_t slot[3]; int cur; uint64_t frames; } G = {.interval = 1};
 #define EGLB(name, ret, ...)                                                                                                        \
     static ret h_##name(__VA_ARGS__) __attribute__((used));                                                                        \
@@ -411,7 +446,7 @@ EGLB(eglWaitNative, EGLBoolean, EGLint e) { (void)e; return EGL_TRUE; }
 
 // The frame to the screen: the pbuffer's image, flipped into an AHardwareBuffer the Vulkan present path shows (gfx_vk_present.c vk_present_ahb)
 vkimg_t *vk_image_from_ahb(AHardwareBuffer *b, uint32_t w, uint32_t h);
-uint64_t vk_present_vkimg(vkimg_t *im, double period);
+uint64_t vk_present_vkimg(vkimg_t *im, const int crop[4], double period);
 void mtl_present_wait(uint64_t tk);
 void dm_guest_frame_tick(void);
 static void slot_drop(slot_t *s) {   // what a slot_make that failed had made: eglSwapBuffers tries the slot again every frame, and each try allocated a frame buffer (8 MB at 1920x1080), an EGL image, a texture and a framebuffer more
@@ -424,9 +459,14 @@ static int slot_make(slot_t *s) {
     REAL(void, glEGLImageTargetTexture2DOES, GLenum, void *); REAL(void, glGenTextures, GLsizei, GLuint *); REAL(void, glBindTexture, GLenum, GLuint);
     REAL(void, glGenFramebuffers, GLsizei, GLuint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
     REAL(void, glGetIntegerv, GLenum, GLint *);
-    AHardwareBuffer_Desc dd = {(uint32_t)G.w, (uint32_t)G.h, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+    // At least 1920x1080, the docked size: a game that changes its window surface with the operation mode (Webbed: 1920x1080 docked, 1280x720 handheld,
+    // a new pbuffer each time) draws into the buffer's top-left corner and the present crops to it. Slots made at the first surface's size kept it: after docked →
+    // handheld the 1280x720 frame sat in one corner of the old 1920x1080 buffer with the last docked frame around it, and handheld → docked would cut the frame off.
+    // Not remade on a change: the present thread may show a slot's image again (a redraw under the pause menu), so it is never freed
+    s->w = G.w > 1920 ? G.w : 1920; s->h = G.h > 1080 ? G.h : 1080;
+    AHardwareBuffer_Desc dd = {(uint32_t)s->w, (uint32_t)s->h, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
                                AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 0, 0, 0};
-    if (AHardwareBuffer_allocate(&dd, &s->ahb)) { RED1("AHardwareBuffer_allocate %dx%d failed", G.w, G.h); s->ahb = NULL; return 0; }
+    if (AHardwareBuffer_allocate(&dd, &s->ahb)) { RED1("AHardwareBuffer_allocate %dx%d failed", s->w, s->h); s->ahb = NULL; return 0; }
     const EGLint ia[] = {0x30D2, EGL_TRUE, EGL_NONE};   // IMAGE_PRESERVED
     s->img = r_eglCreateImageKHR(G.dpy, NULL, 0x3140, r_eglGetNativeClientBufferANDROID(s->ahb), ia);   // EGL_NATIVE_BUFFER_ANDROID
     if (!s->img) { RED1("eglCreateImageKHR for the frame buffer failed"); slot_drop(s); return 0; }
@@ -434,7 +474,7 @@ static int slot_make(slot_t *s) {
     r_glGenTextures(1, &s->tex); r_glBindTexture(GL_TEXTURE_2D, s->tex); r_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, s->img);
     r_glGenFramebuffers(1, &s->fbo); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo); r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->tex, 0);
     r_glBindTexture(GL_TEXTURE_2D, (GLuint)tex0); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)fb0);
-    s->vk = vk_image_from_ahb(s->ahb, (uint32_t)G.w, (uint32_t)G.h);
+    s->vk = vk_image_from_ahb(s->ahb, (uint32_t)s->w, (uint32_t)s->h);
     if (!s->vk) slot_drop(s);
     return s->vk != NULL;
 }
@@ -445,6 +485,7 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     slot_t *s = &G.slot[G.cur];
     if (s->ticket) mtl_present_wait(s->ticket);   // its last present has been blitted to the screen: drawing into it again is safe
     if (!s->vk && !slot_make(s)) { dm_guest_frame_tick(); return EGL_TRUE; }
+    if (G.w > s->w || G.h > s->h) RED1("window surface %dx%d is larger than the frame buffers (%dx%d): the frame is cut off", G.w, G.h, s->w, s->h);
     GLint rf = 0, df = 0; r_glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rf); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
     GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD);
     if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
@@ -454,7 +495,12 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
     r_glFinish();   // the GL work is done before Vulkan reads the buffer
     int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
-    s->ticket = vk_present_vkimg(s->vk, vs / 60.0);
+    // Opt-in (env DM_GL_SWAP_INTERVAL=n, a profile's env row): the smallest swap interval used when the game sets none or a lower one. Yu-Gi-Oh! Legacy of
+    // the Duelist: Link Evolution never calls eglSwapInterval and its speed is bound to its frame rate, so it would present at 60 and run 2x fast; its profile sets 2.
+    static int minvs = -1; if (minvs < 0) { const char *e = getenv("DM_GL_SWAP_INTERVAL"); minvs = e ? atoi(e) : 0; minvs = minvs < 0 ? 0 : minvs > 4 ? 4 : minvs; if (minvs) GLOG("swap interval at least %d (DM_GL_SWAP_INTERVAL)", minvs); }
+    if (vs < minvs) vs = minvs;
+    const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};   // the surface's corner of the buffer (slot_make)
+    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
     G.cur = (G.cur + 1) % 3;
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented (%dx%d)", (unsigned long long)G.frames, G.w, G.h);
     dm_guest_frame_tick();

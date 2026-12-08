@@ -39,6 +39,7 @@ typedef struct {
     struct { uint32_t src, dst, srca, dsta, eq, eqa; } bl[8];
     uint32_t clip_neg1, alt, fdz, dual, gs_split;   // fdz: fragment depth; dual: dual-source blending; gs_split: separated geometry effects/rasterization
     uint64_t um[3], im[3];   // each stage's sampled bindings given integer views (vk_shader_module)
+    uint32_t atest, aref;    // NVN alpha test (DM_VK_ALPHA_TEST): function NEVER 1 .. GEQUAL 7, 0 off; the reference's float bits
 } pkey;
 static nvn_hmap g_pipes = {.klen = sizeof(pkey)}; static pthread_mutex_t g_pipe_mu = PTHREAD_MUTEX_INITIALIZER;   // the replay thread and the prewarm threads
 static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg[3]);
@@ -55,6 +56,13 @@ static pkey g_last_k; static VkPipeline g_last_p;
 // So a capture's new full-screen targets still build at once (SMO's first frog capture: 33 pipelines, two 300 ms frames, once). So do passes into a linear render target:
 // the CPU reads it (lin_back), and SMO's fog wave solver feeds what it reads into the next step, so one step left out lost the Cap Kingdom fog for the run.
 // DM_VK_ASYNC_PIPE=0 (live): every pipeline is built at once
+// DM_VK_SYNC_PIPE_MS=N (live, a profile's): once the builds kept on the replay thread in one present took N ms, a young target's draws go to the background threads too.
+// Fate/Samurai Remnant opened a scene with 22 new pipelines into fresh 400x225 targets: one 1990 ms frame (45-415 ms a build on Turnip, about 88 on average). The
+// cost of the cap: a target drawn only in that present keeps its missing draws (`young target … drawn in 3 presents in a row since` logs the ones redrawn)
+// DM_VK_SYNC_PIPE_SPAN_MS=N (live, a profile's; with DM_VK_SYNC_PIPE_MS): the budget covers the builds of the last N ms instead of one present. The per-present
+// budget is checked before a build, so each present still kept one: Fate's new skinning variants took about 500 ms a build on Turnip, one in each of 3-4 presents
+// in a row (a 1257 ms and a 518 ms frame back to back, no `budget spent` logged)
+static int sync_pipe_live(uint64_t now) { return g_sync_pipe_span_ns ? now - g_sync_pipe_t0 < g_sync_pipe_span_ns : g_sync_pipe_frame == g_tex_frame; }
 #define PIPE_PENDING ((VkPipeline)(uintptr_t)2)
 enum { APQ = 256 };
 static pkey g_apq[APQ]; static int g_apq_h, g_apq_t, g_apq_on;   // queued keys (a draw left out counts as skipped for no pipeline)
@@ -81,10 +89,13 @@ static void *async_pipe_thread(void *arg) {
 static int async_pipe(const pkey *k) {   // 1: queued (the draw is left out); under nothing (takes g_pipe_mu)
     if (!g_async_pipe || k->raster_discard || (S.sh[0] && S.sh[0]->xfb) || (S.sh[2] && S.sh[2]->xfb)) return 0;
     for (int i = 0; i < S.ncol && i < 8; i++) if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;   // (the CPU reads it: lin_back)
-    int natt = 0; for (int i = 0; i < 9; i++) { const vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
+    int natt = 0, young = 0; for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
+            if (g_sync_pipe_ns && g_sync_pipe_ns_used >= g_sync_pipe_ns && sync_pipe_live(tick())) { young = 1; continue; }   // over the budget
             if (g_prof_on) { static int n; if (n++ < 300) VKLOG("pipeline built here: attachment %d %ux%u nvn format %#x drawn in %llu presents in a row (shaders %016llx %016llx)", i, a->w, a->h, a->nvn_format, (unsigned long long)a->rt_frames, (unsigned long long)k->key[0], (unsigned long long)k->key[1]); }
             return 0; } }   // (counted in this present too)
     if (!natt) return 0;
+    if (young) { for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (a && a->rt_frames < 3 && !a->rt_left_out) a->rt_left_out = 1; }
+        static int n; if (n++ < 50) VKLOG("present %llu: sync pipeline budget spent (%.0f ms), a young target's draw goes to the background threads", (unsigned long long)g_tex_frame, g_sync_pipe_ns_used / 1e6); }
     pthread_mutex_lock(&g_apq_mu);
     if (!g_apq_on) { g_apq_on = 1; for (int i = 0; i < 2; i++) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, async_pipe_thread, NULL); pthread_attr_destroy(&a); } }
     int ok = g_apq_h - g_apq_t < APQ; if (ok) { g_apq[g_apq_h % APQ] = *k; g_apq_h++; pthread_cond_signal(&g_apq_cv); }
@@ -107,7 +118,8 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
     if (p) { g_last_k = *k; g_last_p = p; if (fc_on) { fc[fi].k = *k; fc[fi].p = p; } return p == (void *)1 ? VK_NULL_HANDLE : p; }
     if (async_pipe(k)) return VK_NULL_HANDLE;
     vkshader_t *stg[3] = {S.sh[0], S.sh[1], S.sh[2]};
-    uint64_t tb = g_prof_on ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
+    uint64_t tb = g_prof_on || g_sync_pipe_ns ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
+    if (g_sync_pipe_ns) { if (!sync_pipe_live(tb)) { g_sync_pipe_frame = g_tex_frame; g_sync_pipe_t0 = tb; g_sync_pipe_ns_used = 0; } g_sync_pipe_ns_used += tick() - tb; }
     pthread_mutex_lock(&g_pipe_mu);
     VkPipeline had = nvn_hm_get(&g_pipes, k);
     if (had) { if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL); p = had; }   // a prewarm thread made it meanwhile
@@ -118,7 +130,7 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
 // ---- pipeline prewarm: every pipeline the game needed is recorded (DM_ROOT/vk_pipelines.bin) and made again at the next boot on background
 // threads, before the game reaches it, so a scene seen once never stalls a frame on a pipeline compile again (the driver's compile, not the
 // pipeline cache's lookup, is the cost: tens of milliseconds per pipeline on Adreno). DM_VK_NOPREWARM=1 turns it off.
-#define PIPE_MAGIC 0x33455050u   // "PPE3"; geometry effects/rasterization now have separate pipeline keys
+#define PIPE_MAGIC 0x34455050u   // "PPE4"; the alpha test (atest, aref) is in the key. PPE3: geometry effects/rasterization have separate pipeline keys
 // debug_mode shifted the key's fields without changing its padded size; PPE1 prewarm records otherwise decoded as 76 colour targets and crashed Adreno at startup.
 static FILE *g_prec;
 // The records are written by a thread of their own: a flush to the app's files folder (FUSE) took tens of milliseconds, and made under g_pipe_mu it held up the replay's
@@ -134,52 +146,103 @@ static void *pipe_record_thread(void *arg) {
     }
     return NULL;
 }
+// The keys the record already holds (read at start, or recorded since). A pipeline the game met before the prewarm reached it was recorded again at every start:
+// the Thor's Pokopia record had grown to 33,935 records of 1,158 distinct pipelines (one 435 times), all read, rewritten and walked at each boot (23 Nov)
+static nvn_hmap g_rec_seen = {.klen = sizeof(pkey)};   // (under g_precq_mu once the record thread runs)
 static void pipe_record(const pkey *k) {   // (under g_pipe_mu: only queued here)
     if (!g_prec || k->alt) return;   // DM_VK_SPV_ALT's pipelines are a debugging run's own
     pthread_mutex_lock(&g_precq_mu);
+    if (nvn_hm_get(&g_rec_seen, k)) { pthread_mutex_unlock(&g_precq_mu); return; }
+    nvn_hm_put(&g_rec_seen, k, (void *)1);
     if (!g_precw_on) { g_precw_on = 1; pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, pipe_record_thread, NULL); pthread_attr_destroy(&a); }
     if (g_precq_n < PREC_Q) g_precq[g_precq_n++] = *k;   // (a full queue drops the record: that pipeline is only not prewarmed next time)
     pthread_cond_signal(&g_precq_cv); pthread_mutex_unlock(&g_precq_mu);
 }
-static pkey *g_pw; static size_t g_pw_n; static volatile size_t g_pw_next, g_pw_done;
+// Records of earlier hosts, converted on load so a host update keeps what a device met (23 Nov). PPE3 (1000-byte keys): no atest / aref at the end (#725);
+// PPE2 (992-byte keys): no gs_split, so um/im sat at 944; PPE1 (992 bytes too): no debug_mode either, so the fields after bias_en sat 4 bytes earlier (b925ca9).
+// Each checked against the trees that wrote them.
+#define PIPE_MAGIC_PPE1 0x31455050u
+#define PIPE_MAGIC_PPE2 0x32455050u
+#define PIPE_MAGIC_PPE3 0x33455050u
+_Static_assert(__builtin_offsetof(pkey, debug_mode) == 56 && __builtin_offsetof(pkey, gs_split) == 944 && __builtin_offsetof(pkey, um) == 952 &&
+               __builtin_offsetof(pkey, atest) == 1000 && sizeof(pkey) == 1008, "pkey changed: update pipe_upgrade's PPE1 / PPE2 / PPE3 offsets and PIPE_MAGIC");
+static size_t pipe_old_size(uint32_t magic) { return magic == PIPE_MAGIC_PPE3 ? 1000 : magic == PIPE_MAGIC_PPE1 || magic == PIPE_MAGIC_PPE2 ? 992 : 0; }
+static void pipe_upgrade(uint32_t magic, const uint8_t *o, pkey *k) {   // a record of an earlier host (pipe_old_size bytes) as this host's key (new fields 0: alpha test off)
+    uint8_t *n = (uint8_t *)k; memset(n, 0, sizeof *k);
+    if (magic == PIPE_MAGIC_PPE3) memcpy(n, o, 1000);
+    else if (magic == PIPE_MAGIC_PPE2) { memcpy(n, o, 944); memcpy(n + 952, o + 944, 48); }
+    else { memcpy(n, o, 56); memcpy(n + 60, o + 56, 884); memcpy(n + 952, o + 944, 48); }   // PPE1
+}
+// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there), and so is a
+// key that does not decode sanely (counted in *bad): build_pipeline loops over nattr / nbind / ncol into fixed stack arrays (16 / 17 / 8), and the file can come from an
+// older host (converted) or from porter --pipelines, which checks only the magic. The rule is devtools/pipeline_seed.py's sane(): a vertex shader, counts within the
+// arrays, a sample count of 0, 1, 2, 4, 8 or 16
+static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, uint32_t *magic, size_t *bad) {
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    uint32_t fh[2] = {0}; size_t got = 0, ks = 0; uint8_t buf[sizeof(pkey)];
+    if (fread(fh, sizeof fh, 1, f) == 1) ks = fh[0] == PIPE_MAGIC && fh[1] == sizeof(pkey) ? sizeof(pkey) : pipe_old_size(fh[0]) && fh[1] == pipe_old_size(fh[0]) ? fh[1] : 0;
+    if (magic) *magic = fh[0];
+    while (ks && fread(buf, ks, 1, f) == 1) {
+        pkey k; if (ks == sizeof(pkey)) memcpy(&k, buf, sizeof k); else pipe_upgrade(fh[0], buf, &k);
+        got++;
+        if (!k.key[0] || k.nattr > 16 || k.nbind > 17 || k.ncol > 8 || k.samples > 16 || (k.samples & (k.samples - 1))) { (*bad)++; continue; }
+        if (nvn_hm_get(&g_rec_seen, &k)) continue;
+        nvn_hm_put(&g_rec_seen, &k, (void *)1);
+        if (*n == *cap) { size_t c = *cap ? *cap * 2 : 1024; pkey *a = realloc(*arr, c * sizeof(pkey)); if (!a) break; *arr = a; *cap = c; }
+        (*arr)[(*n)++] = k;
+    }
+    fclose(f); return got;
+}
+static pkey *g_pw; static size_t g_pw_n; static volatile size_t g_pw_next, g_pw_done, g_pw_had, g_pw_skip, g_pw_left; static int g_pw_wait; static uint64_t g_pw_t0;
 static void *prewarm_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk prewarm");
-    setpriority(PRIO_PROCESS, 0, 10);   // below the game's threads: prewarm uses idle cores
+    if (!g_pw_wait) setpriority(PRIO_PROCESS, 0, 10);   // below the game's threads: prewarm uses idle cores (DM_VK_PREWARM_WAIT: the game waits for it, so it takes them all)
     for (;;) {
         size_t i = __atomic_fetch_add(&g_pw_next, 1, __ATOMIC_RELAXED); if (i >= g_pw_n) break;
         const pkey *k = &g_pw[i];
         pthread_mutex_lock(&g_pipe_mu); int have = nvn_hm_get(&g_pipes, k) != NULL; pthread_mutex_unlock(&g_pipe_mu);
-        if (have) continue;
+        if (have) { __atomic_add_fetch(&g_pw_had, 1, __ATOMIC_RELAXED); goto next; }
         vkshader_t *stg[3] = {0}; int ok = 1;
         for (int s = 0; s < 3; s++) if (k->key[s] && !(s == 1 && k->raster_discard)) { stg[s] = vk_shader(k->key[s], s); if (!stg[s]) ok = 0; }
-        if (!ok || !stg[0]) continue;
+        if (!ok || !stg[0]) { __atomic_add_fetch(&g_pw_skip, 1, __ATOMIC_RELAXED); goto next; }   // a shader no longer in the bundle (an older port's key)
         VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
         for (int s = 0; s < 3; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
         VkPipeline p = build_pipeline(k, vk_pipeline_layout(dsl, nsets), stg);
         pthread_mutex_lock(&g_pipe_mu);
         if (!nvn_hm_get(&g_pipes, k)) nvn_hm_put(&g_pipes, k, p); else if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL);
         pthread_mutex_unlock(&g_pipe_mu);
-        size_t d = __atomic_add_fetch(&g_pw_done, 1, __ATOMIC_RELAXED);
-        if (d == g_pw_n || d % 500 == 0) VKLOG("prewarm: %zu of %zu pipelines", d, g_pw_n);
+        { size_t d = __atomic_add_fetch(&g_pw_done, 1, __ATOMIC_RELAXED); if (d % 500 == 0) VKLOG("prewarm: %zu of %zu pipelines built", d, g_pw_n); }
+    next:   // the last record looked at says how the prewarm went: every record counted once, as built, already there (the game met it first) or skipped
+        if (__atomic_sub_fetch(&g_pw_left, 1, __ATOMIC_ACQ_REL) == 0)
+            VKLOG("prewarm: done in %.1f s: %zu built, %zu already there, %zu skipped (a shader not in the bundle)", (tick() - g_pw_t0) / 1e9, g_pw_done, g_pw_had, g_pw_skip);
     }
     return NULL;
 }
 static void prewarm_start(void) {
     const char *root = getenv("DM_ROOT"); if (!root) return;
-    char path[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root);
-    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, fh[2] = {0};
-    FILE *f = fopen(path, "rb");
-    if (f && fread(fh, sizeof fh, 1, f) == 1 && fh[0] == hdr[0] && fh[1] == hdr[1]) {
-        fseek(f, 0, SEEK_END); long n = (ftell(f) - (long)sizeof fh) / (long)sizeof(pkey); fseek(f, sizeof fh, SEEK_SET);
-        if (n > 0) { g_pw = malloc((size_t)n * sizeof(pkey)); g_pw_n = fread(g_pw, sizeof(pkey), (size_t)n, f); }
-    }
-    if (f) fclose(f);
-    // rewrite the file with the records read (dropping a torn last record), then append to it
+    char path[1024], seed[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root); snprintf(seed, sizeof seed, "%s/vk_pipelines.seed.bin", root);
+    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, magic = 0; size_t cap = 0, bad = 0, sbad = 0;
+    // the device's own record, then a starter list a port can carry (vk_pipelines.seed.bin: the distinct records of other devices' runs, porter --pipelines), each key once
+    size_t rd = pipe_load(path, &g_pw, &g_pw_n, &cap, &magic, &bad), own = g_pw_n, sd = pipe_load(seed, &g_pw, &g_pw_n, &cap, NULL, &sbad);
+    if (rd && (rd != own || magic != PIPE_MAGIC)) VKLOG("prewarm: the record held %zu records, %zu distinct%s", rd, own, magic == PIPE_MAGIC ? "" : magic == PIPE_MAGIC_PPE3 ? " (PPE3, converted)" : magic == PIPE_MAGIC_PPE2 ? " (PPE2, converted)" : " (PPE1, converted)");
+    if (sd) VKLOG("prewarm: starter list %s: %zu records, %zu not met on this device yet", seed, sd, g_pw_n - own);
+    if (bad || sbad) LOG("[RED] [vk] prewarm: left out %zu of the device's records and %zu of the starter list's: their counts do not decode sanely (a damaged file or another host's)", bad, sbad);
+    // rewrite the file with the distinct records (dropping a torn last record, duplicates and the keys left out), then append to it
     g_prec = fopen(path, "wb"); if (g_prec) { fwrite(hdr, sizeof hdr, 1, g_prec); if (g_pw_n) fwrite(g_pw, sizeof(pkey), g_pw_n, g_prec); fflush(g_prec); }
     if (!g_pw_n || getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: %zu pipelines recorded%s", g_pw_n, g_pw_n ? ", off (DM_VK_NOPREWARM)" : ""); return; }
-    long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = nc >= 8 ? 3 : nc >= 4 ? 2 : 1;
-    VKLOG("prewarm: %zu recorded pipelines on %d threads", g_pw_n, nt);
+    // DM_VK_PREWARM_WAIT=<s>: the first frame waits up to s seconds while every core builds the records (a few seconds once the driver's pipeline cache holds them:
+    // Pokemon Sword's 139 took 42 ms), so places met before draw whole from the start; past s the rest goes on in the background as without it
+    const char *w = getenv("DM_VK_PREWARM_WAIT"); double wait_s = w ? atof(w) : 0; g_pw_wait = wait_s > 0;
+    long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = g_pw_wait ? (nc > 1 ? (int)nc : 1) : nc >= 8 ? 3 : nc >= 4 ? 2 : 1;
+    g_pw_left = g_pw_n; g_pw_t0 = tick();
+    VKLOG("prewarm: %zu recorded pipelines on %d threads%s", g_pw_n, nt, g_pw_wait ? " (the first frame waits for them)" : "");
     for (int i = 0; i < nt; i++) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, prewarm_thread, NULL); pthread_attr_destroy(&a); }
+    if (g_pw_wait) {
+        uint64_t limit = (uint64_t)(wait_s * 1e9);
+        while (__atomic_load_n(&g_pw_left, __ATOMIC_ACQUIRE) && tick() - g_pw_t0 < limit) usleep(5000);
+        size_t left = __atomic_load_n(&g_pw_left, __ATOMIC_ACQUIRE);
+        VKLOG("prewarm: the first frame waited %.1f s%s", (tick() - g_pw_t0) / 1e9, left ? "; the rest goes on in the background (at the game's priority)" : "");
+    }
 }
 // ---- what each thread is building, for the crash dump. Issue #64: Super Mario Bros. Wonder crashed in the Adreno 750's shader compiler (libllvm-qgl.so, driver 512.762)
 // at its title scene, with no log line to say which pipeline or which thread; and a pipeline that crashes is never recorded for the prewarm, so every run met it again.
@@ -264,7 +327,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
-            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) : 0, i == 0 ? vi_flip : 0);
+            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0);
         if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
             static atomic_uchar noted_var; if (!atomic_exchange(&noted_var, 1))

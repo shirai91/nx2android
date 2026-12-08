@@ -7,7 +7,7 @@
 |---|---|
 | Status | **wip** |
 | Title ID | `010020D01B890000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v0 OnePlus 8 IN2010 (Snapdragon 865, Adreno 650) |
 | App package | `org.nx2a.aa456` |
 

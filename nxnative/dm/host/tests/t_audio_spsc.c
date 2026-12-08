@@ -14,7 +14,7 @@ void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) 
 
 static _Atomic int g_sig, g_after_last;
 static _Atomic int g_last_pull;
-void hle_signal_system_event(void *g) {
+int hle_signal_bound_system_event(void *g) {
     (void)g;
     atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst);
     if (atomic_load_explicit(&g_last_pull, memory_order_seq_cst)) atomic_store(&g_after_last, 1);

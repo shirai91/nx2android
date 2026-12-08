@@ -8,9 +8,13 @@ static struct { uint64_t gen; VkViewport vp; VkRect2D sc; float bc[4]; int sm[2]
                 VkDescriptorSet sets[5]; uint32_t dofs[3 * 96]; VkBuffer vb[17]; VkDeviceSize vo[17]; VkBuffer ib; VkDeviceSize io; VkIndexType it; } g_bc;
 
 static int bc_fresh(void) { if (g_bc.gen != g_cmd_gen || g_x_nobc || g_bc_stale) { g_bc_stale = 0; memset(&g_bc, 0, sizeof g_bc); g_bc.gen = g_cmd_gen; g_bc.it = (VkIndexType)-1; return 1; } return 0; }
+// DM_VK_X_NOBC_MASK (live, bits): only these kinds are set again by every draw, to find which one a driver loses: 1 viewport and scissor, 2 blend constants, stencil,
+// depth bias and line width, 4 descriptor sets, 8 vertex buffers, 16 the index buffer
+enum { BCM_VIEW = 1, BCM_DYN = 2, BCM_SETS = 4, BCM_VB = 8, BCM_IB = 16 };
 #define BC_SAME(field, val) (!fresh && !memcmp(&g_bc.field, &(val), sizeof g_bc.field))
+#define BC_SAME_K(field, val, kind) (!(g_x_nobcm & (kind)) && BC_SAME(field, val))
 static void bc_index(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType t) {
-    int fresh = bc_fresh(); if (!fresh && g_bc.ib == b && g_bc.io == o && g_bc.it == t) return;
+    int fresh = bc_fresh(); if (!fresh && !(g_x_nobcm & BCM_IB) && g_bc.ib == b && g_bc.io == o && g_bc.it == t) return;
     vkCmdBindIndexBuffer(cb, b, o, t); g_bc.ib = b; g_bc.io = o; g_bc.it = t;
 }
 static void set_dynamic(VkCommandBuffer cb) {
@@ -27,12 +31,13 @@ static void set_dynamic(VkCommandBuffer cb) {
       if (sw == 0x100) { vp.y += vp.height; vp.height = -vp.height; }
       else if (sw) VKRED_ONCE(81, "viewport swizzle %d,%d,%d,%d not implemented (drawn unswizzled)", S.vp_sw[0][0], S.vp_sw[0][1] ^ 2, S.vp_sw[0][2] ^ 4, S.vp_sw[0][3] ^ 6); }
     if (vp.minDepth < 0) vp.minDepth = 0; if (vp.maxDepth > 1) vp.maxDepth = 1;
-    if (!BC_SAME(vp, vp)) { vkCmdSetViewport(cb, 0, 1, &vp); g_bc.vp = vp; }
-    VkRect2D sc = scissor_rect(); if (!BC_SAME(sc, sc)) { vkCmdSetScissor(cb, 0, 1, &sc); g_bc.sc = sc; }
+    if (!BC_SAME_K(vp, vp, BCM_VIEW)) { vkCmdSetViewport(cb, 0, 1, &vp); g_bc.vp = vp; }
+    VkRect2D sc = scissor_rect(); if (!BC_SAME_K(sc, sc, BCM_VIEW)) { vkCmdSetScissor(cb, 0, 1, &sc); g_bc.sc = sc; }
     { int32_t vx0 = (int32_t)fmaxf(vp.x, 0), vy0 = (int32_t)fmaxf(fminf(vp.y, vp.y + vp.height), 0), vx1 = (int32_t)(vp.x + vp.width), vy1 = (int32_t)fmaxf(vp.y, vp.y + vp.height);   // what this draw can touch
       int32_t x0 = sc.offset.x > vx0 ? sc.offset.x : vx0, y0 = sc.offset.y > vy0 ? sc.offset.y : vy0, x1 = sc.offset.x + (int32_t)sc.extent.width < vx1 ? sc.offset.x + (int32_t)sc.extent.width : vx1, y1 = sc.offset.y + (int32_t)sc.extent.height < vy1 ? sc.offset.y + (int32_t)sc.extent.height : vy1;
       if (x0 < g_pass_bb[0]) g_pass_bb[0] = x0; if (y0 < g_pass_bb[1]) g_pass_bb[1] = y0; if (x1 > g_pass_bb[2]) g_pass_bb[2] = x1; if (y1 > g_pass_bb[3]) g_pass_bb[3] = y1; }
-    if (!BC_SAME(bc, S.blendc)) { vkCmdSetBlendConstants(cb, S.blendc); memcpy(g_bc.bc, S.blendc, sizeof g_bc.bc); }
+    if (!BC_SAME_K(bc, S.blendc, BCM_DYN)) { vkCmdSetBlendConstants(cb, S.blendc); memcpy(g_bc.bc, S.blendc, sizeof g_bc.bc); }
+    if (g_x_nobcm & BCM_DYN) g_bc.stencil = 0;
     if (S.rast_discard) g_bc.stencil = 0; // Ignored stencil state is static in discarded pipelines; re-emit on the next raster draw.
     else {
         if (!g_bc.stencil || !BC_SAME(sm, S.smask)) { vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_BIT, (uint32_t)S.smask[0]); vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_BACK_BIT, (uint32_t)S.smask[1]); memcpy(g_bc.sm, S.smask, sizeof g_bc.sm); }
@@ -40,8 +45,8 @@ static void set_dynamic(VkCommandBuffer cb) {
         if (!g_bc.stencil || !BC_SAME(sr, S.sref)) { vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_BIT, (uint32_t)S.sref[0]); vkCmdSetStencilReference(cb, VK_STENCIL_FACE_BACK_BIT, (uint32_t)S.sref[1]); memcpy(g_bc.sr, S.sref, sizeof g_bc.sr); }
         g_bc.stencil = 1;
     }
-    if (!BC_SAME(po, S.pofs)) { vkCmdSetDepthBias(cb, S.pofs.units, S.pofs.clamp, S.pofs.factor); g_bc.po = S.pofs; }
-    if (fresh || !g_bc.line) { vkCmdSetLineWidth(cb, 1.0f); g_bc.line = 1; }
+    if (!BC_SAME_K(po, S.pofs, BCM_DYN)) { vkCmdSetDepthBias(cb, S.pofs.units, S.pofs.clamp, S.pofs.factor); g_bc.po = S.pofs; }
+    if (fresh || !g_bc.line || (g_x_nobcm & BCM_DYN)) { vkCmdSetLineWidth(cb, 1.0f); g_bc.line = 1; }
 }
 static int g_no_cull = -1, g_front_ovr = -2;   // DM_VK_FRONT=0|1 forces the Vulkan front face for every draw (0 = clockwise, 1 = counter-clockwise: k.front, build_pipeline); =2 inverts the rule below for every draw (Criterion's games: Burnout
 // Paradise culled its ground and showed cars' back faces, NFS Hot Pursuit drew its cars black; the rule suits NEO). -2: not read
@@ -88,6 +93,52 @@ static int order_feedback(int nst) {   // a stage of the draw samples one of the
             if (im && im->pool == g_stimg[st][j].pool && g_stimg[st][j].off < im->off + im->size && im->off < g_stimg[st][j].off + g_stimg[st][j].size) return 1; }
     }
     return 0;
+}
+// A draw that samples an image its own pass has attached is a feedback loop, which Vulkan leaves undefined unless declared (VK_EXT_attachment_feedback_loop_layout);
+// on the Switch the draw sees what the pass drew so far. Animal Crossing: New Horizons ends its passport's UI pass with a colour grade that samples the UI target it draws into: on
+// PowerVR (Pixel 11 Pro) the sample read the target as it was before the pass, so the grade drew the scene back over the passport, and with the target compressed
+// black 8x8 blocks flashed over it in 37 of 450 frames. So such a draw samples a copy (the attachment's twin): the pass ends, the attachment is copied into the twin,
+// the pass begins again (loading it) and the draw's sets are made again with the twin's views. The twin holds while nothing of the pass wrote the attachment since
+// (fb_dirty: a draw with its colour or depth writes, a clear), so a run of draws that sample a target they do not write (depth read by soft particles) copies once.
+// Only the same image: an alias of another description over the memory is another image. On by the feedback_copy quirk row (PowerVR); elsewhere sampled in place, as before. DM_VK_FEEDBACK_COPY=0/1 (start-up) overrides it
+uint64_t g_fb_draws, g_fb_copies;   // (gfx_vk_present.c reports them)
+extern uint64_t g_cmd_gen;
+static vkimg_t *g_fbm[9]; static int g_nfbm;   // the images fb_mark marked (P_att may be emptied before they are unmarked: a pass that cannot begin again)
+static void fb_unmark(void) { for (int i = 0; i < g_nfbm; i++) g_fbm[i]->fb_on = 0; g_nfbm = 0; }
+static int fb_stored(const vkimg_t *im, int nst, int rd) {   // the draw binds im as a storage image: its stores must reach im, so it samples im too
+    for (int st = 0; st < nst; st++) if (S.sh[st] && !(st == 1 && rd)) for (int j = 0; j < g_fbn[st] && j < FB_MAX; j++) if (g_fbimg[st][j].im == im && g_fbimg[st][j].storage) return 1;
+    return 0;
+}
+// The attachments a stage of the draw samples through a view based at the level the pass draws, in a layer it draws: marked fb_on; -1 (none marked) when a stage
+// sampled too many images to know. A view based at another level is taken to read that level: Animal Crossing: New Horizons draws its environment map's and
+// bloom's mip chains level by level from views of every level, reading the level above (copied for nothing by a test of the view's whole range). wm: the
+// attachments the draw writes (bit 8 depth / stencil). One the pass has not written yet (no draw or clear of it) and the draw does not write is only read:
+// nothing to copy (Animal Crossing's soft particles read the depth buffer of a pass none of whose draws write depth). rd: rasterizer discard (no fragment stage).
+// An attachment without a twin (none could be made) is sampled in place
+static int fb_mark(int nst, unsigned wm, int rd) {
+    g_nfbm = 0;
+    for (int st = 0; st < nst; st++) {
+        if (!S.sh[st] || (st == 1 && rd)) continue;
+        if (g_fbn[st] > FB_MAX) { fb_unmark(); return -1; }
+        for (int j = 0; j < g_fbn[st]; j++) for (int a = 0; a < 9; a++) { vkimg_t *im = P_att[a].im; const fbimg_t *s = &g_fbimg[st][j];
+            if (!im || im == &g_s0_image || im != s->im || im->fb_on || P_att[a].lv != s->lv0) continue;
+            if (im->vtype != VK_IMAGE_VIEW_TYPE_3D && (P_att[a].ly >= s->ly0 + s->nly || s->ly0 >= P_att[a].ly + P_att[a].layers)) continue;
+            if (!(wm >> a & 1) && im->fb_wgen != g_cmd_gen && !P_cleared) continue;
+            if (fb_stored(im, nst, rd)) continue;
+            if (!im->fb_twin && (im->fb_no_twin || !(im->fb_twin = vk_img_twin(im)))) {
+                if (!im->fb_no_twin) { im->fb_no_twin = 1; VKRED_ONCE(178, "feedback copy: no twin for a %ux%u image of format %d: sampled in place", im->w, im->h, im->fmt); }
+                continue; }
+            im->fb_on = 1; g_fbm[g_nfbm++] = im; }
+    }
+    return g_nfbm;
+}
+static int fb_stale(const vkimg_t *im) { return im->fb_dirty || im->fb_gen != g_cmd_gen; }
+static void fb_fill(VkCommandBuffer cb, vkimg_t *im) {   // outside a pass
+    vkimg_t *t = im->fb_twin; vk_tex_prepare(cb, t);
+    VkImageCopy r[16]; uint32_t n = 0;
+    for (uint32_t l = 0; l < im->levels && n < 16; l++) { VkImageSubresourceLayers s = {im->aspect, l, 0, im->layers};
+        r[n++] = (VkImageCopy){s, {0, 0, 0}, s, {0, 0, 0}, {im->w >> l ? im->w >> l : 1, im->h >> l ? im->h >> l : 1, im->d >> l ? im->d >> l : 1}}; }
+    vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, t->img, VK_IMAGE_LAYOUT_GENERAL, n, r);
 }
 // DM_VK_TEXBIND=<shader key>[,<key>...]: once per matching pipeline, every texture the draw has bound, with the memory it lives in. vk_tex_by_id answers
 // whether a texture is registered and fills the descriptor; the image itself is not made here (making one would upload it): the pool and offset in the
@@ -186,8 +237,28 @@ static int prepare_draw(int prim, int indexed) {
             vk_end_pass(); g_psplit_now = 1; } }
     else if (g_psplit > 0 && S.pass_open == 1 && g_pass_draws == (uint64_t)g_psplit && S.daspect && !g_psplit_depth) { static int n; if (n++ < 3) VKLOG("pass split: pass %d (%ux%u) has depth (format %d): not split", g_sub_pass - 1, S.pass_w, S.pass_h, S.dfmt); }
     { uint64_t fs = S.sh[1] ? S.sh[1]->key : 0; if (g_x_cutfs && S.pass_open == 1 && (fs == g_x_cutfs || g_prev_fs == g_x_cutfs)) vk_end_pass(); g_prev_fs = fs; }
+    // Bridge any active vertex stream whose bound range crosses a memory pool chunk's end before opening the pass
+    // (a cache hit keeps the pass open; a miss or dirty refresh ends the pass, copies the chunks on the GPU, and begin_pass reopens it).
+    VkBuffer xvb[16] = {0}; VkDeviceSize xvo[16] = {0};
+    if (g_cross_bridge) { vkshader_t *vsh0 = S.sh[0]; uint32_t im0 = vsh0->local[0], intm0 = vsh0->local[1] | vsh0->local[2], sintm0 = vsh0->local[1], us0 = 0;
+      for (int loc = 0; loc < 16; loc++) {
+          if (!(im0 >> loc & 1)) continue;
+          va_st a; memcpy(&a, &S.vattr[loc], 4);
+          if (!a.fmt || !S.vbuf[a.stream].address) continue;
+          if (vertex_format(a.fmt, intm0 >> loc & 1, sintm0 >> loc & 1) == VK_FORMAT_UNDEFINED) continue;
+          us0 |= 1u << a.stream;
+      }
+      for (int b = 0; b < 16; b++) if ((us0 >> b & 1) && S.vbuf[b].size && !nvn_sparse_address_pool(S.vbuf[b].address, 1)) {
+          vkpool_t *vp = vk_pool_of(S.vbuf[b].address, 1);
+          if (vp && vp->hi < vp->end && S.vbuf[b].size > vp->hi - S.vbuf[b].address)
+              vk_cross_buf(S.vbuf[b].address, S.vbuf[b].size, &xvb[b], &xvo[b]);
+      } }
     if (g_order_pending) { g_order_pending = 0; g_order_check = S.pass_open == 1; }   // an order-only barrier kept the pass open: decided below, once the draw's images are known
-    if (!begin_pass() || !pass_commit()) { g_vkst.skip_rt++; return 0; }
+    if (S.ms.a2c) pruned_color_end(&g_prune_split_a2c);
+    if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
+    prune_masked_color();
+    if (!pass_commit()) { g_vkst.skip_rt++; return 0; }
+    uint32_t pruned_for_draw = g_pruned_color;
     if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) g_tracing = 1;
     uint64_t t0 = tick();
     VkCommandBuffer cb = vk_cmd();
@@ -271,6 +342,12 @@ static int prepare_draw(int prim, int indexed) {
     #define SRC1F(x) ((x) >= 0x10 && (x) <= 0x13)
     k.dual = (k.blend_en & 1) && S.sh[1] && !k.raster_discard && (SRC1F(k.bl[0].src) || SRC1F(k.bl[0].dst) || SRC1F(k.bl[0].srca) || SRC1F(k.bl[0].dsta));
     #undef SRC1F
+    // NVN's alpha test (nvnColorStateSetAlphaTest, nvnCommandBufferSetAlphaRef) discards fragments whose output-0 alpha fails the comparison; Vulkan has none, so the
+    // pipeline takes the fragment shader's alpha-test variant (gfx_vk_shader.c spv_alpha_test). Game profiles turn it on: Astral Chain's motorcycle-chase blood
+    // (fragment shader 43e890bdd1ef464b) writes alpha 0 or 1 and relies on the test, without it the alpha-0 pixels drew as long black streaks
+    { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_ALPHA_TEST"); on = e && atoi(e) != 0; }
+      uint32_t f = S.color.alpha_func; float r = S.aref;
+      if (on && S.sh[1] && !k.raster_discard && f >= 1 && f <= 7) { k.atest = f; memcpy(&k.aref, &r, 4); } }
     k.clip_neg1 = !g_depth_zero;
     // layout and pipeline
     VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
@@ -286,17 +363,39 @@ static int prepare_draw(int prim, int indexed) {
     uint32_t dofs[5][96], ndofs = 0, dall[3 * 96];
     uint64_t t1d = tick();
     for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) {
-        uint64_t m0 = g_set_memo; int n0 = g_stn[st]; g_stn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch); a memoized set keeps the last ones
+        uint64_t m0 = g_set_memo; int n0 = g_stn[st]; g_stn[st] = g_fbn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch; fb_note, which a memoized set restores itself); a memoized set keeps the last ones
         sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL); k.um[st] = g_num_um; k.im[st] = g_num_im;
         g_coll_st = -1; if (g_set_memo != m0) g_stn[st] = n0; }
     if (g_order_check) {   // the order-only barrier before this draw (see g_order_keep): kept, or the pass ends here with it
         g_order_check = 0; vkshader_t *fs = k.raster_discard ? NULL : S.sh[1];
         if (g_pass_wmem || shader_wmem(S.sh[0]) || shader_wmem(fs) || shader_wmem(S.sh[2]) || order_feedback(3)) {
             g_order_ended++; vk_end_pass(); vk_img_barrier_all(vk_cmd());
-            if (!begin_pass() || !pass_commit()) { g_vkst.skip_rt++; return 0; }
+            if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
+            if (pruned_for_draw) prune_masked_color();   // retain this draw's attachment compatibility
+            if (!pass_commit()) { g_vkst.skip_rt++; return 0; }
             cb = vk_cmd();
         } else g_order_kept++;
     }
+    unsigned fb_wm = 0;
+    if (fb_copy_on() && !k.raster_discard) { for (int i = 0; i < S.ncol; i++) if (k.wmask[i]) fb_wm |= 1u << i;
+        if ((k.dt && k.dw) || k.st) fb_wm |= 1u << 8; }
+    if (fb_copy_on() && S.pass_open == 1 && fb_mark(3, fb_wm, k.raster_discard) > 0) {
+        int stale = 0; for (int i = 0; i < g_nfbm; i++) if (fb_stale(g_fbm[i])) stale = 1;
+        if (stale) {
+            vk_end_pass(); VkCommandBuffer c = vk_cmd(); vk_img_barrier_all(c);
+            for (int i = 0; i < g_nfbm; i++) if (fb_stale(g_fbm[i])) fb_fill(c, g_fbm[i]);
+            vk_img_barrier_all(c);
+            if (!begin_pass() || !pass_commit()) { fb_unmark(); g_vkst.skip_rt++; return 0; }
+            cb = vk_cmd(); g_fb_copies++;
+            for (int i = 0; i < g_nfbm; i++) { g_fbm[i]->fb_gen = g_cmd_gen; g_fbm[i]->fb_dirty = 0; }
+        }
+        static int said; if (!said++) VKLOG("feedback copy: draw %llu of pass %d samples an attachment of its pass: it samples a copy (shaders %016llx %016llx; DM_VK_FEEDBACK_COPY)",
+                                            (unsigned long long)g_pass_draws, g_sub_pass - 1, (unsigned long long)k.key[0], (unsigned long long)k.key[1]);
+        g_fb_redirect = 1;
+        for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL);
+        g_fb_redirect = 0; fb_unmark(); g_fb_draws++;
+    }
+    for (int a = 0; a < 9; a++) if ((fb_wm >> a & 1) && P_att[a].im) { P_att[a].im->fb_dirty = 1; P_att[a].im->fb_wgen = g_cmd_gen; }
     g_pass_wmem |= shader_wmem(S.sh[0]) | shader_wmem(k.raster_discard ? NULL : S.sh[1]) | shader_wmem(S.sh[2]);
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc; if (g_prof_on) g_prof_ns[5] += tdesc;
     if (g_tracing) {
@@ -318,6 +417,7 @@ static int prepare_draw(int prim, int indexed) {
         uint64_t kh = fnv(1469598103934665603ull, &k, sizeof k); VKLOG("ubo: present %llu pipeline %p key %016llx um %llx/%llx im %llx/%llx", (unsigned long long)g_tex_frame, (void *)p, (unsigned long long)kh,
               (unsigned long long)k.um[0], (unsigned long long)k.um[1], (unsigned long long)k.im[0], (unsigned long long)k.im[1]); }
     g_vkst.draws++; if (++g_pass_draws > g_vkst.max_pass_draws) g_vkst.max_pass_draws = g_pass_draws;
+    if (!k.raster_discard) vk_oq_begin_draw();   // this pass's first counted draw begins the occlusion query the rest of the pass counts into; a rasterizer-discard draw has no fragments, so it would count zero anyway
     if (p != S.bound_pipe) { uint64_t tb = g_prof_on ? tick() : 0; vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = p; if (g_prof_on) g_prof_ns[4] += tick() - tb; }
     set_dynamic(cb);
     if (var == 1) { vkCmdSetDepthBias(cb, 0, 0, 0); memset(&g_bc.po, 0xff, sizeof g_bc.po); }
@@ -328,13 +428,13 @@ static int prepare_draw(int prim, int indexed) {
     for (int i = 0; i < nsets; i++) if (!sets[i]) sets[i] = vk_alloc_set(dsl[i]);   // an absent stage's set: from the empty layout vk_pipeline_layout filled in
     // DM_VK_SETSPLIT=1 (live): under the same layout, only the run of sets whose handle or dynamic offsets changed is bound again. Adreno's vkCmdBindDescriptorSets
     // took ~22% of the replay thread on Unicorn Overlord's battle map (one load in it), and a draw that moves only its vertex stage's offsets sent the fragment set too
-    if (!(dbg_draw() & 4) && g_setsplit && !bc_fresh() && g_bc.lay == layout && g_bc.nsets == (uint32_t)nsets && g_bc.ndofs == ndofs) {
+    if (!(dbg_draw() & 4) && g_setsplit && !bc_fresh() && !(g_x_nobcm & BCM_SETS) && g_bc.lay == layout && g_bc.nsets == (uint32_t)nsets && g_bc.ndofs == ndofs) {
         int lo = -1, hi = -1;
         for (int i = 0; i < nsets; i++) if (g_bc.sets[i] != sets[i] || memcmp(g_bc.dofs + at[i], dall + at[i], sizeof *dall * (at[i + 1] - at[i]))) { if (lo < 0) lo = i; hi = i; }
         if (lo >= 0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, (uint32_t)lo, (uint32_t)(hi - lo + 1), sets + lo, at[hi + 1] - at[lo], dall + at[lo]);
             memcpy(g_bc.sets + lo, sets + lo, sizeof *sets * (size_t)(hi - lo + 1)); memcpy(g_bc.dofs + at[lo], dall + at[lo], sizeof *dall * (at[hi + 1] - at[lo])); } }
     else if (!(dbg_draw() & 4)) { int fresh = bc_fresh();
-        if (fresh || g_bc.lay != layout || g_bc.nsets != (uint32_t)nsets || g_bc.ndofs != ndofs || memcmp(g_bc.sets, sets, sizeof *sets * (size_t)nsets) || memcmp(g_bc.dofs, dall, sizeof *dall * ndofs)) {
+        if (fresh || (g_x_nobcm & BCM_SETS) || g_bc.lay != layout || g_bc.nsets != (uint32_t)nsets || g_bc.ndofs != ndofs || memcmp(g_bc.sets, sets, sizeof *sets * (size_t)nsets) || memcmp(g_bc.dofs, dall, sizeof *dall * ndofs)) {
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, (uint32_t)nsets, sets, ndofs, dall);
             g_bc.lay = layout; g_bc.nsets = (uint32_t)nsets; g_bc.ndofs = ndofs; memcpy(g_bc.sets, sets, sizeof *sets * (size_t)nsets); memcpy(g_bc.dofs, dall, sizeof *dall * ndofs); } }
     // vertex buffers
@@ -342,10 +442,12 @@ static int prepare_draw(int prim, int indexed) {
         uint32_t b = k.bind[i].binding; VkBuffer buf; VkDeviceSize off;
         uint64_t vlookup = b < 16 && S.vbuf[b].size && nvn_sparse_address_pool(S.vbuf[b].address, 1) ? S.vbuf[b].size : 1;
         if (b == 16) { buf = vk_default_attribute_buffer(); off = 0; }
+        else if (b < 16 && xvb[b]) { buf = xvb[b]; off = xvo[b]; }
         else if (!vk_buf_at(S.vbuf[b].address, vlookup, &buf, &off)) { buf = vk_zero_buffer(); off = 0; VKRED_ONCE(51, "vertex buffer outside the memory pools"); }
         else if (S.vbuf[b].size) { vkpool_t *vp = vk_pool_of(S.vbuf[b].address, 1); if (vp && S.vbuf[b].address + S.vbuf[b].size > vp->hi && vp->hi < vp->end) vk_cross(2, S.vbuf[b].address, S.vbuf[b].size, vp); }
         if (g_var_now == 5) { buf = vk_zero_buffer(); off = 0; }
-        if (!(dbg_draw() & 2) && b < 17) { int fresh = bc_fresh(); if (fresh || g_bc.vb[b] != buf || g_bc.vo[b] != off) { vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
+        if (!(dbg_draw() & 2) && b < 17) { int fresh = bc_fresh(); if (fresh || (g_x_nobcm & BCM_VB) || vk_quirk(VQ_VB_REBIND) || g_bc.vb[b] != buf || g_bc.vo[b] != off) {
+            vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
     }
     (void)indexed;
     return 1;

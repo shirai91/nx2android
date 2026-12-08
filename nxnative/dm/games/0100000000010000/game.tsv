@@ -27,6 +27,13 @@ mem_alias	0x10000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 
+# ---- Threads ----
+# Same-core preemption approximation (hle_thread.c): al::AsyncFunctorThread::start (main+0x7aca60, update 1.4.1) posts the job to its worker thread and only then clears
+# its done flag (+0x18), which the worker sets when the job ends (main+0x7ac9a0). The save data thread (priority 48) and the main thread (44) are both pinned to core 0, so on
+# hardware the worker cannot run before the main thread blocks and the flag is always cleared first. On the host the worker ran in parallel, sometimes finished first, and the
+# cleared flag kept the game on "Saving..." for good with the worker idle and its queue empty (issue #262; 8 of 144 automated saves on the Legion Y700). With it 350 saves in a row were clean
+core_preempt	on
+
 # ---- Layout captures ----
 # The HUD's counters (coin, regional coin) and other layout panes sample single-channel render targets mapped (R, 0, 0, 1) and use their alpha as the mask, as in Breath of the Wild:
 # read literally the panes came out as solid white cards. All 26 pixel-shader variants of the layout library (main's BNSH at 0x132c000)

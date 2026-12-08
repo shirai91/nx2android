@@ -323,9 +323,11 @@ def run(cmd, log, env=None, cwd=None, on_line=None):
     log.parent.mkdir(parents=True, exist_ok=True)
     tail = collections.deque(maxlen=40)
     reds = collections.deque(maxlen=20)   # the log's red lines: the reason is in one of them, and the tail holds the lines behind it (a pool's children dying). Only the lines that start with the tag count: a traceback quotes the source line it failed on, and the compiler's diagnostics quote C lines that hold a red message
-    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', bufsize=1)
+    # UTF-8 both ways, not the locale's code page: the children write UTF-8 (the porter gives them PYTHONUTF8 / PYTHONIOENCODING, dotnet writes it), and a GBK
+    # (Chinese Windows) decode turns it into U+FFFD, which GBK cannot write back: a good build died writing its own log (#674)
+    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1)
     try:
-        with open(log, 'w') as f:
+        with open(log, 'w', encoding='utf-8', errors='replace') as f:
             for line in p.stdout:
                 f.write(line); tail.append(line)
                 if line.startswith('[RED] '): reds.append(line.rstrip('\n'))
@@ -606,7 +608,7 @@ def survey(nsp_dir, app, fam, keys, repo, py, env):
     swap_in(tmp, ex)
     require_64bit(ex / 'ExeFS', f'{nacp.name(ex / "control.nacp") or "the game"} ({app:016X})')
     PROG.stage('survey: code modules', step='reading')
-    xlog = (logs / 'extract.log').read_text(errors='replace')
+    xlog = (logs / 'extract.log').read_text(encoding='utf-8', errors='replace')
     dv = re.search(r'display version (\S+)', xlog)
     F = pg.facts_of(ex / 'ExeFS', ex / 'romfs_manifest.tsv'); mods, rom = F['mods'], F['romfs']   # dm/games/profile_guess.py: what the code modules and the RomFS show
     R = [f'# Survey: {nacp.name(ex / "control.nacp") or "?"} ({app:016X})', '', f'- display version: {dv.group(1) if dv else "?"}', f'- base: `{fam["base"].name}` ({fam["base"].stat().st_size / 2**30:.2f} GB)']
@@ -636,12 +638,12 @@ def survey(nsp_dir, app, fam, keys, repo, py, env):
     for i, m in enumerate(census):
         PROG.set(step=f'rewrite sites in {m.name}', done=i, total=len(census), unit='modules')
         run([py, repo / 'dm/tools/insn_census.py', m], logs / f'census_{m.name}.log', env=env)
-        R += (logs / f'census_{m.name}.log').read_text(errors='replace').rstrip().splitlines()
+        R += (logs / f'census_{m.name}.log').read_text(encoding='utf-8', errors='replace').rstrip().splitlines()
     R += ['```', '', '## Imports vs host hooks (nso_syms.py)', '', '```']
     PROG.stage('survey: imports vs host hooks')
     run([py, repo / 'dm/tools/nso_syms.py', repo / 'dm/host', '-', ex / 'ExeFS'], logs / 'nso_syms.log', env=env)
     PROG.end()
-    R += (logs / 'nso_syms.log').read_text(errors='replace').rstrip().splitlines() + ['```']
+    R += (logs / 'nso_syms.log').read_text(encoding='utf-8', errors='replace').rstrip().splitlines() + ['```']
 
     # What it means for a port
     G = pg.guess(F)   # the provisional profile's keys (write_profile writes the same)
@@ -682,7 +684,7 @@ def survey(nsp_dir, app, fam, keys, repo, py, env):
     R += ['', '## Provisional profile keys (dm/games/profile_guess.py)', '', 'What the game files decide; mem_used follows the rewrite, and a game with virtual address memory that sets a heap gets a heap check on the Mac (scripts/build_ipa_from_nsp.py heap_check).', '', '```']
     R += [f'{k}\t{v}' + (f'\t# {why}' if why else '') for k, (v, why) in G.items()] + ['```']
     R += ['', 'Next steps: docs/agents (02 survey, 03 bring-up).']
-    (work / 'survey.md').write_text('\n'.join(R) + '\n')
+    (work / 'survey.md').write_text('\n'.join(R) + '\n', encoding='utf-8')
     for n in notes: say(n)
     say(f'survey report: {work / "survey.md"}')
     upv = ups[-1][0] if ups else None
@@ -856,9 +858,30 @@ def _importable(m):
 
 
 def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote to log ("<dir>: N files X MB, ..." for ExeFS + RomFS; older logs have "| N files X MB"); None without them
-    try: rows = re.findall(r'[:|] (\d+) files ([\d.]+) MB', log.read_text(errors='replace'))
+    try: rows = re.findall(r'[:|] (\d+) files ([\d.]+) MB', log.read_text(encoding='utf-8', errors='replace'))
     except OSError: return None
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
+
+
+def merged_patches(log, tid):
+    """The update versions a merged dump holds for title ID tid (its update's title is tid | 0x800), from nx_extract --merged's "content meta <title ID> type Patch version <N>"
+    lines in log; None without the log"""
+    try: text = log.read_text(encoding='utf-8', errors='replace')
+    except OSError: return None
+    return sorted({int(v) for t, v in re.findall(r'content meta ([0-9a-f]{16}) type Patch version (\d+)', text) if int(t, 16) == tid | 0x800})
+
+
+def merged_note(base, name, log, g):
+    """An untagged merged dump is taken for the newest update the profile registers on its name alone (nsp_versions): say which update it really holds when that is
+    another one, so a build mismatch names its cause. Issue #699: an OCTOPATH TRAVELER 0 card dump holds update 1.0.1, the profile registers 1.0.5 (v327680), and
+    the port went on from a derived profile without the game's patches and failed on the device"""
+    if name == 'v0' or merged_version(base, name) is not None: return
+    try: tid = int(str(g.get('title_id') or ''), 16)
+    except ValueError: return
+    held = merged_patches(log, tid)
+    if held is None or (held and f'v{held[-1]}' == name): return   # no log, or the update it was taken for
+    why = (f'holds update v{held[-1]}' if held else 'holds no update') + f', not {name}: its name has no [v<N>] tag, so it was taken for {name}, the newest update the game profile registers'
+    say(f'[RED] {base.name} {why}. Put the {name} update NSP beside it (named with its [v<N>] tag) to port {name}')
 
 
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs are checked by the caller (build_mismatch)
@@ -867,6 +890,7 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
         PROG.stage(f'extract {name}')
         say(f'reusing the extracted {name}: {dst}')
         PROG.end('reused')
+        if upd == base: merged_note(base, name, log, g)
         return dst
     tmp = ex / (name + '.partial'); rmtree(tmp)
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
@@ -877,6 +901,7 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
                       # update's program and control NCAs carry the base game's title ID, so the ordinary pick could not tell them apart — and the version number selects the patch
                       # (0: none; an untagged dump: none passed, the newest patch in the dump, the build-ID check decides — merged_version)
         run(merged_args(nx, keys, base, tmp, merged_version(base, name)) + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        merged_note(base, name, log, g)
     else:
         run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
     swap_in(tmp, dst)
@@ -985,7 +1010,7 @@ def rewrite(py, repo, exe_dir, out, env, logs, g):
                 if p.returncode:
                     log = logs / f'rewrite_{m}.log'
                     PROG.end(ok=False)
-                    with open(log, errors='replace') as f:
+                    with open(log, encoding='utf-8', errors='replace') as f:
                         PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(f, maxlen=40)).rstrip('\n'))
                     raise BuildError(f'patch_nso.py exit code {p.returncode} on {m} (full output: {log})')
             for m in procs:   # a rewrite of hours is not a silence: the tool's own progress lines are passed on
@@ -1070,7 +1095,7 @@ def boot_mac(host, patched, henv, rd, log, secs, done=lambda: False):
 
 def host_stopped(log, rc, secs):   # a capture run whose host stopped by itself before the capture was complete: the game crashed or gave up, and the IPA will too (a provisional profile's IPA is still built)
     PROG.say(f'[RED] the game stopped after {secs:.0f} s in the Mac host (exit {rc}): its shaders are incomplete and the IPA will not get further; ---- last lines of {log} ----\n'
-             + ''.join(collections.deque(open(log, errors='replace'), maxlen=12)).rstrip('\n'))
+             + ''.join(collections.deque(open(log, encoding='utf-8', errors='replace'), maxlen=12)).rstrip('\n'))
 
 
 def capture_glslc(repo, dirs, pkg_ver, patched, work, env, logs, g):
@@ -1102,7 +1127,7 @@ def capture_glslc(repo, dirs, pkg_ver, patched, work, env, logs, g):
     if rc is not None and not (want and got >= want): host_stopped(log, rc, time.time() - t0)
     if not got or (want and not got >= want):
         PROG.end(ok=False)
-        PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, errors='replace'), maxlen=40)).rstrip('\n'))
+        PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, encoding='utf-8', errors='replace'), maxlen=40)).rstrip('\n'))
         raise BuildError(f'captured only {len(got)} run-time shaders'
                          + (f', the profile needs {len(want)}' if want else '') + f' (host output: {log})')
     if want and got - want: say(f'[RED] captured files the profile\'s shader map does not name: {", ".join(sorted(got - want))}')
@@ -1157,7 +1182,7 @@ def decode_ue_shaders(repo, dirs, pkg_ver, patched, work, env, logs, g):
             rc = boot_mac(host, patched, henv, rd, log, UE_DECODE_SECS)
             if rc != 0 or not (jd / 'oodle.job.out').exists():
                 PROG.end(ok=False)
-                PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, errors='replace'), maxlen=20)).rstrip('\n'))
+                PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, encoding='utf-8', errors='replace'), maxlen=20)).rstrip('\n'))
                 raise BuildError(f'the Oodle decode run stopped with exit {rc} (host output: {log})')
         out = d / 'ue_shaders.partial'; rmtree(out)
         uepak.finish(str(jd), str(out)); (out / 'stamp').write_text(ue_stamp(d))
@@ -1214,7 +1239,7 @@ def capture_shaders(repo, d, patched, work, env, logs, g, api):
     if rc is not None and not (want and got >= want): host_stopped(log, rc, time.time() - t0)
     if not got or (want and not got >= want):
         PROG.end(ok=False)
-        PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, errors='replace'), maxlen=40)).rstrip('\n'))
+        PROG.say(f'---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, encoding='utf-8', errors='replace'), maxlen=40)).rstrip('\n'))
         raise BuildError(f'captured only {len(got)} run-time shaders'
                          + (f', the profile needs {len(want)}' if want else '') + f' (host output: {log})')
     if want and got - want: say(f'[RED] captured shaders the profile\'s {C["table"]} does not list: {len(got - want)}')
@@ -1323,13 +1348,13 @@ def heap_check(repo, d, patched, work, env, logs, g):
     PROG.set(step='booting the game')
     t0, seen = time.time(), {}
     def done():   # the first heap request answered (or refused for good), or nnMain running for a while without one
-        try: text = log.read_text(errors='replace')
+        try: text = log.read_text(encoding='utf-8', errors='replace')
         except OSError: return False
         if 'SetHeapSize OOM' in text or '[mem] heap ' in text: return True
         if '>>> nnMain' in text: seen.setdefault('nnmain', time.time())
         return time.time() - seen.get('nnmain', time.time()) > HEAP_CHECK_NNMAIN_SECS
     rc = boot_mac(host, patched, henv, rd, log, HEAP_CHECK_SECS, done)
-    text = log.read_text(errors='replace'); rmtree(rd)
+    text = log.read_text(encoding='utf-8', errors='replace'); rmtree(rd)
     sig = {k: v for k, v in pg.heap_signals(text, g).items() if g.get(k, '') != v[0]}
     for k, (v, why) in sig.items(): say(f'heap check: {k} {v}: {why}')
     m = re.search(r'\[mem\] heap ([0-9.]+ GB)', text)
@@ -1338,7 +1363,7 @@ def heap_check(repo, d, patched, work, env, logs, g):
     if sig: g = set_keys(g, sig, 'Heap check on the Mac')
     p = g.dir / 'game.tsv'; p.write_text(p.read_text(encoding='utf-8') + f'\n# heap check: {time.strftime("%Y-%m-%d")}, {how}' + (f'; set {", ".join(sig)}' if sig else '') + '\n', encoding='utf-8')
     if not m and '>>> nnMain' not in text and 'SetHeapSize OOM' not in text:   # stopped before any heap request: worth a look before the IPA is tried
-        PROG.say(f'[RED] heap check: {how}; ---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, errors='replace'), maxlen=20)).rstrip('\n'))
+        PROG.say(f'[RED] heap check: {how}; ---- last lines of {log} ----\n' + ''.join(collections.deque(open(log, encoding='utf-8', errors='replace'), maxlen=20)).rstrip('\n'))
     PROG.end(f'{how} in {hms(time.time() - t0)}' + (f'; set {", ".join(sig)}' if sig else ''))
     return type(g)(g.dir)
 
@@ -1465,7 +1490,7 @@ def build_shaders(py, repo, sh, xlate, env, logs, g, pkg_key=None, mac=False):
     n = sum(1 for _ in libs.glob('*_b.metallib')) if libs.is_dir() else 0
     if n == 0: raise BuildError(f'no {what} shader libraries in {libs}')
     say(f'{n} {what} shader libraries ({libs})')
-    t = log.read_text(errors='replace')
+    t = log.read_text(encoding='utf-8', errors='replace')
     if own := re.search(r'^note: (built with this Mac\'s compilers.*)$', t, re.M): say(own.group(1))
     m, c = re.search(r'shaders (\d+): ok (\d+)', t), re.search(r'shader cache: hit (\d+)', t)
     note = ''
@@ -1495,7 +1520,7 @@ def layer_shaders(py, repo, api, name, roots, sh, key, logs, env, mac):
     if not mac: rmtree(kf); rmtree(ios / api)
     run([py, repo / f'dm/gfx/tools/{api}_shaders.py', *roots, sh] + ([] if mac else ['--ios', ios]), log, env=dict(env, TMPDIR=env['WORK']))
     if not lib.is_file(): raise BuildError(f'no {"Mac" if mac else "iOS"} {name} shader library in {lib.parent}')
-    m = re.search(r'macosx: (\d+)' if mac else r'iphoneos: (\d+)', log.read_text(errors='replace'))
+    m = re.search(r'macosx: (\d+)' if mac else r'iphoneos: (\d+)', log.read_text(encoding='utf-8', errors='replace'))
     note = f'{int(m.group(1)):,} shaders for the Mac' + ('' if mac else ' and iOS') if m else ''
     if key:
         for k in (kmac,) if mac else (kf, kmac): k.write_text(f'{key}\n{note}\n')

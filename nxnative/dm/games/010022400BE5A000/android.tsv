@@ -1,0 +1,16 @@
+# Yu-Gi-Oh! Legacy of the Duelist : Link Evolution on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Konami's engine on SDK 5.6, update 1.0.1 (v65536); OpenGL ES 3.2 through the device's EGL/GLES driver (gl_android.c), GLSL compiled at run time, no shader bundle.
+# Experimental: tested on the AYN Odin 2 (Adreno 740) through the title, a story duel, cutscenes, the card shop and saving. 30 fps: DM_GL_SWAP_INTERVAL=2 (gl_android.c), since the game's speed is bound to its frame rate.
+# Bring-up log: the movie shaders' stray ';' after `void main() {...};` is a syntax error on Adreno (NVIDIA accepts it): DM_GL_STRAY_SEMI=1 (gl_android.c) removes it.
+status	experimental
+tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
+package	org.nx2a.yugiohlotdle
+orientation	landscape
+vulkan_driver	turnip
+setting	docked=0
+env	DM_GL_STRAY_SEMI=1
+# The game never calls eglSwapInterval and its speed is bound to its frame rate: at 60 fps its animations run 2x fast (the duel tutorial's pointing hand bobs
+# every 0.75 s at 60 and every 1.49 s at 30, screen recordings on the Odin 2). At least 2 vsyncs a frame keeps it at 30, its normal speed.
+env	DM_GL_SWAP_INTERVAL=2
+readme_image	docs/images/yugioh-legacy-of-the-duelist-link-evolution.jpg
+readme_tag	v0.5.0

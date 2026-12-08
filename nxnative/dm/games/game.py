@@ -160,8 +160,12 @@ def header(g):
     if tcu not in ('on', 'off'): sys.exit(f'{g.id}: tex_cpu_uncached must be on or off: {tcu}')
     tds = g.get('tex_dyn_slots', 'off')   # shaders whose texture handle the translator could not trace to one slot: slot indices in c2, the bound slots in the fallback arrays (nvn_mtl.m): on / off
     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tex_dyn_slots must be on or off: {tds}')
+    tsu = g.get('tex_sparse_upload', 'off')   # a SPARSE-flagged 2D texture on a physical pool is uploaded at its first use with DM_NVN_CPU_TEX2D_FIRST_USE, compressed or not (gfx_vk_tex.c): on / off
+    if tsu not in ('on', 'off'): sys.exit(f'{g.id}: tex_sparse_upload must be on or off: {tsu}')
     ok = g.get('order_keep', 'off')   # Android: NVN barriers of only ORDER_PRIMITIVES / ORDER_FRAGMENTS(_TILED) keep the pass open unless the next draw needs them (android/gfx_vk_exec.c g_order_keep): on / off
     if ok not in ('on', 'off'): sys.exit(f'{g.id}: order_keep must be on or off: {ok}')
+    t2r = g.get('android_tbuf_2d_row', 'off')   # Android: a 2D texture bound in a texture buffer slot is read as its row 0 (gfx_vk_tex.c vk_tex_row_view): on / off
+    if t2r not in ('on', 'off'): sys.exit(f'{g.id}: android_tbuf_2d_row must be on or off: {t2r}')
     vcr = g.get('vconv_range', 'off')   # vertex attributes converted on the CPU only over the vertices each draw reads (nvn_mtl.m vc_draw_range): on / off
     if vcr not in ('on', 'off'): sys.exit(f'{g.id}: vconv_range must be on or off: {vcr}')
     svs = g.get('small_vpool_sparse', 'off')   # virtual pools no larger than the application pool get their own range and may become sparse at the first mapping (hle_nvn.c vpool_reserve): on / off
@@ -170,6 +174,8 @@ def header(g):
     if slb not in ('on', 'off'): sys.exit(f'{g.id}: sock_loopback must be on or off: {slb}')
     mml = g.get('mem_map_limit', 'off')   # MapPhysicalMemory refused beyond the application pool, as on Horizon (hle_svc.c): on / off
     if mml not in ('on', 'off'): sys.exit(f'{g.id}: mem_map_limit must be on or off: {mml}')
+    aw = g.get('alias_writable', 'off')   # the alias region stays writable whole and unmapping only drops its pages to zero (hle_svc.c; Android and Linux): on / off
+    if aw not in ('on', 'off'): sys.exit(f'{g.id}: alias_writable must be on or off: {aw}')
     gts = g.get('gpu_timestamps', 'submission')   # counter timestamps (nvn_mtl.m rep_ticks): submission = one time per submission, segment = the GPU start / end of the segment holding the report
     if gts not in ('submission', 'segment'): sys.exit(f'{g.id}: gpu_timestamps must be submission or segment: {gts}')
     gtr = g.get('gpu_tick_rate', '19.2')   # the unit of counter timestamps in MHz (nvnDeviceGetTimestampInNanoseconds converts back): 19.2 = the system counter's, 614.4 = the GPU clock Unreal's NVN RHI divides by
@@ -199,6 +205,7 @@ def header(g):
          f'#define DM_GAME_ARGS {q(g.get("game_args", ""))}',   # game arguments when the command line gives none (main.c; Octopath Traveler 0: Unreal's -SwitchVirtualAddressSpaceSize=)
          f'#define DM_GAME_ENV {q(g.get("game_env", ""))}',   # KEY=VALUE pairs getenv answers (hle_os.c; Absolum: .NET's DOTNET_GCRegionRange)
          f'#define DM_GAME_MEM_MAP_LIMIT {int(mml == "on")}',
+         f'#define DM_GAME_ALIAS_WRITABLE {int(aw == "on")}',
          f'#define DM_GAME_SOCK_LOOPBACK {int(slb == "on")}',
          f'#define DM_GAME_SMALL_VPOOL_SPARSE {int(svs == "on")}',
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
@@ -219,10 +226,12 @@ def header(g):
          f'#define DM_GAME_TEX_DIRTY_UPLOAD {int(tdu == "on")}',
          f'#define DM_GAME_TEX_DYN_SLOTS {int(tds == "on")}',
          f'#define DM_GAME_TEX_CPU_UNCACHED {int(tcu == "on")}',
+         f'#define DM_GAME_TEX_SPARSE_UPLOAD {int(tsu == "on")}',
          f'#define DM_GAME_GPU_TS_SEGMENT {int(gts == "segment")}',
          f'#define DM_GAME_GPU_TICK_NUM {384 if gtr == "614.4" else 12}ull',   # counter ticks per 625 ns
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',
          f'#define DM_GAME_ORDER_KEEP {int(ok == "on")}',
+         f'#define DM_GAME_TBUF_2D_ROW {int(t2r == "on")}',
          *build_table_defines(g, q),   # fps_locks.tsv, ue_malloc.tsv: only when the profile has one
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
          '']

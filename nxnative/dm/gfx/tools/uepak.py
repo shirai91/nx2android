@@ -20,7 +20,8 @@
 #   32 bits; 31 offset fits 32 bits), then offset, raw size, stored size (compressed entries only) and, for several blocks or an encrypted one, each block's u32 stored size. The data starts after
 #   the FPakEntry the pak repeats in front of it (53 bytes, + 4 + 16 per block when compressed); blocks follow each other, 16-aligned when encrypted.
 # Older paks (version 4, UE 4.18: DRAGON QUEST XI S, pakchunk0-Switch.pak 6.6 GB / 264,844 files and pakchunk1-Switch.pak 7.2 GB / 147,824 files, the update's *_0_P.pak beside them) keep the
-#   legacy layout. Footer (the last 0x2d bytes): encrypted index flag (u8), magic, version, index offset, index size, SHA-1. Index: mount point, entry count, then per file its name (relative to the
+#   legacy layout. Version 7 (UE 4.20: Refunct) has the same per-file index with a 16-byte encryption key GUID in front of the footer and the compression methods as flag numbers.
+#   Footer (the last 0x2d bytes; version 7: 0x3d, the GUID first): encrypted index flag (u8), magic, version, index offset, index size, SHA-1. Index: mount point, entry count, then per file its name (relative to the
 #   mount point) and its FPakEntry: offset, stored size, raw size (i64 each), compression flags (i32), SHA-1 (20), for a compressed file the block count (i32) and each block's start and end
 #   (i64, from the file start before version 5, from the entry after), the encrypted flag (u8) and the compression block size (u32). The FPakEntry is repeated in front of the data.
 #   The compression flags are no names: 1 zlib, 2 gzip, 4 custom; DRAGON QUEST XI S's engine uses 3, which is LZ5 2.0 (main exports LZ5_*; every block starts with its level, 0x2d = 45), and only the
@@ -157,7 +158,8 @@ class R:
         if n < 0: return self.raw(-2 * n).decode('utf-16-le')[:-1]
         return self.raw(n)[:-1].decode('utf-8', 'replace') if n else ''
 
-LEGACY = (4, 8)   # legacy pak versions read (the per-file index); 11 has the encoded one
+LEGACY = (4, 7, 8)   # legacy pak versions read (the per-file index); 11 has the encoded one. Version 7 (UE 4.20: Refunct) is version 8's entry layout with the footer's 16-byte
+                     # encryption key GUID in front and the compression method a flag number (LEGACY_METHODS) instead of a name index; its shaders are inline in the cooked packages as in 4
 V8_METHOD_COUNTS = {0xac: 4, 0xcc: 5}   # footer magic offset from the end distinguishes UE4.22's v8A from v8B
 LEGACY_METHODS = {1: 'Zlib', 2: 'Gzip', 3: 'LZ5', 4: 'Custom'}   # compression flags of a legacy pak (3: DRAGON QUEST XI S's engine, see the header)
 ZLIB = {'Zlib': lambda b, n: zlib.decompress(b), 'Gzip': lambda b, n: zlib.decompress(b, 31)}   # the methods Pak.read decodes without the game
@@ -184,6 +186,9 @@ def footer(f):
     if ver == 4:
         f.seek(-0x2d, 2); ft = f.read(0x2d); ioff, isz = struct.unpack_from('<QQ', ft, 9)
         return ft[0], ioff, isz, [LEGACY_METHODS.get(i, f'flags {i}') for i in range(1, 8)], ver
+    if ver == 7:   # encryption key GUID (16), encrypted index flag, magic, version, offset, size, SHA-1; no method names
+        f.seek(-0x3d, 2); ft = f.read(0x3d); ioff, isz = struct.unpack_from('<QQ', ft, 0x19)
+        return ft[0x10], ioff, isz, [LEGACY_METHODS.get(i, f'flags {i}') for i in range(1, 8)], ver
     if ver not in (8, 11): raise ValueError(f'pak version {ver}, only {", ".join(map(str, LEGACY))} and 11 are read')
     f.seek(-(back + 17), 2); ft = f.read(back + 17); k = 17
     ioff, isz = struct.unpack_from('<QQ', ft, k + 8)
@@ -243,7 +248,7 @@ class Pak:
                 name = r.fstr(); off, size, raw, meth = r.take('<qqqB' if narrow_method else '<qqqi'); r.raw(20)
                 blocks = [r.take('<qq') for _ in range(r.take('<i'))] if meth else []
                 flags, bsz = r.take('<BI'); head = self.entry_header + (4 + 16 * len(blocks) if meth else 0)
-                if self.version == 8 and flags & 2: self.deleted.add(name); continue
+                if self.version in (7, 8) and flags & 2: self.deleted.add(name); continue
                 if meth and not (0 < meth <= len(self.methods) and self.methods[meth - 1]): raise ValueError(f'{path}: invalid compression method {meth} on {name}')
                 if self.version < 5: blocks = [(s - off, t - s) for s, t in blocks]
                 else: blocks = [(s, t - s) for s, t in blocks]
@@ -289,8 +294,13 @@ class Pak:
         return b''.join(out)
 
     def legacy_shader_entries(self):
-        """The files the split needs: version 4 keeps shaders inline, version 8 in shader code libraries"""
-        return ((name, entry) for name, entry in self.files.items() if self.version == 4 or name.endswith('.ushaderbytecode'))
+        """The files the split needs: versions 4 and 7 keep shaders inline in the cooked packages, version 8 in shader code libraries (.ushaderbytecode) or, for a game that ships none
+        (Trials of Mana), inline as well: the engine's global shaders in GlobalShaderCache-*.bin and each material's shader map in its .uexp; an inline version 11 pak (inline_set) its
+        cooked packages and the global shader cache"""
+        if self.version == 11: return ((name, self.entry(name)) for name in self.files if name.endswith(INLINE_SUFFIXES))
+        def inline(name):
+            return name.endswith('.uexp') or (name.endswith('.bin') and name.rsplit('/', 1)[-1].startswith('GlobalShaderCache-'))
+        return ((name, entry) for name, entry in self.files.items() if self.version < 8 or name.endswith('.ushaderbytecode') or inline(name))
 
 def archive_v1_shaders(b):
     """An Unreal 4.22 version 1 shader library: yield (decoded record, frequency) in table order"""
@@ -464,15 +474,52 @@ def paks(romfs):
     """Every pak under the RomFS"""
     return sorted(os.path.join(dp, f) for dp, _, fs in os.walk(romfs) for f in fs if f.endswith('.pak'))
 
+# A version 11 pak can still keep its shaders inline (the project's "Share Material Shader Code" off): ASTRONEER 1.45.1 (UE 4.2x, pakchunk0-Switch.pak 1.2 GB / 46,198 files, index not
+# encrypted, Zlib) has no ShaderArchive-*.ushaderbytecode; every material's shader map is in its .uexp (47,720 shaders in 2,103 of 19,295) and the global shaders in
+# Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin (1,530). Each shader is an LZ4 block (i32 length, then the block; shader_split.ue_inline_shaders) that inflates to an LSLG record.
+# Uncompressed or Zlib, it needs no game decoder: the split reads it like a legacy pak (ue_legacy_jobs), and it takes no Unreal decode step
+INLINE_SUFFIXES = ('.uexp', '.uasset', '.bin')
+def _inline_candidate(path):
+    """Whether one version 11 pak could keep its shaders inline: index not encrypted, no compression but Zlib / Gzip, no IoStore beside it and no shader code archive in it"""
+    try:
+        with open(path, 'rb') as f: enc, _, _, methods, ver = footer(f)
+    except (OSError, ValueError, struct.error): return False
+    if ver != 11 or enc or any(m and m not in ZLIB for m in methods): return False
+    # IoStore beside it (FINAL FANTASY RESONANCE: FFRS-Switch.pak holds configs only, the shaders are in FFRS-Switch.utoc / .ucas): the decode step's
+    if any(f.lower().endswith(('.utoc', '.ucas')) for f in os.listdir(os.path.dirname(path) or '.')): return False
+    try: pk = Pak(path)
+    except (OSError, ValueError, struct.error): return False
+    with pk.f: return not any(n.endswith('.ushaderbytecode') for n in pk.files)
+
+_INLINE = {}
+def inline_set(pak_paths):
+    """The version 11 paks among these that keep their shaders inline, decided for the whole set (a game's RomFS and its update): all of them when every version 11 pak passes
+    _inline_candidate, else none. A game whose shader code archive is in one pak keeps the decode step for every pak (a second chunk or a _P.pak that is Zlib with an open
+    index and no .ushaderbytecode of its own is not read inline). Cached: Pak parses the whole index (46,198 files in ASTRONEER's)"""
+    v11 = []
+    for p in sorted(set(pak_paths)):
+        try:
+            with open(p, 'rb') as f: ver = pak_version(f)
+        except (OSError, ValueError, struct.error): continue
+        if ver == 11: v11.append(p)
+    key = tuple(v11)
+    if key not in _INLINE: _INLINE[key] = frozenset(v11) if v11 and all(_inline_candidate(p) for p in v11) else frozenset()
+    return _INLINE[key]
+
+def inline_paks(romfs):
+    """The version 11 paks under the RomFS that keep their shaders inline (inline_set)"""
+    return inline_set(paks(romfs))
+
 def unreal_paks(romfs, legacy=None):
     """The paks under the RomFS that Unreal wrote (its magic in the footer; legacy None = any version, True = the legacy versions, False = the others): with version 11 the NSP script decodes
     the shader code archives (decode_ue_shaders); legacy paks keep the shaders inline in the cooked packages, which shader_split.py reads through the game's decoder (ue_legacy_jobs)"""
-    out = []
+    out, inline = [], inline_paks(romfs)
     for p in paks(romfs):
         try:
             with open(p, 'rb') as f: ver = pak_version(f)
         except (OSError, ValueError, struct.error): continue   # shorter than a footer, or no Unreal pak
-        if legacy is None or (ver in LEGACY) == legacy: out.append(p)
+        old = ver in LEGACY or p in inline   # an inline version 11 pak goes the legacy way (inline_paks)
+        if legacy is None or old == legacy: out.append(p)
     return out
 
 def legacy_decoder_paks(romfs):

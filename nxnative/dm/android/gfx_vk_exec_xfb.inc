@@ -105,6 +105,7 @@ static void tf_state(const p_tf_state *t) {
     }
 }
 static void draw(const p_draw *d);
+static void draw_idx(const p_draw_idx *d);
 static void draw_tf(const p_draw_tf *t) {
     int i = tf_ctl_slot(t->ctl, 0);
     if (i < 0) { VKRED_ONCE(86, "DrawTransformFeedback with a control buffer no capture ended into (%#llx): nothing drawn", (unsigned long long)t->ctl); return; }
@@ -130,8 +131,8 @@ static void trace_draw(const char *kind, int prim, uint32_t count, uint32_t inst
               im ? im->fmt : 0, t->d.format, t->d.flags, (unsigned long long)t->L.size, (const void *)t->pool, (unsigned long long)t->off); }
     VKLOG("  scissor set %d: %d %d %d %d; depth range %.3f %.3f; viewport count first %.1f %.1f %.1f %.1f", S.sc_set, S.sc.x, S.sc.y, S.sc.w, S.sc.h, S.dnear, S.dfar, S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3]);
     vkshader_t *vsh = S.sh[0]; uint32_t in_mask = vsh ? vsh->local[0] : 0;
-    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, (a >> 16) & 0x1f,
-        S.vstream[(a >> 16) & 0xf].stride, S.vstream[(a >> 16) & 0xf].divisor, (unsigned long long)S.vbuf[(a >> 16) & 0xf].address, (unsigned long long)S.vbuf[(a >> 16) & 0xf].size); }
+    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; va_st st; memcpy(&st, &a, 4); VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, st.stream,
+        S.vstream[st.stream].stride, S.vstream[st.stream].divisor, (unsigned long long)S.vbuf[st.stream].address, (unsigned long long)S.vbuf[st.stream].size); }
 }
 // Vertex fetches past a stream's bound size. NVN binds each stream with a size (BindVertexBuffers), and Maxwell's fetch reads zeros past it; Vulkan's binding carries no
 // size here (robustBufferAccess is off), so Adreno read on into whatever followed the stream in the pool. agl draws full-screen passes past their streams: Super Mario
@@ -205,11 +206,11 @@ static int mdi_group(uint64_t cnt, uint64_t ind, int i, int max, int stride, int
 // builders this changed three copies of each triangle to one and recovered the
 // colour pass without changing depth comparisons. Indirect arguments, XFB, user
 // UBO/image aliases and VS memory effects stay on the original path.
-// Off unless a profile sets DM_VK_GS_SPLIT=1 (NieR:Automata): each split draw ends the pass and adds a barrier.
+// Off unless a profile sets DM_VK_GS_SPLIT=1 (NieR:Automata): when consecutive
+// split draws have no hazard with pending GS writes, raster halves stay in one
+// render pass and effects halves batch into one attachment-less 1x1 pass on flush
+// (DM_VK_GS_SPLIT_BATCH=0 restores per-draw passes live for an A/B).
 // The switch is read with the other live ones (x_read); DM_VK_GS_SPLIT=0 restores the original path for an A/B.
-static int gs_ranges_overlap(uint64_t a, uint64_t n, uint64_t b, uint64_t m) {
-    return a && b && n && m && (a >= b ? a - b < m : b - a < n);
-}
 // The second draw re-runs the VS and vertex/index fetch. Its inputs must not be
 // among the GS's mutable buffers, even if the GS's own outputs are independent.
 static int gs_split_inputs_safe(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
@@ -244,6 +245,281 @@ static int gs_split_draw(int prim, uint64_t indirect, uint64_t ibuf, uint64_t in
     vkshader_t *gs = vk_shader_gs_topo(S.sh[2], topo(prim == 7 ? 4 : prim));
     if (!gs || (S.sh[1] && (S.sh[1]->in_locs & ~gs->out_locs))) return 0;
     return vk_shader_gs_split_ready(gs) && gs_split_inputs_safe(gs, ibuf, in);
+}
+typedef struct {
+    vkshader_t *vs, *gs;
+    p_bind_buf ubo0[16], ubo2[16], ssbo0[16], ssbo2[16];
+    uint64_t ssboh0, ssboh2;
+    uint32_t vattr[16];
+    vs_st vstream[16];
+    NVNbufferRange vbuf[16];
+    int prim_restart;
+    uint8_t is_idx, barrier_before;
+    union { p_draw d; p_draw_idx di; } u;
+} gs_batch_ent_t;
+static gs_batch_ent_t *g_gs_q;
+static void gs_shader_acc(vkshader_t *gs) {
+    if (gs->gs_acc_ready) return;
+    int nb = gs->nbind > 96 ? 96 : gs->nbind;
+    uint16_t bnums[96];
+    for (int i = 0; i < nb; i++) bnums[i] = gs->b[i].binding;
+    spv_gs_buf_access(gs->spv, gs->nspv, bnums, gs->gs_acc, nb);
+    gs->gs_acc_ready = 1;
+}
+static int gs_stage_bindings_ok(const vkshader_t *s) {
+    if (!s || s->nbind > 96) return 0;
+    for (int i = 0; i < s->nbind; i++) {
+        const dmsv_bind *b = s->b + i;
+        if (b->kind == RK_SUPPORT || b->kind == RK_C1) continue;
+        if (b->kind == RK_DRV) { if (b->reg != 0) return 0; continue; }
+        if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR || b->kind == RK_SBUF) {
+            if (b->reg < 0 || b->reg >= 16) return 0;
+            continue;
+        }
+        return 0; // Textures, samplers, images, texel buffers, c2, and indirect UBO handles are not snapshotted.
+    }
+    return 1;
+}
+static int gs_overlaps_active_rt(uint64_t a, uint64_t n) {
+    for (int i = 0; i < S.rt_n && i < 8; i++)
+        if (S.rt_has_col[i] && gs_ranges_overlap(a, n, (uint64_t)(uintptr_t)S.rt_col[i].mem, S.rt_col[i].L.size)) return 1;
+    if (S.rt_has_dep && gs_ranges_overlap(a, n, (uint64_t)(uintptr_t)S.rt_dep.mem, S.rt_dep.L.size)) return 1;
+    return 0;
+}
+// Batched split-GS effects: instead of breaking the active render pass for every
+// split draw (effects pass + barrier + raster pass), keep consecutive raster
+// halves inside the current pass and defer their discarded effects halves into
+// g_gs_q, replayed in FIFO order in an attachment-less 1x1 pass + barrier on
+// vk_end_pass() (restarting the 1x1 pass with a barrier between queued entries
+// whenever a plain RAW/WAW/WAR overlap exists). Reordering raster before effects
+// is equivalent whenever:
+//  - VS and GS use only snapshotted buffer bindings (UBOs, SSBOs, c0/c1/support),
+//    never textures, samplers, images, c2, or UBO-indirect handles;
+//  - this draw's GS buffer reads/writes do not alias active color/depth targets,
+//    and its GS writes do not alias VS/VB/IB inputs (gs_split_inputs_safe),
+//    GS UBO reads, or FS UBO/SSBO/texture reads;
+//  - the FS has no memory writes (shader_wmem) and no indirect/image aliases;
+//  - neither this draw's VB/IB/VS/FS reads nor any later non-split draw, clear,
+//    UBO update, copy, dispatch, or barrier observes queued writes g_gs_wr
+//    before gs_batch_flush() runs (any hazard flushes the batch first or falls
+//    back to the per-draw split).
+// Returns 0: cannot batch (use per-draw split); 1: batch into current pass;
+// 2: flush queued batch first, then re-check.
+static int gs_batch_can(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
+    if (!g_gs_split_batch || S.rast_discard || g_ph.state || g_bis_on || g_bis_trace >= 0 || g_x_tracepass >= 0 || g_x_nokeep || g_x_nskipfs) return 0;
+    for (int i = 0; i < S.rt_n && i < 8; i++)
+        if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;
+    if (!gs_stage_bindings_ok(S.sh[0]) || !gs_stage_bindings_ok(gs) || (S.sh[2] != gs && !gs_stage_bindings_ok(S.sh[2]))) return 0;
+    gs_shader_acc(gs);
+    int gs_sbufs = 0;
+    for (int i = 0; i < gs->nbind; i++) {
+        const dmsv_bind *b = gs->b + i;
+        if (b->kind == RK_SBUF) {
+            const p_bind_buf *sb = &S.ssbo[2][b->reg];
+            if (gs_overlaps_active_rt(sb->addr, sb->size)) return 0;
+            if (gs->gs_acc[i] & GS_ACC_WR_MASK) gs_sbufs++;
+        } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+            const p_bind_buf *rd = &S.ubo[2][b->reg];
+            if (rd->addr && !rd->size) return 0;
+            if (gs_overlaps_active_rt(rd->addr, rd->size)) return 0;
+            for (int j = 0; j < gs->nbind; j++) {
+                if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
+                const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
+                if (gs_ranges_overlap(wr->addr, wr->size, rd->addr, rd->size)) return 0;
+            }
+        }
+    }
+    if (!gs_sbufs) return 0;
+    int need_flush = 0;
+    if (S.sh[1]) {
+        if (shader_wmem(S.sh[1])) return 0;
+        for (int i = 0; i < S.sh[1]->nbind; i++) {
+            const dmsv_bind *r = S.sh[1]->b + i;
+            if (r->kind == RK_SUPPORT || r->kind == RK_DRV || r->kind == RK_C1) continue;
+            if (r->kind == RK_TEX) {
+                uint64_t h = vk_tex_slot_handle(S.tex[1], S.img[1], (unsigned)r->reg);
+                int tid = (int)(h & 0xfffff);
+                if (tid) {
+                    const view_t *v = NULL; const tex_t *t = NULL;
+                    if (!vk_tex_by_id(tid, &v, &t) || !t) return 0;
+                    uint64_t ta = (uint64_t)(uintptr_t)t->mem, tn = t->L.size;
+                    if (!ta || !tn) return 0;
+                    if (gs_overlaps_active_rt(ta, tn)) return 0;
+                    for (int j = 0; j < gs->nbind; j++) {
+                        if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
+                        const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
+                        if (gs_ranges_overlap(wr->addr, wr->size, ta, tn)) return 0;
+                    }
+                    if (g_gs_qn && gs_wr_overlaps(&g_gs_wr, ta, tn)) need_flush = 1;
+                }
+                continue;
+            }
+            if (r->reg < 0 || r->reg >= 16) return 0;
+            const p_bind_buf *rd;
+            if (r->kind == RK_CBUF || r->kind == RK_UBO_PTR) rd = &S.ubo[1][r->reg];
+            else if (r->kind == RK_SBUF) rd = &S.ssbo[1][r->reg];
+            else return 0; // Images, texel buffers and indirect handles can conceal an alias.
+            if (rd->addr && !rd->size) return 0;
+            for (int j = 0; j < gs->nbind; j++) {
+                if (gs->b[j].kind != RK_SBUF || !(gs->gs_acc[j] & GS_ACC_WR_MASK)) continue;
+                const p_bind_buf *wr = &S.ssbo[2][gs->b[j].reg];
+                if (gs_ranges_overlap(wr->addr, wr->size, rd->addr, rd->size)) return 0;
+            }
+            if (g_gs_qn && gs_wr_overlaps(&g_gs_wr, rd->addr, rd->size)) need_flush = 1;
+        }
+    }
+    if (!g_gs_qn) return 1;
+    if (need_flush || g_gs_qn >= GS_BATCH_MAX || g_gs_wr.n + gs_sbufs > GS_WR_MAX) return 2;
+    if (gs_wr_overlaps(&g_gs_wr, ibuf, in)) return 2;
+    for (int v = 0; v < 16; v++)
+        if (S.vbuf[v].address && (!S.vbuf[v].size || gs_wr_overlaps(&g_gs_wr, S.vbuf[v].address, S.vbuf[v].size))) return 2;
+    for (int i = 0; i < S.sh[0]->nbind; i++) {
+        const dmsv_bind *r = S.sh[0]->b + i;
+        if (r->kind == RK_SUPPORT || r->kind == RK_DRV || r->kind == RK_C1) continue;
+        const p_bind_buf *rd = r->kind == RK_SBUF ? &S.ssbo[0][r->reg] : &S.ubo[0][r->reg];
+        if (gs_wr_overlaps(&g_gs_wr, rd->addr, rd->size)) return 2;
+    }
+    return 1;
+}
+static int gs_fx_record_draw(gs_fx_state_t *fx, const vkshader_t *gs, uint64_t ibuf, uint64_t in) {
+    for (int i = 0; i < gs->nbind; i++) {
+        const dmsv_bind *b = gs->b + i;
+        if (b->kind == RK_SBUF) {
+            const p_bind_buf *sb = &S.ssbo[2][b->reg];
+            if (!gs_fx_record(fx, sb->addr, sb->size, gs->gs_acc[i])) return 0;
+        } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+            const p_bind_buf *rd = &S.ubo[2][b->reg];
+            if (!gs_fx_record(fx, rd->addr, rd->size, (uint8_t)(gs->gs_acc[i] | GS_ACC_RD_PLAIN))) return 0;
+        }
+    }
+    if (ibuf && in && !gs_fx_record(fx, ibuf, in, GS_ACC_RD_PLAIN)) return 0;
+    for (int v = 0; v < 16; v++)
+        if (S.vbuf[v].address && S.vbuf[v].size && !gs_fx_record(fx, S.vbuf[v].address, S.vbuf[v].size, GS_ACC_RD_PLAIN)) return 0;
+    for (int i = 0; i < S.sh[0]->nbind; i++) {
+        const dmsv_bind *r = S.sh[0]->b + i;
+        if (r->kind == RK_SUPPORT || r->kind == RK_DRV || r->kind == RK_C1) continue;
+        const p_bind_buf *rd = r->kind == RK_SBUF ? &S.ssbo[0][r->reg] : &S.ubo[0][r->reg];
+        if (!gs_fx_record(fx, rd->addr, rd->size, GS_ACC_RD_PLAIN)) return 0;
+    }
+    return 1;
+}
+static int gs_batch_enqueue(vkshader_t *gs, int is_idx, const p_draw *d, const p_draw_idx *di, uint64_t ibuf, uint64_t in) {
+    if (!g_gs_q && !(g_gs_q = calloc(GS_BATCH_MAX, sizeof *g_gs_q))) return 0;
+    if (g_gs_qn >= GS_BATCH_MAX) return 0;
+    gs_shader_acc(gs);
+    for (int i = 0; i < gs->nbind; i++) {
+        if (gs->b[i].kind != RK_SBUF || !(gs->gs_acc[i] & GS_ACC_WR_MASK)) continue;
+        const p_bind_buf *wr = &S.ssbo[2][gs->b[i].reg];
+        if (!gs_wr_add(&g_gs_wr, wr->addr, wr->size)) return 0;
+    }
+    int bar = 0;
+    if (g_gs_qn > 0) {
+        for (int i = 0; i < gs->nbind && !bar; i++) {
+            const dmsv_bind *b = gs->b + i;
+            if (b->kind == RK_SBUF) {
+                const p_bind_buf *sb = &S.ssbo[2][b->reg];
+                if (gs_fx_hazard(&g_gs_fx, sb->addr, sb->size, gs->gs_acc[i])) bar = 1;
+            } else if (b->kind == RK_CBUF || b->kind == RK_UBO_PTR) {
+                const p_bind_buf *rd = &S.ubo[2][b->reg];
+                if (gs_fx_hazard(&g_gs_fx, rd->addr, rd->size, (uint8_t)(gs->gs_acc[i] | GS_ACC_RD_PLAIN))) bar = 1;
+            }
+        }
+        if (bar) gs_fx_reset(&g_gs_fx);
+    } else gs_fx_reset(&g_gs_fx);
+    if (!gs_fx_record_draw(&g_gs_fx, gs, ibuf, in)) {
+        bar = g_gs_qn > 0;
+        gs_fx_reset(&g_gs_fx);
+        (void)gs_fx_record_draw(&g_gs_fx, gs, ibuf, in);
+    }
+    gs_batch_ent_t *e = &g_gs_q[g_gs_qn++];
+    e->vs = S.sh[0]; e->gs = S.sh[2];
+    memcpy(e->ubo0, S.ubo[0], sizeof e->ubo0);
+    memcpy(e->ubo2, S.ubo[2], sizeof e->ubo2);
+    memcpy(e->ssbo0, S.ssbo[0], sizeof e->ssbo0);
+    memcpy(e->ssbo2, S.ssbo[2], sizeof e->ssbo2);
+    e->ssboh0 = g_ssboh[0]; e->ssboh2 = g_ssboh[2];
+    memcpy(e->vattr, S.vattr, sizeof e->vattr);
+    memcpy(e->vstream, S.vstream, sizeof e->vstream);
+    memcpy(e->vbuf, S.vbuf, sizeof e->vbuf);
+    e->prim_restart = S.prim_restart;
+    e->is_idx = (uint8_t)is_idx;
+    e->barrier_before = (uint8_t)bar;
+    if (is_idx) e->u.di = *di; else e->u.d = *d;
+    return 1;
+}
+static void gs_batch_flush(void) {
+    int n = g_gs_qn;
+    if (!n || g_gs_flushing) return;
+    g_gs_qn = 0; g_gs_wr.n = 0; gs_fx_reset(&g_gs_fx); g_gs_flushing = 1; g_gs_fx_pass = 1;
+    vkshader_t *sv_sh[3] = {S.sh[0], S.sh[1], S.sh[2]};
+    p_bind_buf sv_ubo0[16], sv_ubo2[16], sv_ssbo0[16], sv_ssbo2[16];
+    memcpy(sv_ubo0, S.ubo[0], sizeof sv_ubo0);
+    memcpy(sv_ubo2, S.ubo[2], sizeof sv_ubo2);
+    memcpy(sv_ssbo0, S.ssbo[0], sizeof sv_ssbo0);
+    memcpy(sv_ssbo2, S.ssbo[2], sizeof sv_ssbo2);
+    uint64_t sv_ssboh0 = g_ssboh[0], sv_ssboh2 = g_ssboh[2];
+    uint32_t sv_vattr[16]; vs_st sv_vstream[16]; NVNbufferRange sv_vbuf[16];
+    memcpy(sv_vattr, S.vattr, sizeof sv_vattr);
+    memcpy(sv_vstream, S.vstream, sizeof sv_vstream);
+    memcpy(sv_vbuf, S.vbuf, sizeof sv_vbuf);
+    poly_st sv_poly = S.poly; ds_st sv_ds = S.ds; ms_st sv_ms = S.ms;
+    float sv_vp0[4]; memcpy(sv_vp0, S.vp[0], sizeof sv_vp0);
+    float sv_dnear = S.dnear, sv_dfar = S.dfar;
+    p_scissor sv_sc = S.sc; int sv_sc_set = S.sc_set;
+    uint8_t sv_vpsw0[4]; memcpy(sv_vpsw0, S.vp_sw[0], sizeof sv_vpsw0);
+    p_poly_offset sv_pofs = S.pofs; float sv_blendc[4]; memcpy(sv_blendc, S.blendc, sizeof sv_blendc);
+    int sv_dclamp = S.depth_clamp, sv_rdisc = S.rast_discard, sv_prestart = S.prim_restart;
+    uint32_t sv_binst = g_draw_binst;
+    int sv_mode = g_gs_split_mode;
+    // Canonical discarded state: rasterization, attachments and FS are inactive.
+    S.sh[1] = NULL; S.rast_discard = 1; S.depth_clamp = 0;
+    memset(&S.poly, 0, sizeof S.poly); S.poly.front = 1; S.poly.mode = 2;
+    memset(&S.ds, 0, sizeof S.ds); memset(&S.ms, 0, sizeof S.ms);
+    S.vp[0][0] = 0; S.vp[0][1] = 0; S.vp[0][2] = 1; S.vp[0][3] = 1; S.dnear = 0; S.dfar = 1;
+    S.sc_set = 0; memset(S.vp_sw[0], 0, 4); memset(&S.pofs, 0, sizeof S.pofs); memset(S.blendc, 0, sizeof S.blendc);
+    int subpasses = 1;
+    for (int i = 0; i < n; i++) {
+        const gs_batch_ent_t *e = &g_gs_q[i];
+        if (e->barrier_before && S.pass_open) {
+            vk_end_pass();
+            vk_img_barrier_all(vk_cmd());
+            subpasses++;
+        }
+        S.sh[0] = e->vs; S.sh[2] = e->gs;
+        memcpy(S.ubo[0], e->ubo0, sizeof S.ubo[0]);
+        memcpy(S.ubo[2], e->ubo2, sizeof S.ubo[2]);
+        memcpy(S.ssbo[0], e->ssbo0, sizeof S.ssbo[0]);
+        memcpy(S.ssbo[2], e->ssbo2, sizeof S.ssbo[2]);
+        g_ssboh[0] = e->ssboh0; g_ssboh[2] = e->ssboh2;
+        g_ubo_gen[0]++; g_ubo_gen[2]++; g_bind_gen[0]++; g_bind_gen[2]++;
+        memcpy(S.vattr, e->vattr, sizeof S.vattr);
+        memcpy(S.vstream, e->vstream, sizeof S.vstream);
+        memcpy(S.vbuf, e->vbuf, sizeof S.vbuf);
+        S.prim_restart = e->prim_restart;
+        g_gs_split_mode = 1;
+        if (e->is_idx) draw_idx(&e->u.di); else draw(&e->u.d);
+    }
+    g_gs_split_mode = sv_mode;
+    vk_end_pass();
+    vk_img_barrier_all(vk_cmd());
+    { static int said; if (!said++) VKLOG("geometry-shader split effects: batched %d draws into %d attachment-less pass%s (DM_VK_GS_SPLIT_BATCH)", n, subpasses, subpasses == 1 ? "" : "es"); }
+    S.sh[0] = sv_sh[0]; S.sh[1] = sv_sh[1]; S.sh[2] = sv_sh[2];
+    memcpy(S.ubo[0], sv_ubo0, sizeof S.ubo[0]);
+    memcpy(S.ubo[2], sv_ubo2, sizeof S.ubo[2]);
+    memcpy(S.ssbo[0], sv_ssbo0, sizeof S.ssbo[0]);
+    memcpy(S.ssbo[2], sv_ssbo2, sizeof S.ssbo[2]);
+    g_ssboh[0] = sv_ssboh0; g_ssboh[2] = sv_ssboh2;
+    g_ubo_gen[0]++; g_ubo_gen[2]++; g_bind_gen[0]++; g_bind_gen[2]++;
+    memcpy(S.vattr, sv_vattr, sizeof S.vattr);
+    memcpy(S.vstream, sv_vstream, sizeof S.vstream);
+    memcpy(S.vbuf, sv_vbuf, sizeof S.vbuf);
+    S.poly = sv_poly; S.ds = sv_ds; S.ms = sv_ms;
+    memcpy(S.vp[0], sv_vp0, sizeof S.vp[0]); S.dnear = sv_dnear; S.dfar = sv_dfar;
+    S.sc = sv_sc; S.sc_set = sv_sc_set; memcpy(S.vp_sw[0], sv_vpsw0, 4);
+    S.pofs = sv_pofs; memcpy(S.blendc, sv_blendc, sizeof S.blendc);
+    S.depth_clamp = sv_dclamp; S.rast_discard = sv_rdisc; S.prim_restart = sv_prestart;
+    g_draw_binst = sv_binst;
+    g_gs_fx_pass = 0; g_gs_flushing = 0;
 }
 // Indirect quad draws: Vulkan has no quads, and the vertex count of an indirect draw is in GPU memory, often written by the game's compute shaders in the same submission
 // (Fire Emblem: Three Houses' particles: its compute VM writes the records, and they were drawn as a triangle list of the quads' vertices, so every quad lost a triangle
@@ -300,9 +576,25 @@ static int quad_indirect(uint64_t ind, int n, int stride, VkBuffer *ob, VkDevice
     *ob = g_qi.b; *oo = QI_DST; return 1;
 }
 static void draw(const p_draw *d) {
-    graphics_updates_ready();
-    graphics_cpu_ready();
     if (gs_split_draw(d->prim, d->ind, 0, 0)) {
+        vkshader_t *gs = vk_shader_gs_topo(S.sh[2], topo(d->prim == 7 ? 4 : d->prim));
+        int batch = gs_batch_can(gs, 0, 0);
+        if (batch == 2) { vk_end_pass(); batch = gs_batch_can(gs, 0, 0); }
+        if (batch == 1) {
+            graphics_updates_ready();
+            graphics_cpu_ready();
+            g_gs_split_mode = 2; draw(d); g_gs_split_mode = 0;
+            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 0, d, NULL, 0, 0)) {
+                vk_end_pass();
+                g_gs_split_mode = 1; S.rast_discard = 1; draw(d);
+                vk_end_pass(); vk_img_barrier_all(vk_cmd());
+                S.rast_discard = 0; g_gs_split_mode = 0;
+            }
+            return;
+        }
+        if (g_gs_qn) vk_end_pass();
+        graphics_updates_ready();
+        graphics_cpu_ready();
         int discard = S.rast_discard;
         g_gs_split_mode = 1; S.rast_discard = 1; draw(d);
         vk_end_pass(); vk_img_barrier_all(vk_cmd());
@@ -310,10 +602,19 @@ static void draw(const p_draw *d) {
         if (!discard) { g_gs_split_mode = 2; draw(d); }
         g_gs_split_mode = 0; return;
     }
+    if (g_gs_qn && !g_gs_flushing && !g_gs_split_mode) vk_end_pass();
+    graphics_updates_ready();
+    graphics_cpu_ready();
     VkBuffer mcb = VK_NULL_HANDLE; VkDeviceSize mco = 0; if (mdi_group(d->mdi_cnt, d->ind, d->mdi_i, d->mdi_max, d->mdi_stride, 16, &mcb, &mco)) return;
     int prim = d->prim;
     VkBuffer qib = VK_NULL_HANDLE; VkDeviceSize qio = 0;   // an indirect quad draw's records, rewritten as indexed ones (before prepare_draw: the rewrite ends the pass)
     if (d->ind && prim == 7 && !g_tf_on) quad_indirect(d->ind, mcb ? d->mdi_max : 1, mcb ? d->mdi_stride : 16, &qib, &qio);
+    VkBuffer xind = VK_NULL_HANDLE; VkDeviceSize xindo = 0;
+    if (g_cross_bridge && d->ind && !qib && !nvn_sparse_address_pool(d->ind, 1)) {
+        uint64_t ind_bytes = mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 16;
+        vkpool_t *ip = vk_pool_of(d->ind, 1);
+        if (ip && ip->hi < ip->end && ind_bytes > ip->hi - d->ind) vk_cross_buf(d->ind, ind_bytes, &xind, &xindo);
+    }
     // before prepare_draw, whose driver segment carries it (c0 + 0x644): set after it, each draw's segment had the draw before's. An indirect draw's is in GPU memory: 0
     g_draw_binst = d->ind ? 0 : (uint32_t)d->base_instance;
     if (!prepare_draw(prim == 7 ? 4 : prim, prim == 7)) return;
@@ -337,8 +638,9 @@ static void draw(const p_draw *d) {
             if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndexedIndirectCount(cb, qib, qio, mcb, mco, (uint32_t)d->mdi_max, 20); else vkCmdDrawIndexedIndirect(cb, qib, qio, 1, 20); }
             return;
         }
-        if (!vk_buf_at(d->ind, mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 16, &b, &o)) VKRED_ONCE(53, "indirect draw arguments outside the memory pools");   // (an else after the nested if once went to the inner one)
-        else if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndirectCount(cb, b, o, mcb, mco, (uint32_t)d->mdi_max, (uint32_t)d->mdi_stride); else vkCmdDrawIndirect(cb, b, o, 1, 16); }
+        if (xind) { b = xind; o = xindo; }
+        else if (!vk_buf_at(d->ind, mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 16, &b, &o)) { VKRED_ONCE(53, "indirect draw arguments outside the memory pools"); return; }
+        if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndirectCount(cb, b, o, mcb, mco, (uint32_t)d->mdi_max, (uint32_t)d->mdi_stride); else vkCmdDrawIndirect(cb, b, o, 1, 16); }
         return;
     }
     if (prim == 7) {   // quads: the triangle list indices of one static buffer (built once), the first vertex as the vertex offset
@@ -362,10 +664,26 @@ static void draw(const p_draw *d) {
     if (!(dbg_draw() & 1) && g_ok) { int xf = xfb_begin(cb); vkCmdDraw(cb, (uint32_t)d->count, inst, (uint32_t)d->first, (uint32_t)d->base_instance); if (xf) xfb_end(cb, prim, (uint32_t)d->count, inst, xf); }
 }
 static void draw_idx(const p_draw_idx *d) {
-    graphics_updates_ready();
-    graphics_cpu_ready();
     uint64_t index_bytes = (uint64_t)(uint32_t)d->count * (d->itype == 0 ? 1u : d->itype == 1 ? 2u : 4u);
     if (gs_split_draw(d->prim, d->ind, d->ibuf, index_bytes)) {
+        vkshader_t *gs = vk_shader_gs_topo(S.sh[2], topo(d->prim == 7 ? 4 : d->prim));
+        int batch = gs_batch_can(gs, d->ibuf, index_bytes);
+        if (batch == 2) { vk_end_pass(); batch = gs_batch_can(gs, d->ibuf, index_bytes); }
+        if (batch == 1) {
+            graphics_updates_ready();
+            graphics_cpu_ready();
+            g_gs_split_mode = 2; draw_idx(d); g_gs_split_mode = 0;
+            if (S.pass_open == 1 && !gs_batch_enqueue(gs, 1, NULL, d, d->ibuf, index_bytes)) {
+                vk_end_pass();
+                g_gs_split_mode = 1; S.rast_discard = 1; draw_idx(d);
+                vk_end_pass(); vk_img_barrier_all(vk_cmd());
+                S.rast_discard = 0; g_gs_split_mode = 0;
+            }
+            return;
+        }
+        if (g_gs_qn) vk_end_pass();
+        graphics_updates_ready();
+        graphics_cpu_ready();
         int discard = S.rast_discard;
         g_gs_split_mode = 1; S.rast_discard = 1; draw_idx(d);
         vk_end_pass(); vk_img_barrier_all(vk_cmd());
@@ -373,8 +691,21 @@ static void draw_idx(const p_draw_idx *d) {
         if (!discard) { g_gs_split_mode = 2; draw_idx(d); }
         g_gs_split_mode = 0; return;
     }
+    if (g_gs_qn && !g_gs_flushing && !g_gs_split_mode) vk_end_pass();
+    graphics_updates_ready();
+    graphics_cpu_ready();
     VkBuffer mcb = VK_NULL_HANDLE; VkDeviceSize mco = 0; if (mdi_group(d->mdi_cnt, d->ind, d->mdi_i, d->mdi_max, d->mdi_stride, 20, &mcb, &mco)) return;
     int prim = d->prim;
+    VkBuffer xib = VK_NULL_HANDLE, xind = VK_NULL_HANDLE; VkDeviceSize xio = 0, xindo = 0;
+    if (g_cross_bridge && !d->ind && d->count > 0 && prim != 7 && !nvn_sparse_address_pool(d->ibuf, 1)) {
+        vkpool_t *ip = vk_pool_of(d->ibuf, 1);
+        if (ip && ip->hi < ip->end && index_bytes > ip->hi - d->ibuf) vk_cross_buf(d->ibuf, index_bytes, &xib, &xio);
+    }
+    if (g_cross_bridge && d->ind && !nvn_sparse_address_pool(d->ind, 1)) {
+        uint64_t ind_bytes = mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 20;
+        vkpool_t *ip = vk_pool_of(d->ind, 1);
+        if (ip && ip->hi < ip->end && ind_bytes > ip->hi - d->ind) vk_cross_buf(d->ind, ind_bytes, &xind, &xindo);
+    }
     g_draw_binst = d->ind ? 0 : (uint32_t)d->base_instance;   // before prepare_draw (see draw)
     if (!prepare_draw(prim == 7 ? 4 : prim, 1)) return;
     if (!d->ind && d->count < 0) { VKRED_ONCE(99, "indexed draw with a negative index count: skipped"); return; }
@@ -396,8 +727,9 @@ static void draw_idx(const p_draw_idx *d) {
     VkIndexType it = d->itype == 0 ? VK_INDEX_TYPE_UINT8_EXT : d->itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
     VkBuffer ib; VkDeviceSize io;
     if (d->ind && nvn_sparse_address_pool(d->ibuf, 1)) { VKRED_ONCE(98, "indexed indirect draw with a sparse index buffer has no bounded index extent: skipped"); return; }
-    if (!vk_buf_at(d->ibuf, index_lookup, &ib, &io)) { VKRED_ONCE(56, "index buffer outside the memory pools"); return; }
-    if (!d->ind) { vkpool_t *ip = vk_pool_of(d->ibuf, 1); if (ip && d->ibuf + index_bytes > ip->hi && ip->hi < ip->end) vk_cross(3, d->ibuf, index_bytes, ip); }
+    if (xib) { ib = xib; io = xio; }
+    else if (!vk_buf_at(d->ibuf, index_lookup, &ib, &io)) { VKRED_ONCE(56, "index buffer outside the memory pools"); return; }
+    else if (!d->ind) { vkpool_t *ip = vk_pool_of(d->ibuf, 1); if (ip && d->ibuf + index_bytes > ip->hi && ip->hi < ip->end) vk_cross(3, d->ibuf, index_bytes, ip); }
     if (g_ubolog_key && S.sh[0] && S.sh[0]->key == g_ubolog_key && g_ubolog_n > 0) {   // DM_VK_UBO_LOG: the index data the draw reads (CPU view at replay)
         uint64_t h = 1469598103934665603ull; uint32_t mn = ~0u, mx = 0;
         for (uint32_t i = 0; i < index_count; i++) { uint8_t ix[4] = {0}; vk_ubd_read(d->ibuf + (uint64_t)i * isz, isz, ix);
@@ -420,8 +752,10 @@ static void draw_idx(const p_draw_idx *d) {
     uint32_t inst = d->instances ? (uint32_t)d->instances : 1;
     { static int n; if (n < 12 && (d->itype == 0 || d->ind || (uint32_t)d->count > (1u << 20) || inst > (1u << 16))) { n++;
         VKLOG("unusual indexed draw: itype %d count %u instances %u indirect %#llx prim %d base vertex %d", d->itype, (unsigned)d->count, inst, (unsigned long long)d->ind, d->prim, d->base_vertex); } }
-    if (d->ind) { VkBuffer b; VkDeviceSize o; bc_index(cb, ib, io, it); if (!vk_buf_at(d->ind, mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 20, &b, &o)) VKRED_ONCE(97, "indexed indirect draw arguments outside the memory pools");
-        else if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndexedIndirectCount(cb, b, o, mcb, mco, (uint32_t)d->mdi_max, (uint32_t)d->mdi_stride); else vkCmdDrawIndexedIndirect(cb, b, o, 1, 20); } return; }
+    if (d->ind) { VkBuffer b; VkDeviceSize o; bc_index(cb, ib, io, it);
+        if (xind) { b = xind; o = xindo; }
+        else if (!vk_buf_at(d->ind, mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 20, &b, &o)) { VKRED_ONCE(97, "indexed indirect draw arguments outside the memory pools"); return; }
+        if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndexedIndirectCount(cb, b, o, mcb, mco, (uint32_t)d->mdi_max, (uint32_t)d->mdi_stride); else vkCmdDrawIndexedIndirect(cb, b, o, 1, 20); } return; }
     if (prim == 7) { uint32_t nq = index_count / 4; if (!nq) return;
         uint64_t raw_n = (uint64_t)nq * 4 * isz; if (raw_n > SIZE_MAX) { VKRED_ONCE(100, "indexed quad draw of %u quads exceeds the host address range: skipped", nq); return; }
         uint8_t *raw = malloc((size_t)raw_n); if (!raw) { VKRED_ONCE(101, "indexed quad draw of %u quads could not allocate its CPU index snapshot: skipped", nq); return; }
@@ -509,7 +843,8 @@ static void dispatch(const p_dispatch *d) {
     uint64_t ck[3] = {cs->key, g_num_um, g_num_im};
     pthread_mutex_lock(&g_cpipe_mu); VkPipeline p = nvn_hm_get(&g_cpipes, ck); pthread_mutex_unlock(&g_cpipe_mu);
     if (!p) {
-        uint64_t tb = g_prof_on ? tick() : 0; p = compute_build(cs, ck[1], ck[2]); if (g_prof_on) g_prof_ns[7] += tick() - tb;
+        uint64_t tb = g_prof_on ? tick() : 0; p = compute_build(cs, ck[1], ck[2]);
+        if (g_prof_on) { uint64_t dt = tick() - tb; g_prof_ns[7] += dt; static int n; if (n++ < 300) VKLOG("compute pipeline built here in %.1f ms: shader %016llx, integer-texel views %#llx/%#llx", dt / 1e6, (unsigned long long)ck[0], (unsigned long long)ck[1], (unsigned long long)ck[2]); }
         pthread_mutex_lock(&g_cpipe_mu); VkPipeline had = nvn_hm_get(&g_cpipes, ck);
         if (had) { if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL); p = had; } else nvn_hm_put(&g_cpipes, ck, p);   // (compute_warm made it meanwhile)
         pthread_mutex_unlock(&g_cpipe_mu);
