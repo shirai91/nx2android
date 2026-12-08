@@ -1,0 +1,21 @@
+# Moving Out on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2018.4.21f1 IL2CPP with FMOD on SDK 9.4.1, update 1.0.6 (v393216, v1.3.4833.60 in game), with both DLC (Movers in Paradise, The Employees of the Month Pack); 18,636 shaders, all translated.
+# Core change for this game: the audio render thread signals the renderer's event itself under DM_AUDREN_EVENT_DIRECT (hle_audren.c render_main). Each movie (the Team17 logo,
+# the training video) opens its own renderer, and the game destroys that renderer's event before it closes it. Skipping the training video with A in handheld aborted in
+# SignalSystemEvent from the host's render (2 of 2 tries: sdk+0xcc22c from ExecuteAudioRendererRendering); with the event check on and the host's own signal, 0 of 2.
+# Profile change: DM_AUDREN_EVENT_DIRECT=1 (below), as Refunct: SDK 9.4.1 keeps the event at the renderer handle's second word.
+# On the Y700 (2026-12-09, system Qualcomm driver), driven with DM_CTL: boot, the Team17 logo, the title, a new game in slot 1, the DLC notices, coworker select, the
+# training video, the first tutorial level (walk, pick up, the hints), Continue and Load Game after a restart, docked and handheld. 60 fps: a 6-minute play soak at frame
+# work p50 6.0 ms, 0 frames late on screen in play, no audio underrun in play, no red log line except DM_CTL's own "none" key. 60 frames while walking: luma 124-128, largest
+# step 0.22, no flicker, no black frame. Black areas seen and judged normal: the bars at the sides of the 4:3 training video (part of the video) and letterbox bars (16:9 game).
+# Open bug: a movie never ends by itself. The Team17 logo and the training video stop on their last frame until A is pressed (A skips them, as on the Switch). With DM_MOVIE_TRACE
+# the video decoder hands out its end-of-stream output (flags 0x4, time 3.003 s) but the player never fetches the last picture; the AAC track's last two packets (3.008 s and
+# 3.029 s) never come out of MediaCodec and its end-of-stream output has time 0. Draining MediaCodec at end of stream and giving that output the last time did not end the movie.
+# Not checked: a full level with a score, the later levels, the DLC levels, local co-op.
+status	playable
+tested	v393216 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.movingout
+orientation	landscape
+readme_image	docs/images/moving-out.jpg
+readme_tag	v0.5.1
+env	DM_AUDREN_EVENT_DIRECT=1

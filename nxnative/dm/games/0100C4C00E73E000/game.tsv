@@ -1,0 +1,35 @@
+# Moving Out: Unity 2018.4.21f1 IL2CPP with FMOD on SDK 9.4.1, update 1.0.6 (v393216, shown in game as v1.3.4833.60).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the survey's memory keys held on Android (boot, play, saves, a reload), unchanged.
+
+# ---- Identity ----
+title_id	0100C4C00E73E000
+program_id	0100C4C00E73E000
+
+# ---- App ----
+name	Moving Out
+ipa	MovingOut.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v393216	1.0.6	main=cb3172ed0c3bc646bfdf0451cba8a178	subsdk0=fbb0b46fb4fdbf4be47b76f2285f53ed	sdk=290c9a04234847a176aa1c375c16af99
+package	v393216
+shader_versions	v393216
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/Switch/audio_music_e46dfad91d290d876a47a563915d7e68.abundle
+zip_store	.abundle:.dat:.mp4:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Moving Out shaders (18,560 from the asset bundles in StreamingAssets, the Movers in Paradise DLC and Data/Resources, Unity 2018.4)
