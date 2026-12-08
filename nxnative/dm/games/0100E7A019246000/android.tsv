@@ -1,0 +1,14 @@
+# Library of Ruina on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2021.3.19f1 IL2CPP on SDK 15.3.2, update 1.03 (v262144); 16,754 shaders from Data/ and the Addressables bundles, all translated.
+# On the Y700 (2026-12-09, system Qualcomm driver), driven with DM_CTL: the boot, the auto-save notice and the 108 s opening movie (H.264 1080p + AAC through movie::Decoder)
+# play at 60 fps with no red log line; the movie's picture and sound are correct, with no black or flashing area.
+# Open bug, so the status is boots: the game stays on the movie's last picture (the title logo) for good and never shows the title menu. The movie cannot be skipped
+# (A, B, Plus and a held A do nothing). Trace (DM_MOVIE_TRACE=1): Unity's player sends its last packets (video 107.84 s, audio 107.86 s) and then takes one more input index
+# on each decoder without sending an end-of-stream packet. The host's tail (hle_movie.c md_tail) hands out the pictures and PCM MediaCodec still held (5 pictures and 2 PCM
+# outputs, the last at 107.84 s), but the player never fetches the last picture for display and never stops the decoders. Moving Out (Unity, 0100C4C00E73E000) shows
+# the same end-of-movie wait. Next step: find what the player waits for at the end (the clip's frame count from the VideoClip asset in the Addressables bundle, the audio
+# clock, or a read past the movie's data). DM_FSLOG=<file> aborted this game at 9.7 s (nn::diag abort, sdk+0x12ff04), 2 runs of 2; without it the boot is normal.
+status	boots
+tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.libraryofruina
+orientation	landscape
