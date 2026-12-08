@@ -1,0 +1,38 @@
+# Kingdom: New Lands: Unity 2017.1.2p1 IL2CPP on SDK 3.5.2, update 1.3.1b (v262144).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the memory keys are the survey's except the stack region (below), and held on Android (boot, play, autosaves, a reload).
+
+# ---- Identity ----
+title_id	0100BD9004AB6000
+program_id	0100BD9004AB6000
+
+# ---- App ----
+name	Kingdom: New Lands
+ipa	KingdomNewLands.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	1.3.1b	main=a57d87a5068d5c43b1738eb5521df380	subsdk0=3db21e02d97a3ffaaae2ee0053a1bfb0	sdk=2c478941dc5a7fb745c31b92bc1f7ddf
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.resource
+zip_store	.assets:.dat:.png:.resource:.ress:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x170000000
+mem_alias	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: loading a save creates a burst of threads with 8 MB stacks (16 mapped, ~150 MB with the 26 smaller ones),
+# and nn::os::CreateThread places each alias stack at a random address in the region (AddressSpaceAllocator::AllocateSpace, 512 tries); with the 256 MB default the
+# 17th found no gap and aborted (CreateAliasStackUnsafe, sdk+0x8a648, called from Unity's thread start at main+0xb6ff58), at every start after the first autosave. The reserve grows by the same 1.75 GB
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Kingdom: New Lands shaders (376 from Data/*.assets and Data/Resources, Unity 2017.1 without type trees)
