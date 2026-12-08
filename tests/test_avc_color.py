@@ -110,7 +110,7 @@ class AvcColor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = (ROOT / 'nxnative/dm/android/movie_avc.c').read_text(encoding='utf-8')
-        state = source[source.index('#define QMAX'):source.index('mavc *mavc_new(')]
+        state = source[source.index('#define QMAX'):source.index('static int movie_reset_state(')]
         parameters = source[source.index('static void keep_ps('):source.index('static void set_csd(')]
         queue = source[source.index('static void read_format('):source.index('// collect the pictures')]
         output = source[source.index('static void nv12_rgba('):]

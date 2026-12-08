@@ -1137,6 +1137,7 @@ class Port:
         def input_key():
             return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py')] + nsp.tool_files(NXNATIVE)),
                                    ('files', nsp.profile_files(self.g)), xkey, product_cache.inventory(Path(xlate).parent),
+                                   next((v.split('=', 1)[1] for v in reversed(self.ap.env) if v.startswith('DM_SHADER_CBUF_BOUNDS=')), '0'),
                                    ('files', sorted(cap.glob('*.bin'))))
         key = input_key()
         published_report = Path(str(self.dmsv) + '.report.json')

@@ -330,9 +330,30 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         else if (!kind && l < 16 && iff && ((stg[0]->local[1] | stg[0]->local[2]) >> l & 1)) vi_flip |= 1ull << (l + 48);   // float fetch, bitcast to the int input
 
     }
+    // Two bits per colour location: 0 inactive, 1 float/normalized/scaled, 2 uint, 3 sint.
+    // Classify the actual Vulkan attachment, including format views, not the texture's base format (opt-in DM_VK_TYPED_COLOR_OUTPUT=1).
+    uint32_t colors = 0;
+    if (vk_typed_color_output() && fs) for (uint32_t a = 0; a < k->ncol && a < 8; a++) {
+        uint32_t cls = 1;
+        switch ((VkFormat)k->cfmt[a]) {
+        case VK_FORMAT_UNDEFINED: cls = 0; break;
+        case VK_FORMAT_R8_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8B8_UINT: case VK_FORMAT_B8G8R8_UINT:
+        case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_B8G8R8A8_UINT: case VK_FORMAT_A8B8G8R8_UINT_PACK32:
+        case VK_FORMAT_R16_UINT: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16B16_UINT: case VK_FORMAT_R16G16B16A16_UINT:
+        case VK_FORMAT_R32_UINT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R32G32B32A32_UINT:
+        case VK_FORMAT_A2R10G10B10_UINT_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: cls = 2; break;
+        case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8_SINT: case VK_FORMAT_B8G8R8_SINT:
+        case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_B8G8R8A8_SINT: case VK_FORMAT_A8B8G8R8_SINT_PACK32:
+        case VK_FORMAT_R16_SINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16_SINT: case VK_FORMAT_R16G16B16A16_SINT:
+        case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R32G32B32_SINT: case VK_FORMAT_R32G32B32A32_SINT:
+        case VK_FORMAT_A2R10G10B10_SINT_PACK32: case VK_FORMAT_A2B10G10R10_SINT_PACK32: cls = 3; break;
+        default: break;
+        }
+        colors |= cls << (2 * a);
+    }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
-            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0);
+            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0, i == 1 ? colors : 0);
         if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
             static atomic_uchar noted_var; if (!atomic_exchange(&noted_var, 1))

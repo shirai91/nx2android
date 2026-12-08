@@ -149,12 +149,19 @@ static unsigned sps_color_flags(const uint8_t *nal, size_t n) {
     return b.bad || b.bit != b.end ? 0 : flags;
 }
 
+static int movie_reset_state(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("DM_MOVIE_RESET_STATE"); on = e && atoi(e) != 0; }
+    return on;
+}
 mavc *mavc_new(void) { mavc *a = calloc(1, sizeof *a); if (!a) die("movie: AVC decoder allocation failed"); a->last_in = INT64_MIN; return a; }
-static void close_codec(mavc *a) { if (a->mc) { AMediaCodec_stop(a->mc); AMediaCodec_delete(a->mc); a->mc = NULL; } a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0; }
+static void close_codec(mavc *a) { if (a->mc) { AMediaCodec_stop(a->mc); AMediaCodec_delete(a->mc); a->mc = NULL; } a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0; if (movie_reset_state()) a->synth = 0; }
 void mavc_drop(mavc *a) {
     for (int i = 0; i < a->nq; i++) free(a->q[i].nv12);
     a->nq = 0;
     if (a->mc) { AMediaCodec_flush(a->mc); a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0; }   // a seek: pictures in the codec belong to the old position
+    // As with the upstream decoder's history reset, timestamp remapping belongs only to the old position (opt-in DM_MOVIE_RESET_STATE=1).
+    if (movie_reset_state()) a->synth = 0;
 }
 void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->au); free(a); }
 int mavc_queued(const mavc *a) { return a->nq; }

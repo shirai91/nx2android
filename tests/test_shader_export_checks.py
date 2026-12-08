@@ -128,6 +128,7 @@ class ExportChecks(unittest.TestCase):
         env = dict(**numeric, collections=collections, cf=cf, os=os, json=json, struct=struct,
                    tempfile=tempfile, subprocess=subprocess, dmsv=dmsv, Path=Path, re=re, time=time,
                    shader_products=products, GAME=game, MAP=str(table), XLATE_DLL='translator.dll',
+                   XLATE_ENV=dict(os.environ, DM_SHADER_CBUF_BOUNDS='0'),
                    a=SimpleNamespace(pkg=str(self.root/'pkg'), out=str(self.out), capture=None, keys='',
                                      jobs=self.jobs, dotnet='dotnet', zstd=self.zstd, report=str(self.report)),
                    STAGES={'vs': 0, 'cs': 5}, kinds_all=collections.Counter(),

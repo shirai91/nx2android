@@ -620,6 +620,9 @@ static void md_reset(mdec_t *d, int close) {
     if (close) md_job(d, MDJ_CLOSE);
     if (d->avc) mavc_drop(d->avc);   // H.264 pictures waiting for their turn belong to the old position
     if (d->aac) { AudioConverterDispose(d->aac); d->aac = NULL; }   // so does the PCM of AAC packets still in the decoder (reopened at the next packet)
+    // Opt-in DM_MOVIE_RESET_STATE=1 (profile, start-up; default 0): clear stale AAC packet state on reset.
+    static int reset_state = -1; if (reset_state < 0) { const char *e = getenv("DM_MOVIE_RESET_STATE"); reset_state = e && atoi(e) != 0; }
+    if (reset_state) { d->aac_pkt = NULL; d->aac_pkt_n = 0; }
     d->aac_npts = 0;
     pthread_mutex_lock(&d->mu);
     // Every input goes back to the free list, as with MediaCodec, but one the client holds may still be sent: Big Brain Academy: Brain vs. Brain's event thread acquires inputs while its
@@ -812,8 +815,11 @@ int nvn_host_signal_sync(void *nvnsync);
 static int md_out_tex(mdec_t *d, int i, void *buf) {
     // SDK 4's Buffer has no sync object (Dark Souls Remastered's subsdk0 exports no GetNvnSync): the game reads the texture once GetOutputBuffer returns, which the CPU write already satisfies
     static int sync_looked; if (!sync_looked) { G.nvn_sync = guest_sym("_ZNK5movie6Buffer10GetNvnSyncEv"); sync_looked = 1; }
+    // In native-texture mode, G.data(buf) is an opaque texture object, and MK11 reports byte capacity 0.
+    // Opt-in DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP=1 (profile, start-up; default 0) allows cap == 0 while still rejecting !p and cap 1..7; the texture is checked by nvn_host_write_texture below.
+    static int zero_cap = -1; if (zero_cap < 0) { const char *e = getenv("DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP"); zero_cap = e && atoi(e) != 0; }
     uint8_t *p = G.data(buf); size_t cap = G.cap(buf);
-    if (!p || cap < 8) { LOG("[RED] movie: client buffer in native-texture mode is %zu bytes, needs 8 (a texture object)", cap); return 0x100b; }
+    if (!p || (cap < 8 && !(zero_cap && cap == 0))) { LOG("[RED] movie: client buffer in native-texture mode is %zu bytes, needs 8 (a texture object)", cap); return 0x100b; }
     void *tex = p; int tw = 0, th = 0, f = nvn_host_write_texture(tex, NULL, 0, 0, 0, &tw, &th);
     if (f < 0) { LOG("[RED] movie: buffer data %p in native-texture mode is not a texture object", tex); return 0x100b; }
     if (f != 0x25 && f != 0x38 && f != 0x6d && f != 0x37 && !d->red_img++) LOG("[RED] movie: client texture format %#x is not RGBA8 / RGBX8 (sRGB included), writing in RGBA byte order", f);   // Metroid Dread: RGBX8_SRGB

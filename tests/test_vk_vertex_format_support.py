@@ -45,11 +45,12 @@ static vkshader_t *vk_shader_gs_topo(vkshader_t *s, VkPrimitiveTopology t) { (vo
 static int vk_shader_gs_split_ready(vkshader_t *s) { (void)s; return 1; }
 static uint64_t last_vi;
 static int no_variant;   /* the vertex variant could not be made: vk_shader_module hands back the original module */
-static VkShaderModule vk_shader_module(vkshader_t *s, uint64_t a, uint64_t b, uint32_t c, int d, uint64_t e) {
-    (void)s; (void)a; (void)b; (void)c; (void)d; if (s && s == stage_vs) last_vi = e;
+static VkShaderModule vk_shader_module(vkshader_t *s, uint64_t a, uint64_t b, uint32_t c, int d, uint64_t e, uint32_t colors) {
+    (void)s; (void)a; (void)b; (void)c; (void)d; (void)colors; if (s && s == stage_vs) last_vi = e;
     if (no_variant && s && e) return s->mod;
     return (VkShaderModule)(uintptr_t)12;
 }
+static int vk_typed_color_output(void) { return 0; }
 static const void *vk_sg_pin(VkShaderStageFlagBits stage, const uint32_t *local) {
     (void)stage; (void)local; return NULL;
 }
