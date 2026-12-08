@@ -37,8 +37,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Google Pixel 10 Pro | PowerVR D-Series DXT-48-1536 | system (1.662.3024) | 13.0.5 | `v0.5.0` | plays without a crash from a new save: the opening movie, every DLC fighter unlocked, the Challenges board, rulesets, 1-on-1 battles against the CPU, including 12-minute ones |
-| Google Pixel 11 Pro | PowerVR | system | 13.0.5 | `v0.5.0` | plays without a crash: How to Play, 1-on-1 battles against the CPU on six stages, saved replays |
-
 ## Options
 
 - Needs your console's firmware for its fonts (`--firmware`, with keys new enough to decrypt it): without them the game crashes at start.
@@ -47,4 +45,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - The phone warms up in long battles: after 35 minutes of play while charging, the skin reached 39.3 °C and the thermal status 1 (light), without a drop in the frame rate.
+- Tested on PowerVR only: Adreno and Mali GPUs are not tested, with the profile's `DM_VK_CB_DRAWS=32` or at all.
 - Four players with items, touch in the menus and changing the game's language are not tested yet.

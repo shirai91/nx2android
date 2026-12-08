@@ -5,8 +5,7 @@
 # sysdata: the console's shared fonts. With the phone's Roboto the game crashed at start at main+0x7caa0 looking up U+25A1, a glyph Roboto lacks.
 # Tested 2026-12-07 on a Pixel 10 Pro (PowerVR D-Series DXT-48-1536, driver 1.662.3024, Android 17), from a new save: the opening movie, every DLC fighter
 # unlocked, the Challenges board, a ruleset edited (its name typed on the keyboard), stage and fighter select, and 1-on-1 battles against the CPU on Duck Hunt
-# and Green Greens (12-minute battles, CPU level 9); no crash. Earlier, on a Pixel 11 Pro (2026-11-29): How to Play, battles on six more stages and saved
-# replays. One RED line: a cube view refused (a 16x16 image with one layer, cflags 0x8).
+# and Green Greens (12-minute battles, CPU level 9); no crash. One RED line: a cube view refused (a 16x16 image with one layer, cflags 0x8).
 # DM_FPS_PIN=60: the frame-rate governor stepped down to 40 fps in battles and did not climb back, and the game, which steps once per frame, ran at two thirds of
 # its speed.
 # DM_VK_CB_DRAWS=32: the GPU starts on the frame sooner and runs at a higher clock. Switched live every minute in a Green Greens battle on the Pixel 10 Pro:
