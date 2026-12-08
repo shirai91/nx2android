@@ -1,0 +1,35 @@
+# Kingdom Two Crowns: Unity 6000.0.66f2 IL2CPP with FMOD on SDK 21.4.11, update 2.4.3 (v2359296).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the survey's memory keys held on Android (boot, play, saves, a reload), unchanged.
+
+# ---- Identity ----
+title_id	01005EF003FF2000
+program_id	01005EF003FF2000
+
+# ---- App ----
+name	Kingdom Two Crowns
+ipa	KingdomTwoCrowns.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v2359296	2.4.3	main=25ebb33c64652d39e25265142ffb9260	subsdk0=ad9ab2f4d3a3f5beff99d002777afa57	sdk=f1dac4718472539c213a4892547608a5
+package	v2359296
+shader_versions	v2359296
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.resource
+zip_store	.assets:.at9:.dat:.png:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Kingdom Two Crowns shaders (1,248 from Data/*.assets and Data/Resources, Unity 6000.0)
