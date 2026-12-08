@@ -72,6 +72,7 @@ VkBufferView vk_dummy_tbuf(int storage) { abort(); }
 VkImageView vk_dummy_view(int a, int b, int c, int d, int e) { abort(); }
 void vk_end_pass(void) { S.pass_open = 0; }
 int vk_sub_open(void) { return 1; }
+void vk_tbuf_land(VkCommandBuffer cb) { (void)cb; }   // gfx_vk_core.c (#707): no buffer textures read from a copy here
 VkCommandBuffer vk_cmd(void) { return (VkCommandBuffer)2; }
 static void wait_fence(uint64_t fence);
 void img_sub_free_(void *p) { abort(); }
