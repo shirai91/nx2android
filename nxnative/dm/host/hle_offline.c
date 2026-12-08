@@ -88,6 +88,14 @@ HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStat
     if (out && ids) for (int i = 0; i < count; i++) { uint64_t *e = out + 3 * i; e[0] = ids[i]; e[1] = 0; e[2] = 0; }
     return RES_OK;
 }
+// The overload without a user, which returns how many entries it wrote instead of a Result. PICROSS S4 to S9 (SDK 13.3.2, Unity 2019.4) ask it at boot about the earlier
+// PICROSS S titles (a bonus for their saves) and crashed the same way: SIGSEGV reading address 0 at QueryApplicationPlayStatistics+0xb4 (sdk+0x387124 on S4 1.4.2).
+HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsEPKNS_13ApplicationIdEi", "play statistics of other games, no user: never played (no play log on the host)",
+          int, h_pdm_QueryStatsAny, uint64_t *out, const uint64_t *ids, int count) {
+    int n = 0;
+    if (out && ids) for (; n < count; n++) { uint64_t *e = out + 3 * n; e[0] = ids[n]; e[1] = 0; e[2] = 0; }
+    return n;
+}
 
 // ---------- web: web page applet (online lobby). Unavailable ----------
 HLE_FORCE("_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE", "online lobby web applet (cut)", Result, h_web_Lobby, void *rv, const void *arg) { (void)rv; (void)arg; LOG("web::ShowLobbyPage (cut)"); return RES_FAIL; }
