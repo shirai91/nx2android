@@ -1,0 +1,24 @@
+# Super Smash Bros. Ultimate on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Bandai Namco / Sora's engine on SDK 8.2.1 with NVN, update 13.0.5 (v2031616) with the DLC. What it needed from the core: the capture services, the DLC list past
+# 64 entries and the LCD backlight calls (hle_sf.c, hle_misc.c, hle_oe.c, #705), and on PowerVR the viewport-index fix (#704): the final blit's vertex shader writes
+# gl_ViewportIndex, which PowerVR cannot output, and the whole picture was black.
+# sysdata: the console's shared fonts. With the phone's Roboto the game crashed at start at main+0x7caa0 looking up U+25A1, a glyph Roboto lacks.
+# Tested 2026-12-07 on a Pixel 10 Pro (PowerVR D-Series DXT-48-1536, driver 1.662.3024, Android 17), from a new save: the opening movie, every DLC fighter
+# unlocked, the Challenges board, a ruleset edited (its name typed on the keyboard), stage and fighter select, and 1-on-1 battles against the CPU on Duck Hunt
+# and Green Greens (12-minute battles, CPU level 9); no crash. One RED line: a cube view refused (a 16x16 image with one layer, cflags 0x8).
+# DM_FPS_PIN=60: the frame-rate governor stepped down to 40 fps in battles and did not climb back, and the game, which steps once per frame, ran at two thirds of
+# its speed.
+# DM_VK_CB_DRAWS=32: the GPU starts on the frame sooner and runs at a higher clock. Switched live every minute in a Green Greens battle on the Pixel 10 Pro:
+# 642 of 13,200 frames late on screen at 128 (4.9%, GPU 880 MHz), 35 of 14,678 at 32 (0.2%, GPU 980 MHz). Tuned on PowerVR only: Adreno is not tested with it.
+# Heat: 10 minutes of battle at 32 after 25 minutes of play, phone charging: 44 of 35,686 frames late, even across the run; the skin warmed from 37.8 to 39.3 °C
+# and the thermal status reached 1 (light) at minute 7, without a drop in the GPU clock or the frame rate.
+# Open: four players with items and changing the language (the game relaunches itself) are not tried; taps sent by the test tool did nothing in the menus.
+status	playable
+tested	v2031616 Google Pixel 10 Pro (PowerVR D-Series DXT-48-1536, Android 17)
+package	org.nx2a.smash
+orientation	landscape
+sysdata	0100000000000811 0100000000000810
+env	DM_FPS_PIN=60
+env	DM_VK_CB_DRAWS=32
+readme_image	docs/images/super-smash-bros-ultimate.jpg
+readme_tag	v0.5.0
