@@ -1,0 +1,35 @@
+# Terminator 2D: NO FATE: Unity 6000.0.60f1 IL2CPP with FMOD on SDK 20.5.19, update 1.0.4 (v262144).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the survey's memory keys held on Android (boot, play, saves, a reload), unchanged.
+
+# ---- Identity ----
+title_id	0100B51020B68000
+program_id	0100B51020B68000
+
+# ---- App ----
+name	Terminator 2D: NO FATE
+ipa	Terminator2dNoFate.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	1.0.4	main=79ad26c49682eb1330e75d71d2670737	subsdk0=b1b31ebc17b9417164a4f5fea049367e	sdk=8bfebccd6f5c1392597b364b9ab22a8d
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.resource
+zip_store	.dat:.resource:.unity3d:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Terminator 2D: NO FATE shaders (530 from Data/Resources and Data, Unity 6000.0)
