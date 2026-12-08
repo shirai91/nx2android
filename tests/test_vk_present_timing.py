@@ -331,6 +331,80 @@ int main(void) {
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_present_cadence_recovers_from_gpu_timestamp_spike(self):
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the pacing check')
+        src = SOURCE.read_text(encoding='utf-8')
+        harness = r'''
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define VKLOG(...) do { if (0) fprintf(stderr, __VA_ARGS__); } while (0)
+#define VK_SUCCESS 0
+typedef struct { uint64_t refreshDuration; } VkRefreshCycleDurationGOOGLE;
+typedef struct {
+    uint32_t presentID;
+    uint64_t desiredPresentTime, actualPresentTime, earliestPresentTime, presentMargin;
+} VkPastPresentationTimingGOOGLE;
+static struct { int has_dtiming, dev; } V = {1, 0};
+static int g_swap = 1;
+static uint32_t g_nsimg = 4, g_pace_id;
+static uint64_t g_refresh_ns, g_pace_target, g_pace_ideal, g_pace_anchor, g_pace_n, g_pace_resync, g_pace_slip;
+static int g_pace_on = 1;
+static uint64_t now = 10000000000ull;
+static double gpu_ms;
+static uint64_t mono_ns(void) { return now; }
+double vk_gpu_ms_recent(void) { return gpu_ms; }
+static int vkGetRefreshCycleDurationGOOGLE(int dev, int swap, VkRefreshCycleDurationGOOGLE *cycle) {
+    (void)dev; (void)swap; cycle->refreshDuration = g_refresh_ns; return VK_SUCCESS;
+}
+static int vkGetPastPresentationTimingGOOGLE(int dev, int swap, uint32_t *count, VkPastPresentationTimingGOOGLE *frames) {
+    (void)dev; (void)swap; (void)frames; *count = 0; return VK_SUCCESS;
+}
+static void present_time_record(uint32_t id, uint64_t ns) { (void)id; (void)ns; }
+''' + csrc.function(src, 'static uint64_t pace_snap(') + csrc.function(src, 'static uint64_t pace_desired(') + r'''
+int main(void) {
+    const uint64_t refreshes[] = {16666667, 8333333};
+    for (unsigned i = 0; i < sizeof refreshes / sizeof refreshes[0]; ++i) {
+        uint64_t refresh = g_refresh_ns = refreshes[i];
+        g_pace_anchor = now;
+        g_pace_target = 0;
+        gpu_ms = 12;
+        uint64_t ordinary = pace_desired(1.0 / 30, 0, 0);
+        assert(ordinary == pace_snap(now + 15000000 + refresh + refresh / 2) - refresh / 2);
+
+        // FSR4's first context load once put a 5.3 s sample in the GPU timing.
+        gpu_ms = 5325;
+        now += 33333333;
+        uint64_t spike = pace_desired(1.0 / 30, 0, 0);
+        assert(spike > now && spike <= now + (g_nsimg + 2) * refresh);
+
+        // Recover even if a stale target was already far ahead of the display.
+        gpu_ms = 12;
+        g_pace_target = g_pace_ideal = now + 5300000000ull;
+        uint64_t half = refresh * (i + 1);
+        double step = half / 1e9;
+        uint64_t midpoint = pace_desired(step, 1, 0);
+        uint64_t original = pace_desired(step, 0, 1);
+        assert(midpoint > now && midpoint <= now + 3 * refresh);
+        assert(original == midpoint + half);
+        now += 2 * half;
+        assert(pace_desired(step, 1, 0) == original + half);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='nx2a_present_pacing_') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            result = subprocess.run([cc, '-std=c11', str(c), '-lm', '-o', str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_swapchain_recreated_on_window_resize(self):
         cc = shutil.which('cc') or shutil.which('clang')
         if not cc:

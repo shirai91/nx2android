@@ -1264,23 +1264,25 @@ static uint64_t pace_desired(double period, int generated, int after_midpoint) {
     if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, g_pace_on ? "" : "; off (DM_VK_PACE=0)");
     if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_pace_target = 0; return 0; }
-    // The earliest vsync this frame can make: its GPU work (submitted just before), the blit, then the latch a vsync before it is shown. When the cadence's next vsync is
-    // earlier, the cadence restarts half a vsync further out than that, so the next frames have room for the jitter: restarting at the earliest itself made 31 long frames
-    // in 4,200 (5 shown late), and going on until the target was under a vsync away made 54 in 3,600 go out late
-    double vk_gpu_ms_recent(void); double g = vk_gpu_ms_recent(); uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
+    // Allow for the submitted GPU work, the blit and the compositor latch. GPU timestamps can span a CPU stall between submissions (e.g. model loading).
+    // Keep targets within the FIFO's image budget plus one refresh for the compositor. An outlier may otherwise leave the entire cadence seconds ahead.
+    double vk_gpu_ms_recent(void); double gpu = fmax(vk_gpu_ms_recent(), 4) * 1e6 + 3000000;
+    uint64_t max_lead = (g_nsimg + 1) * g_refresh_ns;
     // The cadence advances unsnapped (g_pace_ideal) and only the frame's vsync is snapped: snapping each target and adding the period to it lost the fraction,
     // so a period that is not a whole number of vsyncs always rounded up (40 fps on a 60 Hz panel: 25 ms came out as 2 vsyncs every frame, 30 fps, on a Retroid Pocket 5)
     uint64_t now = mono_ns(), t = 0;
     if (g_pace_target) { g_pace_ideal += (uint64_t)(period * 1e9); t = pace_snap(g_pace_ideal - g_refresh_ns / 2); }
     // A pair can occupy two FIFO slots. Schedule it with at most two refreshes
     // of lead. The second frame follows the first without reserving GPU time again.
-    uint64_t lead = gpu + g_refresh_ns;
+    uint64_t lead = (uint64_t)fmin(gpu + g_refresh_ns, max_lead);
     if (generated && lead > 2 * g_refresh_ns) lead = 2 * g_refresh_ns;
     if (after_midpoint) lead = 0;
-    if (t < now + lead) {
+    // A resync adds half a refresh of slack and rounds up to a vsync. Preserve a pair's second slot when its midpoint is already queued.
+    int too_far_ahead = !after_midpoint && t > now + max_lead + g_refresh_ns * 3 / 2;
+    if (t < now + lead || too_far_ahead) {
         if (g_pace_target) {
             g_pace_resync++;
-            if (plog) VKLOG("[perf] pace log: resync, predicted %.2f ms short (GPU estimate %.2f ms)", ((double)(now + lead) - (double)t) / 1e6, gpu / 1e6);
+            if (plog) VKLOG("[perf] pace log: resync, target %.2f ms from minimum lead (GPU estimate %.2f ms)", ((double)t - (double)(now + lead)) / 1e6, gpu / 1e6);
         }
         t = pace_snap(now + lead + g_refresh_ns / 2);
         g_pace_ideal = t;
