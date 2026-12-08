@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **playable** |
+| Status | **experimental** |
 | Title ID | `01007EF00011E000` |
 | Tested with nx2android | `v0.4.0` |
 | Tested build and device | v1114112 Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy, Adreno 830); Turnip 26.2.3 |
@@ -39,7 +39,6 @@ The game runs at 30 fps on Switch.
 
 - Samsung Galaxy S25 Ultra: 60 fps in the open world and shrines. The busiest villages and heaviest spots drop to 30 fps once the phone warms up, and hold 60 while it is cool.
 - AYN Odin 3: 60 fps at 1920x1080, at 61-69 °C. Its fan keeps it at 60 longer than a phone.
-- Snapdragon 7s Gen 3 (Adreno 810): 20-26 fps in the open world, 60 in the menus. The GPU takes 33-34 ms a frame, just over the 33.3 ms that 30 fps allows.
 
 ## Tested devices
 
@@ -47,10 +46,9 @@ The game runs at 30 fps on Switch.
 |---|---|---|---|---|---|
 | Samsung Galaxy S25 Ultra (Snapdragon 8 Elite for Galaxy) | Adreno 830 | Turnip 26.2.3 (Stable Turnip v2) | 1.9.0 (v1114112) | `v0.4.0`, main after it | plays: 60 fps, 30 in the busiest villages once warm |
 | AYN Odin 3 (Snapdragon 8 Elite), run by Marde92 | Adreno 830 | Turnip 26.2.3 | 1.9.0 (v1114112) | [`2695e0a`](https://github.com/StepwiseCord804/nx2android/commit/2695e0a66b8d668bc40684d5d68f3fc2249229c7) (V13) | plays: 60 fps at 61-69 °C on the FPS counter ([report](https://github.com/shirai91/nx2android/issues/377#issuecomment-7330264031)) |
-| Snapdragon 7s Gen 3 device (model not given), run by AndreoBotelho | Adreno 810 | Turnip (Drnas-Turnip A810 S Ultimate v1.0, Mesa 26.3.0-devel) | 1.9.0 (v1114112) | [`2695e0a`](https://github.com/StepwiseCord804/nx2android/commit/2695e0a66b8d668bc40684d5d68f3fc2249229c7) (V13) | plays: 20-26 fps in the open world ([report](https://github.com/shirai91/nx2android/issues/377#issuecomment-7206587969), [log](https://github.com/user-attachments/files/35495655/log-v13-non-odin-adreno810.txt)) |
 
-Tested on three devices: the Galaxy S25 Ultra and the AYN Odin 3 (both Adreno 830, Turnip 26.2.3), and a Snapdragon 7s Gen 3 device (Adreno 810, Drnas-Turnip).
-The S25 Ultra was tested on the Great Plateau, in shrines, villages and teleports; the Odin 3 for 14 minutes; the Snapdragon 7s Gen 3 device in the open world.
+Tested on two devices: the Galaxy S25 Ultra and the AYN Odin 3 (both Adreno 830, Turnip 26.2.3).
+The S25 Ultra was tested on the Great Plateau, in shrines, villages and teleports; the Odin 3 for 14 minutes.
 V13 is shirai91/nx2android main at `f451c14` with #655 and #656. The Odin 3's results: [a V12 run](https://github.com/shirai91/nx2android/issues/377#issuecomment-7141100449) (`57e9171`, [log](https://github.com/user-attachments/files/35362964/botw-log.txt)) held 60 fps at 60-70 °C, dropping to 30 now and then; [a 14-minute V13 run](https://github.com/shirai91/nx2android/issues/377#issuecomment-7300398692) ([log](https://github.com/user-attachments/files/35654396/Odin3_log.txt)) switched between 60 and 30 in its heaviest spot and ran hot; [a V13 retest](https://github.com/shirai91/nx2android/issues/377#issuecomment-7330264031) in the same spot held 60 fps at 61-69 °C on the FPS counter, with a whole-screen flicker every few seconds that stopped after the app went to the background and has not come back.
 
 ## Options
