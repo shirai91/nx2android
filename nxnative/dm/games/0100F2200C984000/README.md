@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `0100F2200C984000` |
 | Tested with nx2android | `v0.4.0` |
 | Tested build and device | v1703936 RedMagic 11 Pro NX809J (Adreno 840; Turnip Gen8 V39 patched, Mesa 27.0.0-devel git-2648b2059f) |

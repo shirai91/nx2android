@@ -9,7 +9,7 @@
 # - DM_VK_GRAPHICS_STORAGE_WRITE=1: disable descriptor memoization and mark storage buffers GPU-written for writable graphics shaders.
 # - DM_VK_TYPED_COLOR_OUTPUT=1: build typed colour-output fragment shader variants matching attachment format classes.
 # - DM_VK_UBO_SAMPLER_MERGE=1: OR the separate UBO sampler word into single-element RS_UBO bindless texture handles.
-status	experimental
+status	playable
 tested	v1703936 RedMagic 11 Pro NX809J (Adreno 840; Turnip Gen8 V39 patched, Mesa 27.0.0-devel git-2648b2059f)
 package	org.nx2a.mk11
 orientation	landscape
