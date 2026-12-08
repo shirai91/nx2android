@@ -1,0 +1,17 @@
+# Village in the Shade on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Nippon Ichi's own engine on SDK 20.5.15, update 1.3.0 (v65536); 1,112 shaders, all translated. Core change for this game: the shader split reads the engine's
+# NMPL_NVN entries in data/shader_1_00.dat (shader_split.py nmpl_shaders); without it the split found no shaders.
+# On the Y700 (2026-12-09), driven with DM_CTL: the system save, the first settings, the save slots, character creation, the mode choice, the intro in the village,
+# the forest with the movement tutorial, map changes, a restart that lists and loads the save, docked and handheld. 60 fps by itself (frame p50 16.67 ms, 0 dropped), no red log line.
+# Profile change: the Turnip driver (vulkan_driver). With the Qualcomm driver, walking across the forest map made a coarse checkerboard of 32-pixel squares cover much of the
+# picture and the tutorial panel for about a second, switching on and off from frame to frame (frame captures 2026-12-09: twice within 50 frames of walking, clean when standing).
+# The same walks on Turnip, 180 captured frames, were clean, so it is the Qualcomm driver's, not the game's own effect. Black areas seen and judged normal: the letterbox bars
+# (16:9 on 16:10), the cinematic bars of the intro and the evening shade of the village (the game's lighting, lit by its street lamps).
+# Not checked: a full day, farming, shops, the night chapters, the Qualcomm checkerboard's root cause.
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16; Mesa Turnip)
+package	org.nx2a.villageintheshade
+orientation	landscape
+vulkan_driver	turnip
+readme_image	docs/images/village-in-the-shade.jpg
+readme_tag	v0.5.1
