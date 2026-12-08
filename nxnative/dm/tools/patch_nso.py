@@ -553,7 +553,7 @@ def check_before_copy(insl, ctx, ld, idx):
         if w & {src} and not leaves_dispatch(q): return None
     else: return None
     return ctx[k - 2]
-def jump_offsets(insl, j, copy_first=False, far_base=False):
+def jump_offsets(insl, j, copy_first=False, far_base=False, back=16):
     """The br x18 is preceded by the offset-table form (Engage main+0x12eec94): cmp w18,#N; b.hi; ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB.
     The index may be another register, and the bounds check may be on a register copied into it: Link's Awakening's GLSLC (subsdk0+0x1be6e8) has
     sub w0,w18,#0xd1; cmp w0,#0x31; b.hi; ldrsw x18,[x17,x0,lsl #2], its movie module (subsdk1+0xae9a4) cmp w21,#7; b.hi; ...; mov w18,w21; ldrsw x18,[x4,x18,lsl #2].
@@ -562,8 +562,10 @@ def jump_offsets(insl, j, copy_first=False, far_base=False):
     For the table base xB, search back for the nearest writer: it must be add xB,xB,#lo, and the writer before it must be adrp xB. With far_base, a base that nothing writes in those
     256 instructions was set further back, and its writer chain is followed to the function's start (table_base far), every target an instruction of the function: ASTRAL CHAIN main+0x6db498
     and +0x6db70c load bases set 441 and 549 instructions before, x24 in the function's first block and x3 after it, which the loop around their dispatches keeps. A function-wide search
-    for the one adrp + add pair that fits (table_cands, as jump_adr_offsets does) finds two for x3 there, the other a table of its own further on. Returns all targets, or None if not recognized"""
-    ctx = insl[max(0, j - 16):j]
+    for the one adrp + add pair that fits (table_cands, as jump_adr_offsets does) finds two for x3 there, the other a table of its own further on.
+    back is how many instructions before the br are searched. A wider search (Mega Man 11 main+0x5e0410: the compiler put 18 constant moves between ldrsw x18,[x0,x18,lsl #2] and
+    the br, the cmp 23 back) is only the last attempt, and its form is then checked strictly (form_untouched). Returns all targets, or None if not recognized"""
+    ctx = insl[max(0, j - back):j]
     add = next((p for p in reversed(ctx) if p.mnemonic == 'add' and re.fullmatch(r'x18, x\d+, x\d+', p.op_str)), None)
     if not add: return None
     _, t, rb = add.op_str.split(', ')   # t = the loaded entry, rb = the table base
@@ -601,6 +603,7 @@ def jump_offsets(insl, j, copy_first=False, far_base=False):
             if cmp: break
     if not cmp and copy_first: cmp = check_before_copy(insl, ctx, ld, idx)
     if not cmp: return None
+    if back > 16 and not form_untouched(ctx, cmp, ld, add, idx, t, rb): return None
     n = int(cmp.op_str.split('#')[1], 0) + 1
     k = insl.index(ld); lo = page = None
     for p in reversed(insl[max(0, k - 256):k]):   # the writer chain of the table base
@@ -630,6 +633,20 @@ def jump_offsets(insl, j, copy_first=False, far_base=False):
     if page is None: return None
     tb = page + lo
     return [tb + struct.unpack_from('<i', IMG, tb + 4 * i)[0] for i in range(n)]
+def form_untouched(ctx, cmp, ld, add, idx, t, rb):
+    """For jump_offsets' wide search: the offset-table form holds only when nothing between its parts changes what they pass on. After the cmp the one branch is
+    its b.hi / b.hs; up to the load only the traced copies (idx) write an index register; up to the add nothing writes the entry t or the base rb; after it nothing writes x18"""
+    def wn(r): return 'w' + r[1:] if r[0] in 'wx' and r[1:].isdigit() else {'lr': 'w30', 'fp': 'w29'}.get(r, r)
+    def writes(p): return {wn(p.reg_name(r)) for r in p.regs_access()[1]}
+    a, b, c = ctx.index(cmp), ctx.index(ld), ctx.index(add)
+    if not b < c: return False
+    for i, p in enumerate(ctx[a + 1:], a + 1):
+        if p.mnemonic in ('b', 'bl', 'blr', 'br', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz') or p.mnemonic.startswith('b.') and not (i == a + 1 and p.mnemonic in ('b.hi', 'b.hs')): return False
+        w = writes(p)
+        if i < b and w & idx and not (p.mnemonic in ('mov', 'and') and {wn(p.reg_name(r)) for r in p.regs_access()[0]} & idx): return False
+        if b < i < c and w & {wn(t), wn(rb)}: return False
+        if i > c and 'w18' in w: return False
+    return True
 def table_base(insl, k, rb, far=False):
     """Address the table-base register rb holds at insl[k]: its writer chain before k must be add rb,rb,#lo after adrp rb (as in jump_offsets); None otherwise.
     The chain is searched 256 instructions back, or with far to the function's start, through no call when rb is caller-saved (capstone lists only x30 as a call's write; a call between
@@ -939,6 +956,8 @@ for pi, (fa, fb) in enumerate(funcs):
                 if not tgt and (far := jump_bytes_far(insl, j)): jumps[ins.address] = far; continue
                 if not tgt: tgt = jump_offsets(insl, j, copy_first=True, far_base=True)   # the index copied before the check (check_before_copy) or the base set far back, only where every other form failed
                 if not tgt and tail_call_proven(insl, j): tailcalls.add(ins.address); continue
+                if not tgt: tgt = jump_offsets(insl, j, back=32)   # the form spread over more than 16 instructions (Mega Man 11), checked strictly, after every other form
+                if not tgt: tgt = jump_offsets(insl, j, copy_first=True, far_base=True, back=32)
                 assert tgt, f'jump table {ins.address:x}'
                 tabjumps[ins.address] = tgt; continue
             jumps[ins.address] = (base, width)
