@@ -152,7 +152,14 @@ static void render_main(void *arg) {
             got = g_cq_n[h % CQ]; if (got) memcpy(b->ptr, g_cq[h % CQ], (size_t)got * 4);   // (copied before the slot is handed back)
             atomic_store(&g_cq_head, h + 1); popped = 1;
         } else {   // SDK: generate commands → CPU processing (output taken in the host takeover) → signal the game's renderer event
-            ev_check(); g_frame_n = 0; t_which = 1; exec(g_handle[0], g_handle[1]); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
+            // Layout 1: the render gets no event and the host signals it after, if it is still an event then. ExecuteAudioRendererRendering renders and then signals its
+            // second argument (none when NULL: sdk+0x1545f0 in Moving Out's SDK 9.4.1), and the render can wait on the renderer's update lock while an update waits for
+            // queue space (up to 50 ms, h_ars_Update). Moving Out destroys a movie renderer's event before it closes the renderer: skipping a movie with A in handheld
+            // destroyed it inside that wait, after ev_check, and SignalSystemEvent aborted (state not 1 or 2; 2 of 2 skips)
+            ev_check(); g_frame_n = 0; t_which = 1; void *ev1 = g_ev_layout == 1 ? g_handle[1] : NULL;
+            exec(g_handle[0], ev1 ? NULL : g_handle[1]); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
+            if (ev1) { uint8_t st = ((const uint8_t *)ev1)[0x28]; static void (*sig)(void *); if (!sig) sig = gsym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
+                       if ((st == 1 || st == 2) && sig) sig(ev1); }
         }
         pthread_mutex_unlock(&g_order_mu);
         if (g_second > 0) {   // the second renderer (DM_AUDREN_SECOND): one frame per block, mixed in
