@@ -5,6 +5,12 @@
 # with the 55 transformed modules; without them the Xiaomi compiler SIGSEGVs at ~10 s (issue #756). That device
 # evidence was produced on nx2android step3-shader-inline e6b7030 stacked on the unmerged dirty-page fix
 # 49a0dc3, before this revision's NDK spirv-opt resolution and the on/off key rename.
+# Needs the dirty-page fix of #762 (nvn_dirty.c): without it this game hits the sdk memcpy SEGV_ACCERR
+# fault shown in #762 (sdk+0x530e10, ~90 s on Xiaomi); with it the same build ran 255 s on Xiaomi and
+# 191.6 s on Vivo without a fault. A run of this head on main alone is untested.
+# The device runs set DM_VK_X_FENCES=1 and DM_NVN_UNFENCED_SIGNALLED=1 (production fix for the
+# timeline-semaphore stall); the Vivo run also had DM_VK_MEM_DIAG=1 (diagnostics only). The profile
+# sets no env rows: the final runs used zero-copy and no DM_VK_SPV_ALT override.
 status	experimental
 package	org.nx2a.t0100ed7012db2000
 orientation	landscape
