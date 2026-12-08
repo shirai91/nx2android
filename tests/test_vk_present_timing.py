@@ -43,7 +43,7 @@ static void present(int generated, int bottom_up) {
     vkimg_t image = {640, 400, 1, 1, 1, 1}, *im = &image;
     int cx = 32, cy = 40, cw = 400, ch = 200, dw = 800, dh = 400, dx = 0, dy = 0;
     VkOffset3D offsets[2] = {{cx, bottom_up ? cy + ch : cy, 0}, {cx+cw, bottom_up ? cy : cy+ch, 1}};
-    int capture = generated, cb = 0, k = 0, ticket = 1; double period = 1.0/30;
+    int capture = generated, cb = 0, k = 0, ticket = 1; double period = 1.0/30; uint64_t early_slot = 0;
 ''' + csrc.between(src, '    VkImage source = im->img;', '    double s = fmin(') + csrc.between(
             src, '    int sr = ', '    VkImageLayout lay;') + r'''
     assert(sr && selected == (generated ? 2 : 1));
@@ -112,7 +112,7 @@ static int dm_framegen_target(void) { return goal; }
 static void dm_perf_framegen_rate(int fps) { usable_rate = fps; }
 static int dm_game_held(void) { return held; }
 static int dm_menu_state(void) { return menu; }
-static int window_uncapped, window_mode_changes, retry_pending;
+static int window_uncapped, window_mode_changes, retry_pending, early_attempts, spare_slot;
 static int vk_lsfg_retry_pending(uint64_t now) { (void)now; return retry_pending; }
 static void dm_framegen_window_mode(int on) { window_uncapped = on; window_mode_changes++; }
 static int vk_lsfg_poll(uint64_t n) { (void)n; return 0; }
@@ -126,14 +126,19 @@ static void log_framegen_rate(uint64_t n, enum framegen_outcome outcome, uint64_
 }
 static enum present_result present_window(vkimg_t *im, const int c[4], double p, uint64_t t, int m) {
     (void)im; (void)c; (void)t;
-    if (m == PRESENT_REAL) real_period = p;
+    if (m == PRESENT_REAL || m == PRESENT_QUEUED_HISTORY) real_period = p;
     if ((m == PRESENT_CAPTURE || m == PRESENT_HISTORY) && fail_setup) {
         if (fail_setup == 2) available = 0;
         if (fail_setup == 3) retry_pending = 1;
         return PRESENT_SETUP_FAILED;
     }
+    if (m == PRESENT_EARLY) {
+        ++early_attempts;
+        assert(fabs(p - g_refresh_ns / 1e9) < 1e-12);
+        m = spare_slot ? PRESENT_CAPTURE : PRESENT_HISTORY;
+    }
     if (m == PRESENT_CAPTURE) { captures++; return PRESENT_GENERATED; }
-    if (m == PRESENT_HISTORY) histories++;
+    if (m == PRESENT_HISTORY || m == PRESENT_QUEUED_HISTORY) histories++;
     if (m == PRESENT_AFTER_MIDPOINT) followups++;
     return PRESENT_SUBMITTED;
 }
@@ -177,11 +182,19 @@ int main(void) {
     assert(last_outcome == FG_SETUP_FAILED);
     retry_pending = 0; run_frames(); assert(captures > 0 && captures == followups);
     int previous = captures;
-    int previous_forgets = forgets;
+    int previous_forgets = forgets, previous_histories = histories;
     present_game_frame(NULL, NULL, 1.0/30, 9, 1300000000ull, 1); assert(captures == previous);
-    assert(last_outcome == FG_QUEUED && forgets == previous_forgets + 1 && real_period == 0);
+    assert(last_outcome == FG_QUEUED && forgets == previous_forgets && histories == previous_histories + 1 && real_period == 0);
     present_game_frame(NULL, NULL, 1.0/30, 10, 1333333333ull, 0);
-    assert(captures == previous + 1);  // rebuild image history immediately after the queue drains
+    assert(captures == previous + 1 && last_outcome == FG_PAIR);  // first frame after the queue drains
+    for (int i = 1; i <= 3; ++i) {
+        present_game_frame(NULL, NULL, 1.0/30, 10+i, 1333333333ull + i*33333333ull, 1);
+        assert(last_outcome == FG_QUEUED && real_period == 0 && captures == previous + 1);
+        assert(histories == previous_histories + 1 + (i < 3 ? i : 2));
+    }
+    assert(forgets == previous_forgets + 1 && g_fg_cadence.stable == 0);
+    present_game_frame(NULL, NULL, 1.0/30, 14, 1466666665ull, 0);
+    assert(last_outcome == FG_WARMUP && captures == previous + 1);
     platform_refresh = 8333333; g_fg_cadence = (framegen_cadence){0}; captures = followups = 0;
     for (int i = 1; i <= 8; ++i) present_game_frame(NULL, NULL, 1.0/60, i, 2000000000ull + i * 16666667ull, 0);
     assert(captures > 0 && captures == followups);
@@ -192,6 +205,34 @@ int main(void) {
     for (int i = 1; i <= 8; ++i) present_game_frame(NULL, NULL, 1.0/60, i, 3000000000ull + i * 16666667ull, 0);
     assert(usable_rate == 0 && captures == 4 && captures == followups);
     assert(fabs(window_vote - 1.0/120) < 1e-9);  // no cap: 60 -> 120 when the display permits it
+    // An isolated early real frame seeds history; the next regular interval can pair.
+    int pairs_before = captures, history_before = histories, forgot_before = forgets;
+    uint64_t last_ready = g_fg_cadence.last_ns;
+    present_game_frame(NULL, NULL, 1.0/60, 9, last_ready + 4000000, 0);
+    assert(last_outcome == FG_BUNCHED && histories == history_before + 1 && forgets == forgot_before);
+    present_game_frame(NULL, NULL, 1.0/60, 10, last_ready + 33333334, 0);
+    assert(last_outcome == FG_PAIR && captures == pairs_before + 1 && followups == captures);
+    present_game_frame(NULL, NULL, 1.0/60, 11, last_ready + 37333334, 0);
+    present_game_frame(NULL, NULL, 1.0/60, 12, last_ready + 41333334, 0);
+    assert(last_outcome == FG_BUNCHED && g_fg_cadence.short_count == 2 && forgets == forgot_before);
+    present_game_frame(NULL, NULL, 1.0/60, 13, last_ready + 83333334, 0);
+    assert(last_outcome == FG_PAIR && captures == pairs_before + 2 && followups == captures);
+    // The producer still recognizes repeated bursts even after recovering an isolated midpoint.
+    goal = 0; g_pace_anchor = 1; g_refresh_ns = 11111111; spare_slot = 1;
+    for (int i = 1; i <= 8; ++i)
+        present_game_frame(NULL, NULL, 1.0/45, i, 4000000000ull + i * 22222222ull, 0);
+    last_ready = g_fg_cadence.last_ns; pairs_before = captures;
+    present_game_frame(NULL, NULL, 1.0/45, 9, last_ready + 4000000, 0);
+    assert(last_outcome == FG_PAIR && captures == pairs_before + 1 && captures == followups && early_attempts == 1);
+    present_game_frame(NULL, NULL, 1.0/45, 10, last_ready + 8000000, 0);
+    assert(last_outcome == FG_BUNCHED && g_fg_cadence.stable == 4 && early_attempts == 1);
+    present_game_frame(NULL, NULL, 1.0/45, 11, last_ready + 12000000, 0);
+    assert(last_outcome == FG_BUNCHED && g_fg_cadence.stable == 0 && early_attempts == 1);
+    // A lower selected limit on a faster display keeps the fractional-pair budget.
+    goal = 60; g_refresh_ns = 8333333; run_frames();
+    present_game_frame(NULL, NULL, 1.0/30, 9, g_fg_cadence.last_ns + 4000000, 0);
+    assert(last_outcome == FG_BUNCHED && early_attempts == 1);
+    g_pace_anchor = 0; goal = 0;
     // An uncapped 40 fps producer on a 60 Hz display gets twenty midpoints per
     // second, without publishing a 30 fps cap to the game's pacing thread.
     platform_refresh = 16666667; captures = followups = histories = 0;
@@ -252,7 +293,7 @@ int main(void) {
         budget.interval_ns = i % 2 ? 33800000 : 32800000;
         pairs += framegen_pair_budget(&budget, 60);
     }
-    assert(pairs == 98);  // 50 full pairs plus floor(50 * 0.968) fractional pairs
+    assert(pairs == 99);  // 3.33 seconds at 60 Hz fit 100 real frames and 99 midpoints
     framegen_cadence cadence = {0};
     uint64_t now = 1000000000;
     for (int i = 0; i < 4; ++i, now += 50000000)
@@ -288,6 +329,28 @@ int main(void) {
     }
     now += 50000000;
     assert(framegen_step(&cadence, now, refresh) > 0);
+    // Two short intervals and their recovery span three native periods.
+    // The second still qualifies against the original 22.2 ms estimate. The first normal frame pairs.
+    for (int rate = 30; rate <= 60; rate += 15) {
+        const uint64_t r = 1000000000ull / (2 * rate), per = 2 * r, start = now;
+        framegen_cadence burst = {.interval_ns = per, .stable = 4, .last_ns = start};
+        uint64_t short_ns = per * 45 / 100;
+        assert(!framegen_step(&burst, start + short_ns, r));
+        assert(!framegen_step(&burst, start + 2 * short_ns, r));
+        assert(burst.short_count == 2 && burst.stable == 4);
+        assert(framegen_step(&burst, start + 3 * per, r) > 0);
+        assert(burst.short_count == 0 && burst.interval_ns == per && framegen_pair_budget(&burst, 2 * rate) == 1);
+        assert(!framegen_step(&burst, start + 3 * per + short_ns, r));
+        assert(!framegen_step(&burst, start + 3 * per + 2 * short_ns, r));
+        framegen_cadence interrupted = burst;
+        assert(!framegen_step(&interrupted, interrupted.last_ns + 101000000, r));
+        assert(interrupted.outcome == FG_STALL && !interrupted.stable && !interrupted.short_count);
+        interrupted = burst;
+        assert(!framegen_step(&interrupted, interrupted.last_ns - 1, r));
+        assert(interrupted.outcome == FG_WARMUP && !interrupted.short_count);
+        assert(!framegen_step(&burst, start + 3 * per + 3 * short_ns, r));
+        assert(burst.outcome == FG_BUNCHED && !burst.stable && !burst.short_count);
+    }
     assert(framegen_step(&cadence, now + 10000000, refresh) == 0);  // bunched input
     assert(cadence.outcome == FG_BUNCHED);
     assert(framegen_step(&cadence, 0, refresh) == 0);  // pause or backlog
@@ -365,7 +428,8 @@ static int vkGetPastPresentationTimingGOOGLE(int dev, int swap, uint32_t *count,
     (void)dev; (void)swap; (void)frames; *count = 0; return VK_SUCCESS;
 }
 static void present_time_record(uint32_t id, uint64_t ns) { (void)id; (void)ns; }
-''' + csrc.function(src, 'static uint64_t pace_snap(') + csrc.function(src, 'static uint64_t pace_desired(') + r'''
+static int framegen_display_clock(void) { return V.has_dtiming && g_pace_anchor && g_refresh_ns; }
+''' + csrc.function(src, 'static uint64_t pace_snap(') + csrc.between(src, 'static uint64_t pace_fg_slot(', 'static uint64_t pace_desired(') + csrc.function(src, 'static uint64_t pace_desired(') + r'''
 int main(void) {
     const uint64_t refreshes[] = {16666667, 8333333};
     for (unsigned i = 0; i < sizeof refreshes / sizeof refreshes[0]; ++i) {
@@ -373,13 +437,13 @@ int main(void) {
         g_pace_anchor = now;
         g_pace_target = 0;
         gpu_ms = 12;
-        uint64_t ordinary = pace_desired(1.0 / 30, 0, 0);
+        uint64_t ordinary = pace_desired(1.0 / 30, 0, 0, 0);
         assert(ordinary == pace_snap(now + 15000000 + refresh + refresh / 2) - refresh / 2);
 
         // FSR4's first context load once put a 5.3 s sample in the GPU timing.
         gpu_ms = 5325;
         now += 33333333;
-        uint64_t spike = pace_desired(1.0 / 30, 0, 0);
+        uint64_t spike = pace_desired(1.0 / 30, 0, 0, 0);
         assert(spike > now && spike <= now + (g_nsimg + 2) * refresh);
 
         // Recover even if a stale target was already far ahead of the display.
@@ -387,13 +451,39 @@ int main(void) {
         g_pace_target = g_pace_ideal = now + 5300000000ull;
         uint64_t half = refresh * (i + 1);
         double step = half / 1e9;
-        uint64_t midpoint = pace_desired(step, 1, 0);
-        uint64_t original = pace_desired(step, 0, 1);
+        uint64_t midpoint = pace_desired(step, 1, 0, 0);
+        uint64_t original = pace_desired(step, 0, 1, 0);
         assert(midpoint > now && midpoint <= now + 3 * refresh);
         assert(original == midpoint + half);
         now += 2 * half;
-        assert(pace_desired(step, 1, 0) == original + half);
+        assert(pace_desired(step, 1, 0, 0) == original + half);
     }
+    // 45 real FPS on a 90 Hz grid. Compare the actual pair timestamps with
+    // the unmodified history-only path from exactly the same scheduler state.
+    uint64_t r = g_refresh_ns = 11111111;
+    double period = r / 1e9;
+    uint64_t anchor = g_pace_anchor = now;
+    gpu_ms = 4;
+    g_pace_target = g_pace_ideal = anchor;
+    now += 12 * 1000000;
+    uint64_t slot = pace_early_midpoint(now);
+    assert(slot == anchor + 3*r);
+    uint64_t old_real = pace_desired(period, 0, 0, 0);
+    // The real-only frame uses the framegen pacer in production even without a midpoint.
+    g_pace_target = g_pace_ideal = anchor;
+    uint64_t mid = pace_desired(period, 1, 0, slot);
+    uint64_t real = pace_desired(period, 0, 1, 0);
+    assert(real == mid + r && real == old_real);
+    // The previous frame owns the adjacent refresh, or the GPU misses the spare slot.
+    g_pace_target = g_pace_ideal = anchor + 3*r;
+    assert(pace_early_midpoint(now) == 0);
+    g_pace_target = g_pace_ideal = anchor;
+    now = anchor + 16*1000000;
+    assert(pace_early_midpoint(now) == 0);
+    gpu_ms = 40;
+    assert(pace_early_midpoint(now) == 0);
+    g_pace_target = 0;
+    assert(pace_early_midpoint(now) == 0);
     return 0;
 }
 '''

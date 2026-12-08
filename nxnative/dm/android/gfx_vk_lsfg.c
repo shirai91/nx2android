@@ -673,7 +673,7 @@ static int build_failed(const char *stage, VkExtent2D size, VkResult result) {
     return 0;
 }
 
-int vk_lsfg_prepare(VkExtent2D size, const VkOffset3D offsets[2]) {
+int vk_lsfg_prepare(VkExtent2D size, const VkOffset3D offsets[2], int allow_build) {
     if (!vk_lsfg_available() || size.width < 256 || size.height < 256) return 0;
     if (fg.ready && fg.epoch == file_epoch && fg.size.width == size.width && fg.size.height == size.height) {
         if (memcmp(fg.offsets, offsets, sizeof fg.offsets)) {
@@ -682,6 +682,7 @@ int vk_lsfg_prepare(VkExtent2D size, const VkOffset3D offsets[2]) {
         }
         return 1;
     }
+    if (!allow_build) return 0;  // draining a short backlog must not wait for a resource rebuild
     if (fg.ready) {
         if (wait_queue()) return 0;
         vk_lsfg_destroy();

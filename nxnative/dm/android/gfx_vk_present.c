@@ -1130,7 +1130,8 @@ enum framegen_outcome {
     FG_WARMUP, FG_STALL, FG_BUNCHED, FG_REFRESH_LIMIT, FG_TARGET_LIMIT, FG_NO_HISTORY, FG_SETUP_FAILED, FG_PRESENT_FAILED, FG_OUTCOMES
 };
 typedef struct {
-    uint64_t last_ns;
+    uint64_t last_ns, short_start_ns;
+    unsigned short_count;
     double interval_ns;
     double target_credit;
     unsigned stable;
@@ -1143,15 +1144,32 @@ typedef struct {
 static double framegen_step(framegen_cadence *cadence, uint64_t ready_ns, uint64_t refresh_ns) {
     uint64_t last = cadence->last_ns;
     uint64_t elapsed = ready_ns > last ? ready_ns - last : 0;
-    if (!last || !elapsed || elapsed > 100000000 || elapsed < cadence->interval_ns * 0.5) {
+    int bunched = elapsed < cadence->interval_ns * 0.5;
+    // Engage at 45 fps: the second short interval used to discard history and restart warmup.
+    // Judge a short burst against the settled rate; its own samples must not lower that threshold.
+    if (refresh_ns && elapsed && elapsed <= 100000000 && bunched &&
+        cadence->stable == 4 && cadence->short_count < 2) {
+        if (!cadence->short_count) cadence->short_start_ns = last;
+        ++cadence->short_count;
+        cadence->last_ns = ready_ns;
+        cadence->outcome = FG_BUNCHED;
+        return 0;
+    }
+    if (!last || !elapsed || elapsed > 100000000 || bunched) {
         enum framegen_outcome outcome = !last || !elapsed ? FG_WARMUP : elapsed > 100000000 ? FG_STALL : FG_BUNCHED;
         *cadence = (framegen_cadence){.last_ns = ready_ns, .outcome = outcome};
         return 0;
     }
 
     cadence->last_ns = ready_ns;
-    if (cadence->interval_ns) cadence->interval_ns += (elapsed - cadence->interval_ns) * 0.25;
-    else cadence->interval_ns = elapsed;
+    // Include all intervals exactly once when the burst ends, including the recovery interval.
+    double sample_ns = elapsed;
+    if (cadence->short_count) {
+        sample_ns = (double)(ready_ns - cadence->short_start_ns) / (cadence->short_count + 1);
+        cadence->short_count = 0;
+    }
+    if (cadence->interval_ns) cadence->interval_ns += (sample_ns - cadence->interval_ns) * 0.25;
+    else cadence->interval_ns = sample_ns;
 
     double half_ns = cadence->interval_ns * 0.5;
     // Preserve history when only some intervals have room for a midpoint.
@@ -1170,7 +1188,7 @@ static double framegen_step(framegen_cadence *cadence, uint64_t ready_ns, uint64
 static double framegen_frame_step(framegen_cadence *cadence, uint64_t ready_ns, uint64_t refresh_ns, int queued) {
     unsigned queued_frames = ready_ns && queued ? cadence->queued_frames + 1 : 0;
     // A short backlog still gives us consecutive producer timestamps. Keep the
-    // cadence but do no extra GPU work while draining. Reset on sustained backlog.
+    // cadence but skip midpoints while draining. Reset on sustained backlog.
     if (queued_frames >= 3) {
         *cadence = (framegen_cadence){.queued_frames = 3, .outcome = FG_QUEUED};
         return 0;
@@ -1192,8 +1210,12 @@ static int framegen_pair_budget(framegen_cadence *cadence, int fps) {
     if (!fps) return 1;
     double extra = cadence->interval_ns * fps / 1e9 - 1;
     if (extra <= 0.02) { cadence->target_credit = 0; return -1; }
-    // A full pair earns and spends one frame. Keep any fraction from earlier frames.
-    if (extra >= 0.98) return 1;
+    // Bank at most one spare slot across timing jitter near the full-pair boundary.
+    // A slightly long interval can then cover a slightly short one.
+    if (extra >= 0.98) {
+        cadence->target_credit = fmin(1.0, cadence->target_credit + fmax(0.0, extra - 1.0));
+        return 1;
+    }
     cadence->target_credit += extra;
     if (cadence->target_credit < 1.0) return 0;
     cadence->target_credit -= 1.0;
@@ -1227,7 +1249,38 @@ static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on th
     if (t <= a) return a - (a - t) / r * r;
     return a + (t - a + r - 1) / r * r;
 }
-static uint64_t pace_desired(double period, int generated, int after_midpoint) {
+// Preview the same refresh the frame-generation pacer will request, without advancing it.
+static uint64_t pace_fg_slot(uint64_t now, uint64_t period, uint64_t lead, int after_midpoint, uint64_t *ideal, int *resync) {
+    uint64_t r = g_refresh_ns, max_lead = (g_nsimg + 1) * r;
+    // Advance the unsnapped ideal so fractional refresh periods retain their phase.
+    *ideal = g_pace_ideal + period;
+    uint64_t t = g_pace_target ? pace_snap(*ideal - r / 2) : 0;
+    *resync = t < now + lead || (!after_midpoint && t > now + max_lead + r * 3 / 2);
+    if (*resync) t = *ideal = pace_snap(now + lead + r / 2);
+    return t;
+}
+
+static uint64_t pace_fg_lead(void) {
+    double vk_gpu_ms_recent(void);
+    // Include the blit and compositor latch, bounded by the FIFO image count for outlying GPU samples.
+    return (uint64_t)fmin((g_nsimg + 1) * g_refresh_ns, (fmax(vk_gpu_ms_recent(), 4) + 3) * 1e6 + g_refresh_ns);
+}
+
+// A short producer interval can still leave an unoccupied refresh before the original's normal slot.
+// Check after acquiring the image and preparing LSFG: either operation may have consumed that time.
+static uint64_t pace_early_midpoint(uint64_t now) {
+    uint64_t r = g_refresh_ns;
+    if (!framegen_display_clock() || !g_pace_target || g_pace_anchor > now || now - g_pace_anchor > 100000000) return 0;
+    uint64_t ideal, lead = pace_fg_lead();
+    if (lead > 2 * r) return 0;  // GPU work already exceeds the normal pair lead
+    int resync;
+    uint64_t original = pace_fg_slot(now, r, lead, 0, &ideal, &resync);
+    uint64_t midpoint = original - r;
+    if (midpoint < now + lead || midpoint <= g_pace_target + r / 2) return 0;
+    return midpoint;
+}
+
+static uint64_t pace_desired(double period, int generated, int after_midpoint, uint64_t early_slot) {
     if (!V.has_dtiming || !g_swap) return 0;
     if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
@@ -1264,29 +1317,25 @@ static uint64_t pace_desired(double period, int generated, int after_midpoint) {
     if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, g_pace_on ? "" : "; off (DM_VK_PACE=0)");
     if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_pace_target = 0; return 0; }
-    // Allow for the submitted GPU work, the blit and the compositor latch. GPU timestamps can span a CPU stall between submissions (e.g. model loading).
-    // Keep targets within the FIFO's image budget plus one refresh for the compositor. An outlier may otherwise leave the entire cadence seconds ahead.
-    double vk_gpu_ms_recent(void); double gpu = fmax(vk_gpu_ms_recent(), 4) * 1e6 + 3000000;
-    uint64_t max_lead = (g_nsimg + 1) * g_refresh_ns;
-    // The cadence advances unsnapped (g_pace_ideal) and only the frame's vsync is snapped: snapping each target and adding the period to it lost the fraction,
-    // so a period that is not a whole number of vsyncs always rounded up (40 fps on a 60 Hz panel: 25 ms came out as 2 vsyncs every frame, 30 fps, on a Retroid Pocket 5)
-    uint64_t now = mono_ns(), t = 0;
-    if (g_pace_target) { g_pace_ideal += (uint64_t)(period * 1e9); t = pace_snap(g_pace_ideal - g_refresh_ns / 2); }
-    // A pair can occupy two FIFO slots. Schedule it with at most two refreshes
-    // of lead. The second frame follows the first without reserving GPU time again.
-    uint64_t lead = (uint64_t)fmin(gpu + g_refresh_ns, max_lead);
-    if (generated && lead > 2 * g_refresh_ns) lead = 2 * g_refresh_ns;
-    if (after_midpoint) lead = 0;
-    // A resync adds half a refresh of slack and rounds up to a vsync. Preserve a pair's second slot when its midpoint is already queued.
-    int too_far_ahead = !after_midpoint && t > now + max_lead + g_refresh_ns * 3 / 2;
-    if (t < now + lead || too_far_ahead) {
-        if (g_pace_target) {
-            g_pace_resync++;
-            if (plog) VKLOG("[perf] pace log: resync, target %.2f ms from minimum lead (GPU estimate %.2f ms)", ((double)t - (double)(now + lead)) / 1e6, gpu / 1e6);
+    // An admitted early pair takes the unused refresh; its real frame advances by one refresh as usual.
+    // If the swapchain clock changed while recording, use the current clock for both frames.
+    uint64_t now = mono_ns();
+    if (early_slot > now && g_pace_target && fabs(period * 1e9 - g_refresh_ns) < g_refresh_ns * 0.02) {
+        uint64_t slot = pace_snap(early_slot - g_refresh_ns / 2);
+        if (slot > now && slot > g_pace_target + g_refresh_ns / 2) {
+            g_pace_ideal = g_pace_target = slot;
+            return slot - g_refresh_ns / 2;
         }
-        t = pace_snap(now + lead + g_refresh_ns / 2);
-        g_pace_ideal = t;
     }
+    uint64_t lead = after_midpoint ? 0 : pace_fg_lead();
+    if (generated && lead > 2 * g_refresh_ns) lead = 2 * g_refresh_ns;
+    int resync;
+    uint64_t ideal, t = pace_fg_slot(now, (uint64_t)(period * 1e9), lead, after_midpoint, &ideal, &resync);
+    if (resync && g_pace_target) {
+        g_pace_resync++;
+        if (plog) VKLOG("[perf] pace log: resync, new target %.2f ms from present call", (double)(t - now) / 1e6);
+    }
+    g_pace_ideal = ideal;
     g_pace_target = t;
     return t - g_refresh_ns / 2;
 }
@@ -1366,7 +1415,7 @@ static int sr_ready(uint32_t k, vkimg_t *im, VkImageView midpoint_view) {   // t
 }
 // The caller submits the real frame separately after a successful midpoint.
 // A redraw never feeds frame history.
-enum { PRESENT_REAL, PRESENT_CAPTURE, PRESENT_AFTER_MIDPOINT, PRESENT_HISTORY };
+enum { PRESENT_REAL, PRESENT_CAPTURE, PRESENT_AFTER_MIDPOINT, PRESENT_HISTORY, PRESENT_EARLY, PRESENT_QUEUED_HISTORY };
 enum present_result { PRESENT_FAILED, PRESENT_SUBMITTED, PRESENT_GENERATED, PRESENT_NO_HISTORY, PRESENT_SETUP_FAILED };
 static enum present_result present_window(vkimg_t *im, const int crop[4], double period, uint64_t ticket, int mode) {
     if (mode == PRESENT_AFTER_MIDPOINT && !framegen_display_clock()) framegen_wait_followup(period);
@@ -1384,9 +1433,13 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
     int cx = crop ? crop[0] : 0, cy = crop ? crop[1] : 0, cw = crop && crop[2] ? crop[2] : (int)im->w, ch = crop && crop[3] ? crop[3] : (int)im->h;
     VkOffset3D offsets[2] = {{cx, cy, 0}, {cx + cw, cy + ch, 1}};
     if (vk_window_bottom_up()) { offsets[0].y = cy + ch; offsets[1].y = cy; }   // the window image is stored bottom-up (gfx_vk_exec.c)
-    int wants_history = mode == PRESENT_CAPTURE || mode == PRESENT_HISTORY;
-    int capture = wants_history && vk_lsfg_prepare((VkExtent2D){(uint32_t)cw, (uint32_t)ch}, offsets);
-    int generated = mode == PRESENT_CAPTURE && capture && vk_lsfg_has_history();
+    int queued_history = mode == PRESENT_QUEUED_HISTORY;
+    int wants_history = mode == PRESENT_CAPTURE || mode == PRESENT_HISTORY || mode == PRESENT_EARLY || queued_history;
+    int capture = wants_history && vk_lsfg_prepare((VkExtent2D){(uint32_t)cw, (uint32_t)ch}, offsets, !queued_history);
+    if (queued_history && !capture) vk_lsfg_forget();
+    int has_history = capture && vk_lsfg_has_history();
+    uint64_t early_slot = mode == PRESENT_EARLY && has_history ? pace_early_midpoint(mono_ns()) : 0;
+    int generated = (mode == PRESENT_CAPTURE && has_history) || early_slot;
     vkResetFences(V.dev, 1, &g_pfence[k]);
     int turned = g_pre != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // composed into g_rot.img, then copied turned into the swapchain image
     VkImage tgt = turned ? g_rot.img : g_simg[idx]; VkImageView tview = turned ? g_rot.view : g_sview[idx];
@@ -1402,7 +1455,7 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
             source = midpoint;
             offsets[0] = (VkOffset3D){0, 0, 0};
             offsets[1] = (VkOffset3D){cw, ch, 1};
-            period *= 0.5;
+            if (!early_slot) period *= 0.5;
             ticket = 0;   // only the original frame feeds the game's pacing statistics
         }
     }
@@ -1508,7 +1561,7 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
     if (capture) vk_lsfg_submitted();
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[idx], 1, &g_swap, &idx, NULL};
     uint32_t pid = ++g_pace_id;
-    VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period, generated, mode == PRESENT_AFTER_MIDPOINT) : 0};
+    VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period, generated, mode == PRESENT_AFTER_MIDPOINT, early_slot) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
     if (V.has_dtiming) pi.pNext = &pti;
     r = vkQueuePresentKHR(V.q, &pi);
@@ -1529,7 +1582,7 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
     }
     if (r < 0) return PRESENT_FAILED;
     if (generated) return PRESENT_GENERATED;
-    if (wants_history && !capture) return PRESENT_SETUP_FAILED;
+    if (wants_history && !capture && !queued_history) return PRESENT_SETUP_FAILED;
     if (mode == PRESENT_CAPTURE) return PRESENT_NO_HISTORY;
     return PRESENT_SUBMITTED;
 }
@@ -1583,7 +1636,7 @@ static void window_rate(double period, uint64_t ticket) {
 
 static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint64_t refresh_ns, uint64_t pair_ns) {
     static int was_measured = -1;
-    static unsigned count[FG_OUTCOMES];
+    static unsigned count[FG_OUTCOMES], early_pairs, double_short, short_resets;
     static uint64_t submitted0, late0, pair_total, pair_max;
     int measured = framegen_display_clock();
     if (measured != was_measured) { g_fg_sample_ns = 0; was_measured = measured; }
@@ -1591,7 +1644,12 @@ static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint6
     uint64_t generated_now = measured ? g_generated_displayed : g_generated_presented;
     if (g_fg_sample_ns) {
         ++count[outcome];
+        if (g_fg_cadence.outcome == FG_BUNCHED) {
+            if (g_fg_cadence.short_count == 2) ++double_short;
+            if (!g_fg_cadence.stable) ++short_resets;
+        }
         if (outcome == FG_PAIR) {
+            if (g_fg_cadence.outcome == FG_BUNCHED) ++early_pairs;
             pair_total += pair_ns;
             if (pair_ns > pair_max) pair_max = pair_ns;
         }
@@ -1602,12 +1660,12 @@ static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint6
               real / seconds, (real + generated) / seconds, measured ? "on display" : "submitted (no display feedback)",
               (unsigned long long)generated, seconds);
         VKLOG("[fg] refresh %.2f Hz, input %.2f ms, pairs %u, generated submitted %llu, late presents %llu, pair wall avg/max %.2f/%.2f ms; "
-              "skipped refresh_limit=%u target_limit=%u queued=%u bunched=%u stall=%u warmup=%u history=%u no_refresh=%u mode_change=%u movie=%u held=%u pace_off=%u setup=%u present=%u",
+              "skipped refresh_limit=%u target_limit=%u queued=%u bunched=%u stall=%u warmup=%u history=%u no_refresh=%u mode_change=%u movie=%u held=%u pace_off=%u setup=%u present=%u; early pairs=%u, double_short=%u short_resets=%u",
               refresh_ns ? 1e9 / refresh_ns : 0, g_fg_cadence.interval_ns / 1e6, count[FG_PAIR],
               (unsigned long long)(g_generated_presented - submitted0), (unsigned long long)(g_pace_slip - late0),
               count[FG_PAIR] ? pair_total / (1e6 * count[FG_PAIR]) : 0, pair_max / 1e6,
               count[FG_REFRESH_LIMIT], count[FG_TARGET_LIMIT], count[FG_QUEUED], count[FG_BUNCHED], count[FG_STALL], count[FG_WARMUP], count[FG_NO_HISTORY],
-              count[FG_NO_REFRESH], count[FG_MODE_CHANGE], count[FG_MOVIE], count[FG_HELD], count[FG_PACE_OFF], count[FG_SETUP_FAILED], count[FG_PRESENT_FAILED]);
+              count[FG_NO_REFRESH], count[FG_MODE_CHANGE], count[FG_MOVIE], count[FG_HELD], count[FG_PACE_OFF], count[FG_SETUP_FAILED], count[FG_PRESENT_FAILED], early_pairs, double_short, short_resets);
         if (measured && g_real_latency.samples)
             VKLOG("[fg] real display latency: ready-to-display avg/max %.2f/%.2f ms (%u samples)",
                   g_real_latency.total_ns / (1e6 * g_real_latency.samples), g_real_latency.max_ns / 1e6, g_real_latency.samples);
@@ -1618,6 +1676,7 @@ static void log_framegen_rate(uint64_t now, enum framegen_outcome outcome, uint6
     submitted0 = g_generated_presented;
     late0 = g_pace_slip;
     pair_total = pair_max = 0;
+    early_pairs = double_short = short_resets = 0;
     memset(count, 0, sizeof count);
     memset(&g_real_latency, 0, sizeof g_real_latency);
 }
@@ -1673,6 +1732,7 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
         window_rate(wants_fg && goal ? 1.0 / goal : eligible ? fmin(vote * 0.5, 1.0 / 60) : vote, ticket);
     }
     uint64_t sample = eligible && docked == was_docked ? ready_ns : 0;
+    double preceding_interval = g_fg_cadence.interval_ns;
     double step = framegen_frame_step(&g_fg_cadence, sample, refresh_ns, queued);
     enum framegen_outcome outcome = g_fg_cadence.outcome;
     if (!g_pace_on) outcome = FG_PACE_OFF;
@@ -1684,6 +1744,15 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
     else if (queued) outcome = FG_QUEUED;
     was_docked = docked;
     int mode = step ? PRESENT_CAPTURE : PRESENT_REAL;
+    // On X9U each isolated queued frame in Engage also cost two subsequent history frames.
+    // Keep the queued original in the history ring while the producer cadence is still settled.
+    if (outcome == FG_QUEUED && g_fg_cadence.stable == 4) mode = PRESENT_QUEUED_HISTORY;
+    if (outcome == FG_BUNCHED && g_fg_cadence.stable == 4) {
+        // Only reclaim full-rate pairs. Fractional targets keep their existing output budget.
+        int full_rate = output_fps == framegen_output_rate(0, refresh_ns) && preceding_interval * output_fps >= 1.98e9;
+        mode = framegen_display_clock() && full_rate && g_fg_cadence.short_count == 1 ? PRESENT_EARLY : PRESENT_HISTORY;
+        period = refresh_ns / 1e9;   // one output slot, preserving the display cadence
+    }
     if (step) {
         int budget = framegen_pair_budget(&g_fg_cadence, output_fps);
         if (budget <= 0) {
@@ -1696,14 +1765,15 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
     }
     if (mode == PRESENT_REAL) { vk_lsfg_forget(); g_fg_cpu_present_ns = 0; }
 
-    uint64_t start = step ? mono_ns() : 0;
+    uint64_t start = step || mode == PRESENT_EARLY ? mono_ns() : 0;
     // When draining a frame-generation backlog, submit the real frame at the
     // first available FIFO refresh instead of reserving a later display slot.
     if (queued && sample) period = 0;
     enum present_result result = present_window(im, crop, step ? step * 2 : period, ticket, mode);
     if (result == PRESENT_GENERATED) {
         setup_errors = 0;
-        if (!swap_make() || present_window(im, crop, step, ticket, PRESENT_AFTER_MIDPOINT) == PRESENT_FAILED)
+        outcome = FG_PAIR;
+        if (!swap_make() || present_window(im, crop, step ? step : period, ticket, PRESENT_AFTER_MIDPOINT) == PRESENT_FAILED)
             outcome = FG_PRESENT_FAILED;
     } else if (result == PRESENT_SETUP_FAILED) {
         outcome = FG_SETUP_FAILED;
@@ -1715,10 +1785,11 @@ static void present_game_frame(vkimg_t *im, const int crop[4], double period, ui
             setup_errors = 0;
             dm_perf_framegen_rate(0);
         }
-    } else if (step) {
+    } else if (step || ((mode == PRESENT_EARLY || mode == PRESENT_QUEUED_HISTORY) && result == PRESENT_FAILED)) {
+        if (mode == PRESENT_QUEUED_HISTORY) vk_lsfg_forget();
         setup_errors = 0;
         outcome = result == PRESENT_NO_HISTORY ? FG_NO_HISTORY : FG_PRESENT_FAILED;
-    } else if (mode == PRESENT_HISTORY) {
+    } else if (mode == PRESENT_HISTORY || mode == PRESENT_EARLY || mode == PRESENT_QUEUED_HISTORY) {
         setup_errors = 0;
     }
     if (enabled) {
