@@ -24,6 +24,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `DM_VK_WINDOW_GAME_RATE=1` | 1 = the display rate vote follows the game's rate |
 | `DM_VK_BC_DRAW=1` | BC texture stand-in mode for drivers without BC: 0 = off |
 | `DM_GPU_TURBO=need` | "auto" or 1: ask the GPU for its high clocks while the game is GPU-bound; "need": only while the game is held below its target; unset or 0 = no |
+| `DM_VK_OCCLUSION=0` | count NVN samples-passed (occlusion) reports with Vulkan occlusion queries, so a game's own occlusion culling culls again: the replay wrote a constant that … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
