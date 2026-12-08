@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `010022400BE5A000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v65536 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8) |
 | App package | `org.nx2a.yugiohlotdle` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |

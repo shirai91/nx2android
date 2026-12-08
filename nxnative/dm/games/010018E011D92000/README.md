@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `010018E011D92000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v393216 2410DPN6CC (Snapdragon 8 Elite, Adreno 830, Android 16) |
 | App package | `org.nx2a.t010018e011d92000` |
 

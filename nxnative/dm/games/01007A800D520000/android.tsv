@@ -1,0 +1,31 @@
+# Refunct (01007A800D520000) on Android: Unreal Engine 4.20 on SDK 6.4.0, NVN. The base NSP plus update 11.1 (v65536); the RomFS is one Refunct-Switch.pak
+# (pak version 7, 3,900 files, Zlib or uncompressed, index not encrypted), so the 1,693 shaders split with no device decode (958 fragment, 269 vertex, 463
+# compute, 3 geometry; 1,705 translated), grouped by their packages: the engine's global shaders as global, Engine/ as engine, Refunct/ as game. A small test game: the heap keys come from the survey, the port has not run on the Mac host that checks them.
+# Tested 2026-12-03 on the Lenovo Legion Y700 TB321FU (Snapdragon 8 Gen 3, Adreno 750, Android 16), docked (1600x900 composite), with Mesa's Turnip
+# 26.2.3 (libvulkan.turnip.so): the title and gameplay for about 4.5 minutes (by frame 10,800: 10,793 presents, 0 [RED]), 40 fps held, frame time p50
+# 24.94 ms, GPU p50 9.78 ms, footprint 919 MiB. Built from main at dd5550ce with #728, #729, #730 and #731 applied (v0.4.0-308-g6ecce42a-dirty,
+# the local run tree).
+# Tested again 2026-12-06, handheld (1280x720), for 76 minutes: 273,000 frames at 60 fps (frame work p50 16.5 ms, GPU p50 7.4 ms, 0 dropped),
+# footprint 931 MiB, and the process's mapping count stayed at 4,871 → 4,917 over 73 samples (/proc/self/maps every 60 s; the kernel's limit is
+# 65,530). Built from main at 9d6e19b1 with #731 and this profile (v0.4.0-410-ge61a6987, the local run tree; the count came from a local probe,
+# not part of the PR). Two [RED] audio lines at 878 s when the Bluetooth A2DP route changed: the silent sink covered it and the AudioUnit restarted.
+# First launches ended at 0.9 s in the nn::audio render thread (CRASH sig=6, abort out of nn::os::SignalSystemEvent): the game destroys its SystemEvent
+# after OpenAudioRenderer and SDK 6's SignalSystemEvent aborts on the dead event. On SDK 10 and older the handle's second word is the event itself (SDK 11
+# and newer put a slot there), so the host's event check now runs for that layout too (DM_AUDREN_EVENT_DIRECT=1 below; the log says `audren: renderer event 0x… state 1 at open (the renderer's event check on, the second word is the event)`).
+# On the device's own Qualcomm driver the game then reached frame 3 and died in a compute pipeline compile (CRASH sig=11 addr=0x48
+# pc=libllvm-qgl.so+0x463ed4); Turnip gets past it, so the profile packs Turnip.
+# Black screen under a working scene: the scene, bloom and exposure passes drew, but the 32x32 colour-grading LUT pass and the 1600x900 composite were exactly
+# zero. The composite is a pure LUT lookup, and the 256x16 B8G8R8A8 grading strip the LUT is baked from carries NVN_TEXTURE_FLAGS_SPARSE (0x20) on a physical
+# pool: cpu_content_tex() left every SPARSE-flagged texture out of the CPU first-use upload, so the GPU sampled a black strip, grading(0) = 0, the LUT stayed
+# black and so did the screen. With DM_NVN_CPU_TEX2D_FIRST_USE=1 and the profile's tex_sparse_upload row (game.tsv), a SPARSE 2D table is uploaded like
+# any other (upload: serial 178 256x16x1 nvn format 0x9a (vk 44) target 1 levels 1 layers 1 flags 0x20 …), LUT slice 0 is 1015 of 1024 texels nonzero
+# (803 colours) and the picture shows. The row is its own because Rune Factory 5 and both NieR:Automata profiles set the 2D switch and must not change.
+status	experimental
+tested	v65536 Lenovo Legion Y700 TB321FU (Snapdragon 8 Gen 3, Adreno 750, Android 16)
+package	org.nx2a.t01007a800d520000
+orientation	landscape
+vulkan_driver	turnip
+env	DM_AUDREN_EVENT_DIRECT=1
+env	DM_NVN_CPU_TEX2D_FIRST_USE=1
+readme_image	docs/images/refunct.jpg
+readme_tag	v0.5.0

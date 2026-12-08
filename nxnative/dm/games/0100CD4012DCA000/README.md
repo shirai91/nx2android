@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `0100CD4012DCA000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v786432 Xiaomi 2410DPN6CC haotian (Snapdragon 8 Elite, Adreno 830, Android 16) |
 | App package | `org.nx2a.t0100cd4012dca000` |
 

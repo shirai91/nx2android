@@ -2062,6 +2062,8 @@ fail_cleanup:
 typedef struct { uint64_t lo, hi, fence; } gpuw_t;
 static gpuw_t *g_gw; static size_t g_ngw, g_cgw; uint64_t g_ubd_racy;
 int g_vk_cpu_ready = 1;   // refreshed by replay at each submission (DM_VK_CPU_READY)
+static void (*g_tp_hook)(uint64_t a, uint64_t n, uint64_t fence, const void *pc);   // DM_VK_X_TBUF_PROBE (below vk_ubd_read): set once it watches a table
+static void (*g_tw_hook)(uint64_t a, uint64_t n, uint64_t fence, const void *pc);   // vk_tbuf_land (below vk_ubd_read): set once a buffer texture is read from a copy (#707)
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {   // into the open submission's list (pools_copy_back)
     if (g_cur < 0 || !n) return;
     vksub_t *s = &g_slot[g_cur]; uint64_t lo = a, hi = a + n, bd = ~0ull; int best = -1;
@@ -2079,6 +2081,8 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
     if (!n || a > UINT64_MAX - n) return;
     if (!gpu_physical_range(&a, n)) { vk_readback_unknown(); return; }   // a fragmented sparse write cannot be narrowed to one physical interval
     uint64_t f = g_fence + 1;
+    if (g_tp_hook) g_tp_hook(a, n, f, __builtin_return_address(0));
+    if (g_tw_hook) g_tw_hook(a, n, f, NULL);
     for (size_t i = g_ngw; i-- > 0 && g_gw[i].fence == f;) if (g_gw[i].lo <= a && a + n <= g_gw[i].hi) return;
     if (g_ngw == g_cgw) {
         uint64_t done = vk_fence_done(); size_t o = 0;
@@ -2163,6 +2167,260 @@ void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst) {
             if (lo < hi) memcpy(dst + (lo - a), g_infl[i].data + (lo - g_infl[i].lo), hi - lo); } }
     for (int i = 0; i < g_nubd; i++) { uint64_t lo = g_ubd[i].lo > a ? g_ubd[i].lo : a, hi = g_ubd[i].hi < a + n ? g_ubd[i].hi : a + n;
         if (lo < hi) memcpy(dst + (lo - a), g_ubd[i].p + (lo - g_ubd[i].lo), hi - lo); }
+}
+static uint64_t gw_pending_fence(uint64_t a, uint64_t n) {   // the newest fence of a GPU write not complete over [a, a + n), 0: none
+    uint64_t done = vk_fence_done(), f = 0;
+    for (size_t i = g_ngw; i-- > 0 && g_gw[i].fence > done;) if (g_gw[i].lo < a + n && a < g_gw[i].hi && g_gw[i].fence > f) f = g_gw[i].fence;
+    return f;
+}
+// Buffer textures read from a copy that the GPU writes (#707). A buffer texture at an offset the driver's texel buffer views do not allow (Adreno 830 and 840: a multiple
+// of 64 bytes, no single-texel offsets) is read from a copy in scratch memory (gfx_vk_tex.c vk_tbuf_view). The bind is inside the draw's render pass, where no copy can be
+// recorded, so that copy was made on the CPU when the bind was recorded. Fire Emblem: Three Houses' compute shaders write its face and eye tables (format 0xb, 4 MB; 0x2e)
+// in the same submission, before the draws that read them, and the CPU copy had the bytes from before those dispatches (DM_VK_X_TBUF_PROBE on the Y700: each copy of the
+// 4 MB tables raced a dispatch of its own submission; 257 of 6,104 checked were stale). Some tables are written several times a frame, so a draw could read another
+// character's data. Black squares on the faces and noise in the eyes on the Adreno 840.
+// Now each table read from a copy is listed (TBW_MAX, the oldest dropped). A GPU write over a listed table (vk_gpu_wrote) marks it. Before the next render pass begins
+// (gfx_vk_exec_passes.inc pass_commit), or the next dispatch or copy (vk_end_pass_land), the GPU copies each marked table into scratch memory (vk_tbuf_land), in command
+// order after the write, and the binds of this submission take a view over that copy. A table written in an earlier submission that is not known to be complete is copied
+// in the part's upload buffer, which runs after the earlier submissions and before this part. The CPU copy stays for a table with no GPU write pending (memory is current,
+// and it sees CPU writes), for one that deferred updates overlap (vk_ubd_read applies them), and for one written in this submission with no copy recorded since (the
+// first bind, or a write while the pass is open).
+// DM_VK_X_TBUF_GPUCOPY=0 (start-up, debug): always the CPU copy, as before
+enum { TBW_MAX = 256 };
+typedef struct { uint64_t a, n, serial, fence, used; uint32_t fmt; VkFormat vf; VkDeviceSize al; int dirty; VkBuffer cb; VkDeviceSize co; VkBufferView view; } tbw_t;   // fence: the submission of the copy (cb, co)
+static tbw_t g_tbw[TBW_MAX]; static int g_ntbw, g_tbw_dirty; static uint64_t g_tbw_tick; static pthread_mutex_t g_tbw_mu = PTHREAD_MUTEX_INITIALIZER;
+uint64_t g_tbw_copies, g_tbw_bytes, g_tbw_cpu_racy;   // GPU copies made, their bytes; CPU copies made with a GPU write of this submission pending (no copy could be recorded)
+static int tbw_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_VK_X_TBUF_GPUCOPY"); v = !(e && *e && atoi(e) == 0); if (!v) VKLOG("buffer textures read from a copy: always a CPU copy (DM_VK_X_TBUF_GPUCOPY=0)"); }
+    return v;
+}
+static void tbw_wrote(uint64_t a, uint64_t n, uint64_t fence, const void *pc) {   // vk_gpu_wrote (g_tw_hook)
+    (void)fence; (void)pc;
+    pthread_mutex_lock(&g_tbw_mu);
+    for (int i = 0; i < g_ntbw; i++) { tbw_t *t = &g_tbw[i]; if (!t->dirty && t->a < a + n && a < t->a + t->n) { t->dirty = 1; g_tbw_dirty++; } }
+    pthread_mutex_unlock(&g_tbw_mu);
+}
+static int tbw_copy(VkCommandBuffer cb, tbw_t *t, int *barrier) {   // g_tbw_mu held: a GPU copy of the table into scratch, recorded in cb
+    t->fence = 0; t->view = VK_NULL_HANDLE;
+    VkBuffer src; VkDeviceSize so; if (!vk_buf_at(t->a, t->n, &src, &so)) return 0;
+    if (!*barrier) { vk_img_barrier_all(cb); *barrier = 1; }   // after the writes before it (a dispatch's storage buffers, copies)
+    VkBuffer db; VkDeviceSize dof; vk_scratch(t->n, t->al, &db, &dof);
+    VkBufferCopy r = {so, dof, t->n}; vkCmdCopyBuffer(cb, src, db, 1, &r);
+    t->cb = db; t->co = dof; t->fence = g_fence + 1; g_tbw_copies++; g_tbw_bytes += t->n;
+    return 1;
+}
+// before a render pass begins, a dispatch or a copy (outside a render pass): the listed tables a GPU write marked are copied in cb
+void vk_tbuf_land(VkCommandBuffer cb) {
+    if (!g_tbw_dirty || !vk_sub_open()) return;
+    pthread_mutex_lock(&g_tbw_mu);
+    int barrier = 0;
+    for (int i = 0; i < g_ntbw; i++) { tbw_t *t = &g_tbw[i]; if (t->dirty) { t->dirty = 0; tbw_copy(cb, t, &barrier); } }
+    g_tbw_dirty = 0;
+    if (barrier) vk_img_barrier_all(cb);   // the copies before the draws' and dispatches' reads
+    pthread_mutex_unlock(&g_tbw_mu);
+}
+// vk_tbuf_view, for a buffer texture [a, a + n) read from a copy (al: the copy's alignment): a view over a GPU copy that has what this bind reads, or VK_NULL_HANDLE
+// for the CPU copy
+VkBufferView vk_tbuf_gpu_view(uint64_t a, uint64_t n, uint32_t fmt, VkFormat vf, uint64_t serial, VkDeviceSize al) {
+    if (!tbw_on() || !vk_sub_open() || !n || nvn_sparse_address_pool(a, n)) return VK_NULL_HANDLE;
+    pthread_mutex_lock(&g_tbw_mu);
+    tbw_t *t = NULL; uint64_t open = g_fence + 1;
+    for (int i = 0; i < g_ntbw && !t; i++) if (g_tbw[i].a == a && g_tbw[i].n == n && g_tbw[i].fmt == fmt && g_tbw[i].serial == serial) t = &g_tbw[i];
+    if (!t) {
+        if (g_ntbw < TBW_MAX) t = &g_tbw[g_ntbw++];
+        else { t = &g_tbw[0]; for (int i = 1; i < TBW_MAX; i++) if (g_tbw[i].used < t->used) t = &g_tbw[i]; if (t->dirty) g_tbw_dirty--; }   // the one bound longest ago
+        memset(t, 0, sizeof *t); t->a = a; t->n = n; t->fmt = fmt; t->vf = vf; t->serial = serial; t->al = al;
+        g_tw_hook = tbw_wrote;
+        static unsigned nl; if (nl++ < 16) VKLOG("buffer texture read from a copy listed: %#llx +%llu, format %#x (GPU writes over it are copied on the GPU)", (unsigned long long)a, (unsigned long long)n, fmt);
+    }
+    t->used = ++g_tbw_tick;
+    VkBufferView v = VK_NULL_HANDLE;
+    uint64_t pf = gw_pending_fence(a, n);
+    if (t->dirty || (t->fence != open && pf >= open)) {   // written in this submission after its last GPU copy, and no copy can be recorded inside the pass
+        g_tbw_cpu_racy++; static unsigned nr; if (nr++ < 8) VKLOG("[RED] buffer texture %#llx +%llu (format %#x) written on the GPU in this submission with no copy since: read from a CPU copy", (unsigned long long)a, (unsigned long long)n, fmt);
+        goto out;
+    }
+    if (vk_ubd_overlaps(a, n)) goto out;   // deferred updates over it: vk_ubd_read applies them to the CPU copy
+    if (t->fence != open) {
+        if (!pf) goto out;   // no GPU write pending: memory is what the GPU reads
+        VkCommandBuffer ub = vk_upload_cmd(); int barrier = 0;   // written in an earlier submission not known to be complete
+        if (!tbw_copy(ub, t, &barrier)) goto out;
+        vk_img_barrier_all(ub);
+    }
+    if (!t->view) {
+        VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, t->cb, vf, t->co, n};
+        if (vkCreateBufferView(V.dev, &ci, NULL, &t->view)) t->view = VK_NULL_HANDLE; else vk_defer_free_bview(t->view);   // (until this submission completes, as the copy)
+    }
+    v = t->view;
+out:
+    pthread_mutex_unlock(&g_tbw_mu);
+    return v;
+}
+void vk_tbuf_gpu_forget(uint64_t serial) {   // a pool chunk goes (vk_tbuf_drop_pool): its tables leave the list
+    pthread_mutex_lock(&g_tbw_mu);
+    int o = 0; for (int i = 0; i < g_ntbw; i++) { if (g_tbw[i].serial == serial) { if (g_tbw[i].dirty) g_tbw_dirty--; continue; } g_tbw[o++] = g_tbw[i]; }
+    g_ntbw = o;
+    pthread_mutex_unlock(&g_tbw_mu);
+}
+// DM_VK_X_TBUF_PROBE=1 (start-up, debug; #707): checks of the buffer textures that vk_tbuf_view reads from a per-bind CPU copy (an offset under the texel buffer
+// alignment). Each table (address, size, format) gets a line with its pool, a line for each new GPU writer over it (the caller of vk_gpu_wrote), and three checks:
+//  - stale, prior: a GPU write of an earlier submission that is not complete was pending over the table at the copy. This part's upload buffer runs after every
+//    earlier submission and before this part's draws, so a GPU copy of a window of the table recorded there is what the draw reads on the Switch. If it is not
+//    the CPU copy's bytes, the copy was stale or torn.
+//  - stale, open: the pending write is in the submission being recorded, so no GPU copy before the pass can show it. After the submission completes, a sample of
+//    the table in memory is compared with the copy's; a later GPU write over the table makes the check unknown (the memory then holds that write too).
+//  - coherence: no GPU write pending, no deferred or in-flight update over the window. The upload buffer copies the window; the CPU reads it at the record (S0)
+//    and when the submission is complete (S1). S0 == S1 and the GPU's bytes differ: the CPU and the GPU do not see the same memory. S0 != S1: unstable, not counted.
+// A summary every 2 s while copies are made. The checks cost a 64 KB hash per copy and a 64 KB GPU copy at most every 50 ms (stale) or 250 ms (coherence) a table.
+enum { TP_TABLES = 16, TP_SLOTS = 8, TP_WIN = 65536, TP_SAMPLES = 64, TP_SAMPLE = 1024, TP_WRITERS = 8, TP_STALE_PRIOR = 1, TP_STALE_OPEN, TP_COH };
+typedef struct { uint64_t a, n; uint32_t fmt, win; uint64_t copies, racy_open, racy_prior, cpu_changes, gpu_writes, last_hash, stale_ns, coh_ns; int has_hash, gpu_since, nwriter; const void *writer[TP_WRITERS]; } tp_table;
+typedef struct { int kind, t, busy, overwritten; uint64_t a, n, fence, hash; uint8_t *want, *s0, *rp; VkBuffer rb; VkDeviceMemory rm; } tp_slot;   // a: the window's address, n its length (the whole table for stale, open)
+static tp_table g_tp[TP_TABLES]; static int g_tp_ntab; static tp_slot g_tps[TP_SLOTS]; static pthread_mutex_t g_tp_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_tp_copies, g_tp_bytes, g_tp_noslot, g_tp_chk[4], g_tp_bad[4], g_tp_unk[4], g_tp_log_ns, g_tp_log_copies;
+static const char *const g_tp_kind[4] = {"", "stale, prior", "stale, open", "coherence"};
+int vk_tbuf_probe_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_VK_X_TBUF_PROBE"); v = e && atoi(e) != 0; if (v) VKLOG("[tbuf probe] on (DM_VK_X_TBUF_PROBE=1): buffer textures read from a copy are checked"); }
+    return v;
+}
+static uint64_t tp_ns(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
+static uint64_t tp_mix(uint64_t h, const uint8_t *p, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, p + i, 8); h = (h ^ w) * 0x100000001b3ull; h ^= h >> 29; }
+    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+static uint64_t tp_hash(const uint8_t *p, uint64_t n) {   // a sample: TP_SAMPLES pieces of TP_SAMPLE bytes spread over the table (all of it when it is small)
+    uint64_t h = 0xcbf29ce484222325ull;
+    if (n <= (uint64_t)TP_SAMPLES * TP_SAMPLE) return tp_mix(h, p, (size_t)n);
+    uint64_t step = n / TP_SAMPLES;
+    for (int i = 0; i < TP_SAMPLES; i++) h = tp_mix(h, p + (uint64_t)i * step, TP_SAMPLE);
+    return h;
+}
+static int tp_updates_over(uint64_t a, uint64_t n) {   // a deferred update, or one in flight, over [a, a + n): the CPU copy has bytes that memory may not have yet
+    uint64_t done = vk_fence_done();
+    for (int i = 0; i < g_ninfl; i++) if (g_infl[i].fence > done && g_infl[i].lo < a + n && a < g_infl[i].hi) return 1;
+    return vk_ubd_overlaps(a, n);
+}
+static tp_slot *tp_slot_get(void) {
+    for (int i = 0; i < TP_SLOTS; i++) {
+        tp_slot *s = &g_tps[i]; if (s->busy) continue;
+        if (!s->rb) {
+            VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, TP_WIN, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
+            if (vkCreateBuffer(V.dev, &bi, NULL, &s->rb)) { s->rb = VK_NULL_HANDLE; return NULL; }
+            VkMemoryRequirements req; vkGetBufferMemoryRequirements(V.dev, s->rb, &req);
+            VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
+            void *m = NULL;
+            if (vkAllocateMemory(V.dev, &ai, NULL, &s->rm)) { vkDestroyBuffer(V.dev, s->rb, NULL); s->rb = VK_NULL_HANDLE; return NULL; }
+            if (vkBindBufferMemory(V.dev, s->rb, s->rm, 0) || vkMapMemory(V.dev, s->rm, 0, VK_WHOLE_SIZE, 0, &m)) {
+                vkDestroyBuffer(V.dev, s->rb, NULL); vkFreeMemory(V.dev, s->rm, NULL); s->rb = VK_NULL_HANDLE; s->rm = VK_NULL_HANDLE; return NULL; }
+            s->rp = m; s->want = malloc(TP_WIN); s->s0 = malloc(TP_WIN);
+        }
+        return s;
+    }
+    g_tp_noslot++; return NULL;
+}
+static int tp_readback(tp_slot *s, uint64_t a, uint64_t n) {   // a GPU copy of [a, a + n) into s's buffer, in this part's upload buffer (after every earlier submission)
+    VkBuffer b; VkDeviceSize off;
+    if (!vk_buf_at(a, n, &b, &off)) return 0;
+    VkCommandBuffer cb = vk_upload_cmd();
+    vk_img_barrier_all(cb);
+    VkBufferCopy r = {off, 0, n}; vkCmdCopyBuffer(cb, b, s->rb, 1, &r);
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    return 1;
+}
+static uint64_t tp_diff(const uint8_t *x, const uint8_t *y, uint64_t n, uint64_t *first) {
+    uint64_t d = 0; *first = n;
+    for (uint64_t i = 0; i < n; i++) if (x[i] != y[i]) { if (!d) *first = i; d++; }
+    return d;
+}
+static void tp_bad(const tp_slot *s, const uint8_t *cpu, const uint8_t *gpu, const char *cpu_name) {
+    uint64_t first, d = tp_diff(cpu, gpu, s->n, &first), w = first & ~3ull; uint32_t cw = 0, gw = 0;
+    if (w + 4 <= s->n) { memcpy(&cw, cpu + w, 4); memcpy(&gw, gpu + w, 4); }
+    static int nlog[4]; if (nlog[s->kind]++ < 12) VKLOG("[tbuf probe] [RED] %s: table #%d, window %#llx +%llu: %llu bytes differ, first at +%llu (%s %08x, GPU %08x)", g_tp_kind[s->kind], s->t,
+        (unsigned long long)s->a, (unsigned long long)s->n, (unsigned long long)d, (unsigned long long)first, cpu_name, cw, gw);
+}
+static void tp_poll(void) {   // the checks whose submission is complete
+    uint64_t done = vk_fence_done();
+    for (int i = 0; i < TP_SLOTS; i++) {
+        tp_slot *s = &g_tps[i]; if (!s->busy || s->fence > done) continue;
+        int k = s->kind; const uint8_t *mem = (const uint8_t *)(uintptr_t)s->a;
+        if (k == TP_STALE_OPEN) {
+            if (s->overwritten) g_tp_unk[k]++;
+            else if (g_tp_chk[k]++, tp_hash(mem, s->n) != s->hash) { g_tp_bad[k]++; static int nlog; if (nlog++ < 12) VKLOG("[tbuf probe] [RED] %s: table #%d: the copy's sample is not memory's after its submission", g_tp_kind[k], s->t); }
+        } else if (k == TP_STALE_PRIOR) {
+            g_tp_chk[k]++; if (memcmp(s->want, s->rp, s->n)) { g_tp_bad[k]++; tp_bad(s, s->want, s->rp, "copy"); }
+        } else if (memcmp(mem, s->s0, s->n)) g_tp_unk[k]++;
+        else { g_tp_chk[k]++; if (memcmp(s->s0, s->rp, s->n)) { g_tp_bad[k]++; tp_bad(s, s->s0, s->rp, "CPU"); } }
+        s->busy = 0;
+    }
+}
+static void tp_gpu_write(uint64_t a, uint64_t n, uint64_t f, const void *pc) {
+    pthread_mutex_lock(&g_tp_mu);
+    tp_poll();
+    for (int i = 0; i < g_tp_ntab; i++) {
+        tp_table *t = &g_tp[i]; if (!(t->a < a + n && a < t->a + t->n)) continue;
+        t->gpu_writes++; t->gpu_since = 1;
+        int seen = 0; for (int j = 0; j < t->nwriter; j++) if (t->writer[j] == pc) seen = 1;
+        if (!seen && t->nwriter < TP_WRITERS) {
+            t->writer[t->nwriter++] = pc;
+            Dl_info di; const char *sym = "?"; uintptr_t so = 0, lo = 0;
+            if (dladdr(pc, &di)) { if (di.dli_sname) { sym = di.dli_sname; so = (uintptr_t)pc - (uintptr_t)di.dli_saddr; } lo = (uintptr_t)pc - (uintptr_t)di.dli_fbase; }
+            VKLOG("[tbuf probe] table #%d: GPU write %#llx +%llu (fence %llu) by %s+%#lx (library offset %#lx)", i, (unsigned long long)a, (unsigned long long)n, (unsigned long long)f, sym, (unsigned long)so, (unsigned long)lo);
+        }
+        for (int j = 0; j < TP_SLOTS; j++) { tp_slot *s = &g_tps[j]; if (s->busy && s->kind == TP_STALE_OPEN && s->t == i) s->overwritten = 1; }
+    }
+    pthread_mutex_unlock(&g_tp_mu);
+}
+// called by vk_tbuf_view after it made the copy of [a, a + n) (copy: its bytes)
+void vk_tbuf_probe_copy(uint64_t a, uint64_t n, uint32_t fmt, const uint8_t *copy) {
+    if (!n || nvn_sparse_address_pool(a, n)) return;
+    pthread_mutex_lock(&g_tp_mu);
+    tp_poll();
+    int ti = -1; for (int i = 0; i < g_tp_ntab; i++) if (g_tp[i].a == a && g_tp[i].n == n && g_tp[i].fmt == fmt) ti = i;
+    if (ti < 0 && g_tp_ntab < TP_TABLES) {
+        ti = g_tp_ntab; tp_table *t = &g_tp[ti]; memset(t, 0, sizeof *t); t->a = a; t->n = n; t->fmt = fmt;
+        g_tp_ntab++; g_tp_hook = tp_gpu_write;
+        vkpool_t *p = vk_pool_of(a, 1);
+        if (p) VKLOG("[tbuf probe] table #%d: %#llx +%llu, format %#x; pool chunk %#llx-%#llx of %#llx-%#llx: %s%s%s%s, NVN flags %#x", ti, (unsigned long long)a, (unsigned long long)n, fmt,
+            (unsigned long long)p->lo, (unsigned long long)p->hi, (unsigned long long)p->base, (unsigned long long)p->end, p->zero_copy ? "zero-copy" : "copied", p->noncoherent ? ", non-coherent" : "",
+            p->shadow ? ", GPU copy merged back" : "", p->slab ? ", a slab slot" : "", p->flags);
+        else VKLOG("[tbuf probe] table #%d: %#llx +%llu, format %#x; no pool", ti, (unsigned long long)a, (unsigned long long)n, fmt);
+    }
+    uint64_t now = tp_ns();
+    if (ti >= 0) {
+        tp_table *t = &g_tp[ti]; tp_slot *s;
+        t->copies++; g_tp_copies++; g_tp_bytes += n;
+        uint64_t h = tp_hash(copy, n);
+        if (t->has_hash && h != t->last_hash && !t->gpu_since) t->cpu_changes++;   // changed with no GPU write over it since the last copy: the CPU wrote it
+        t->last_hash = h; t->has_hash = 1; t->gpu_since = 0;
+        uint64_t pf = gw_pending_fence(a, n), open = g_fence + 1, nwin = (n + TP_WIN - 1) / TP_WIN, woff = (t->win++ % nwin) * TP_WIN, wlen = n - woff < TP_WIN ? n - woff : TP_WIN;
+        if (pf >= open) {
+            t->racy_open++;
+            if (now >= t->stale_ns && (s = tp_slot_get())) { s->kind = TP_STALE_OPEN; s->t = ti; s->a = a; s->n = n; s->hash = h; s->fence = open; s->overwritten = 0; s->busy = 1; t->stale_ns = now + 50000000ull; }
+        } else if (pf) {
+            t->racy_prior++;
+            if (now >= t->stale_ns && !tp_updates_over(a + woff, wlen) && (s = tp_slot_get()) && tp_readback(s, a + woff, wlen)) {
+                s->kind = TP_STALE_PRIOR; s->t = ti; s->a = a + woff; s->n = wlen; memcpy(s->want, copy + woff, wlen); s->fence = open; s->busy = 1; t->stale_ns = now + 50000000ull; }
+        } else if (now >= t->coh_ns && !tp_updates_over(a + woff, wlen) && (s = tp_slot_get())) {
+            memcpy(s->s0, (const void *)(uintptr_t)(a + woff), wlen);
+            if (tp_readback(s, a + woff, wlen)) { s->kind = TP_COH; s->t = ti; s->a = a + woff; s->n = wlen; s->fence = open; s->busy = 1; t->coh_ns = now + 250000000ull; }
+        }
+    }
+    if (now >= g_tp_log_ns && g_tp_copies != g_tp_log_copies) {
+        g_tp_log_ns = now + 2000000000ull; g_tp_log_copies = g_tp_copies;
+        VKLOG("[tbuf probe] %llu copies (%.1f MB); stale, prior: %llu of %llu checked; stale, open: %llu of %llu checked (%llu unknown); coherence: %llu of %llu checked (%llu unstable); %llu not checked (no free slot); GPU copies %llu (%.1f MB), CPU copies racing this submission %llu",
+            (unsigned long long)g_tp_copies, g_tp_bytes / 1048576.0, (unsigned long long)g_tp_bad[TP_STALE_PRIOR], (unsigned long long)g_tp_chk[TP_STALE_PRIOR], (unsigned long long)g_tp_bad[TP_STALE_OPEN],
+            (unsigned long long)g_tp_chk[TP_STALE_OPEN], (unsigned long long)g_tp_unk[TP_STALE_OPEN], (unsigned long long)g_tp_bad[TP_COH], (unsigned long long)g_tp_chk[TP_COH], (unsigned long long)g_tp_unk[TP_COH],
+            (unsigned long long)g_tp_noslot, (unsigned long long)g_tbw_copies, g_tbw_bytes / 1048576.0, (unsigned long long)g_tbw_cpu_racy);
+        for (int i = 0; i < g_tp_ntab; i++) { const tp_table *t = &g_tp[i];
+            VKLOG("[tbuf probe]   table #%d (%#llx +%llu, format %#x): %llu copies, %llu racy (open submission), %llu racy (earlier submission), %llu GPU writes, %llu changes by the CPU", i,
+                (unsigned long long)t->a, (unsigned long long)t->n, t->fmt, (unsigned long long)t->copies, (unsigned long long)t->racy_open, (unsigned long long)t->racy_prior, (unsigned long long)t->gpu_writes,
+                (unsigned long long)t->cpu_changes); }
+    }
+    pthread_mutex_unlock(&g_tp_mu);
 }
 // a uniform binding [a, a + n) that deferred updates overlap: its shadow (0 when none overlaps). Shadows are kept per (address, size) until the next update.
 int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off) {

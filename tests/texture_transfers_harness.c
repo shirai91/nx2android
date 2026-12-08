@@ -32,9 +32,10 @@ static VkImageBlit last_blit;
 static VkClearColorValue last_clear;
 static VkImage last_copy_src, last_copy_dst, last_resolve_src, last_resolve_dst;
 static VkFormat blit_src_fmt, blit_dst_fmt;
+static VkFilter last_blit_filter;
 static vkimg_t *by_handle(VkImage h) { uintptr_t n=(uintptr_t)h; assert(n>0 && n<=(uintptr_t)nimages); return &images[n-1]; }
 static const vkfmt_t *vk_fmt(int n) {
-    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT},{.vk=VK_FORMAT_D16_UNORM}};
+    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT,.depth=1},{.vk=VK_FORMAT_D16_UNORM,.depth=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.depth=1,.stencil=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.stencil=1}};
     switch(n) {
     case NVN_FORMAT_RGBA8: case NVN_FORMAT_RGBX8:return &f[0];
     case NVN_FORMAT_RGBA8_SRGB:case NVN_FORMAT_RGBX8_SRGB:return &f[1];
@@ -42,6 +43,8 @@ static const vkfmt_t *vk_fmt(int n) {
     case NVN_FORMAT_BGRA8_SRGB:case NVN_FORMAT_BGRX8_SRGB:return &f[3];
     case NVN_FORMAT_DEPTH32F:return &f[4];
     case NVN_FORMAT_DEPTH16:return &f[5];
+    case NVN_FORMAT_DEPTH24_STENCIL8:return &f[6];
+    case NVN_FORMAT_STENCIL8:return &f[7];
     default:abort();
     }
 }
@@ -83,7 +86,7 @@ static void vkCmdResolveImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkIm
     resolves++;last_resolve=*r;last_resolve_src=s;last_resolve_dst=d;
 }
 static void vkCmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit *r,VkFilter filter) {
-    (void)cb;(void)sl;(void)dl;(void)filter;assert(n==1);blits++;last_blit=*r;blit_src_fmt=by_handle(s)->fmt;blit_dst_fmt=by_handle(d)->fmt;
+    (void)cb;(void)sl;(void)dl;assert(n==1);blits++;last_blit=*r;blit_src_fmt=by_handle(s)->fmt;blit_dst_fmt=by_handle(d)->fmt;last_blit_filter=filter;
 }
 static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearColorValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)r;assert(n==1);last_clear=*v;}
 static void vkCmdClearDepthStencilImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearDepthStencilValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)v;(void)n;(void)r;abort();}
@@ -191,6 +194,27 @@ int main(int argc,char **argv) {
             c=setup(fmt[f],unorm[f/2],unorm[f/2]);dst.d.format=f<2?NVN_FORMAT_RGBA8:NVN_FORMAT_BGRA8;
             same_image=1;c.dr=c.sr;copy_t2t(&c);assert(blits==1 && copies==1 && retired==1);
         }
+    }
+    if(!strcmp(argv[1],"depth_stencil")) {
+        const VkImageAspectFlags ds_both=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+        p_copy_t2t c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;copy_t2t(&c);
+        assert(copies==1 && !blits && !resolves);
+        assert(last_copy.srcSubresource.aspectMask==ds_both && last_copy.dstSubresource.aspectMask==ds_both);
+
+        c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;same_image=1;c.dr=c.sr;c.dv=c.sv;copy_t2t(&c);
+        assert(copies==0 && !blits && !resolves);
+
+        c=setup(NVN_FORMAT_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;copy_t2t(&c);
+        assert(copies==1 && !blits && !resolves);
+        assert(last_copy.srcSubresource.aspectMask==VK_IMAGE_ASPECT_STENCIL_BIT && last_copy.dstSubresource.aspectMask==VK_IMAGE_ASPECT_STENCIL_BIT);
+
+        c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;c.flags=CF_MIRROR_Y|1u;copy_t2t(&c);
+        assert(blits==1 && !copies && last_blit_filter==VK_FILTER_NEAREST);
+        assert(last_blit.srcSubresource.aspectMask==ds_both && last_blit.dstSubresource.aspectMask==ds_both);
     }
     puts("texture transfer command contract passed");
 }

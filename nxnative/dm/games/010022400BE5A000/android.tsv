@@ -13,4 +13,4 @@ env	DM_GL_STRAY_SEMI=1
 # every 0.75 s at 60 and every 1.49 s at 30, screen recordings on the Odin 2). At least 2 vsyncs a frame keeps it at 30, its normal speed.
 env	DM_GL_SWAP_INTERVAL=2
 readme_image	docs/images/yugioh-legacy-of-the-duelist-link-evolution.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.0

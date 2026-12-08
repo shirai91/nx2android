@@ -270,6 +270,9 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     // which were all skipped). Vulkan orders each layout UNORM, SNORM, USCALED, SSCALED, UINT, SINT: the integer format is 2 further on. Off, nothing below changes
     static _Atomic int scaled_on = -1; int scaled = atomic_load(&scaled_on);
     if (scaled < 0) { const char *e = getenv("DM_VK_SCALED_FETCH"); scaled = e && atoi(e) > 0; atomic_store(&scaled_on, scaled); }
+    // DM_VK_INT_ATTR_FLOAT_FETCH=1 (profile, start-up; off by default): see vertex_format(), which keeps the float fetch of such an input; the variant then bitcasts it (vi_flip bits 48..63)
+    static _Atomic int iff_on = -1; int iff = atomic_load(&iff_on);
+    if (iff < 0) { const char *e = getenv("DM_VK_INT_ATTR_FLOAT_FETCH"); iff = e && atoi(e) > 0; atomic_store(&iff_on, iff); }
     VkFormat afmt[16]; uint64_t vi_scaled = 0;
     for (uint32_t i = 0; i < k->nattr; i++) {
         VkFormat format = (VkFormat)k->attr[i].fmt; afmt[i] = format;
@@ -324,6 +327,8 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     if (stg[0]) for (uint32_t a = 0; a < k->nattr; a++) {
         uint32_t l = k->attr[a].loc; int kind = vertex_integer_kind((VkFormat)k->attr[a].fmt);
         if ((kind == 2 && (stg[0]->local[1] >> l & 1)) || (kind == 1 && (stg[0]->local[2] >> l & 1))) vi_flip |= 1u << l;
+        else if (!kind && l < 16 && iff && ((stg[0]->local[1] | stg[0]->local[2]) >> l & 1)) vi_flip |= 1ull << (l + 48);   // float fetch, bitcast to the int input
+
     }
     // Two bits per colour location: 0 inactive, 1 float/normalized/scaled, 2 uint, 3 sint.
     // Classify the actual Vulkan attachment, including format views, not the texture's base format (opt-in DM_VK_TYPED_COLOR_OUTPUT=1).

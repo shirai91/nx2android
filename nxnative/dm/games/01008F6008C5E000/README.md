@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `01008F6008C5E000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | 4.0.0 AYN Odin 2 (Adreno 740, Android 13, Turnip) |
 | App package | `org.nx2a.pokemonviolet` |
 | Needs | a GPU that reads BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR) |

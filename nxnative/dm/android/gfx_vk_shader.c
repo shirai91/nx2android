@@ -415,6 +415,12 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
     // DM_VK_UBO_COMPONENT=1 (start-up; a game profile's android.tsv env row): fragment shaders' uniform buffer loads that pick a vector component at a run-time
     // index load the whole vector and take the component with OpVectorExtractDynamic (gfx_vk_ubo_comp.c). Turnip (Mesa, vulkan.ad07xx.so) did not give each
     // invocation its own component: Pokémon Violet's lighting drew hair white in waves that also held skin
+    // DM_VK_UBO_CONST_COMPONENT=1 (start-up; a profile row), every stage, first: uniform buffer component indices that are constants behind the translator's
+    // shifts and function variables become constants, the vector index (root >> s) + c (gfx_vk_ubo_comp.c). Crash Team Racing Nitro-Fueled's skinning vertex
+    // shader aa6513a5485a1bc5 reads its bone matrices as 322 single floats at run-time components; its G-buffer pass took ~42 ms of a ~48 ms frame on the Odin 2
+    { static int cc = -1; if (cc < 0) { const char *e = getenv("DM_VK_UBO_CONST_COMPONENT"); cc = e && atoi(e) > 0; if (cc) VKLOG("shaders: uniform buffer component indices proven constant made constant (DM_VK_UBO_CONST_COMPONENT)"); }
+      uint32_t n2 = 0, sites = 0, *w2 = cc ? spv_ubo_const_component(w, nw, &n2, &sites) : NULL;
+      if (w2) { free(w); w = w2; nw = n2; VKLOG("shader %016llx: %u uniform buffer component indices made constant (DM_VK_UBO_CONST_COMPONENT)", (unsigned long long)key, sites); } }
     { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_UBO_COMPONENT"); on = e && atoi(e); if (on) VKLOG("shaders: uniform buffer components at run-time indices taken from the loaded vector in fragment shaders (DM_VK_UBO_COMPONENT)"); }
       uint32_t n2 = 0, sites = 0, *w2 = on && stage == 1 ? spv_ubo_component(w, nw, &n2, &sites) : NULL;
       if (w2) { free(w); w = w2; nw = n2; VKLOG("shader %016llx: %u uniform buffer components at run-time indices taken from the loaded vector (DM_VK_UBO_COMPONENT)", (unsigned long long)key, sites); } }

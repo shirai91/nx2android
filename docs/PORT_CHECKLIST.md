@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**95 / 139 ported**
+**101 / 145 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -20,6 +20,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
 - [x] ASTRONEER · `0100E63013E60000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
+- [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · experimental
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
@@ -27,12 +28,14 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Bayonetta · `010076F0049A2000` · upstream profile
 - [ ] Big Brain Academy: Brain vs. Brain · `0100620012D6E000` · profile here
 - [x] Blasphemous 2 · `010040801A4C8000`
+- [x] BLAZBLUE CENTRALFICTION Special Edition · `0100EE800C93E000`
 - [ ] Brain Memory Training Academy · `0100F5D01DA3A000` · profile here
 - [x] Captain Toad: Treasure Tracker · `01009BF0072D4000`
 - [x] Cardfight!! Vanguard Dear Days 2 · `0100B6F01DAF6000`
 - [x] Castlevania: Belmont's Curse · `0100BA4026E94000`
 - [ ] Catherine: Full Body · `0100BF00112C0000` · profile here
 - [x] Celeste · `01002B30028F6000`
+- [x] Crash Team Racing Nitro-Fueled · `0100F9F00C696000`
 - [ ] Cult of the Lamb · `01002E7016C46000` · upstream profile · iPhone only, through Apple Arcade
 - [ ] Cuphead · `0100A5C00D162000` · profile here
 - [x] DARK SOULS: REMASTERED · `01004AB00A260000`
@@ -67,6 +70,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Mario + Rabbids Sparks of Hope · `0100317013770000` · upstream profile
 - [ ] Mario Kart 8 Deluxe · `0100152000022000` · profile here · no Mii heads
 - [x] Mario vs. Donkey Kong · `0100B99019412000`
+- [x] Mega Man 11 · `0100B0C0086B0000`
 - [x] Mega Man Battle Network Legacy Collection Vol. 1 · `010038E016264000`
 - [x] Mega Man Battle Network Legacy Collection Vol. 2 · `0100734016266000`
 - [x] Metroid Dread · `010093801237C000`
@@ -100,6 +104,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Pokémon Sword · `0100ABF008968000`
 - [x] Pokémon Violet · `01008F6008C5E000`
 - [ ] Portal · `01007BB017812000` · upstream profile · Android only on NVIDIA Shield TV
+- [x] Refunct · `01007A800D520000`
 - [ ] Return of the Obra Dinn · `010032E00E6E2000` · upstream profile
 - [x] Rhythm Heaven Groove · `0100D9F01D474000`
 - [ ] ROMANCE OF THE THREE KINGDOMS 8 REMAKE · `0100C2A01A730000` · profile here · controller only
@@ -110,7 +115,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
 - [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
-- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · experimental · 60 fps on the Adreno 740
+- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · 60 fps on the Adreno 740
 - [ ] SteamWorld Heist II · `010089C01E9CA000` · upstream profile
 - [ ] STEINS;GATE RE:BOOT · `01008BC024FDE000` · profile here
 - [x] Super Mario 3D World + Bowser's Fury · `010028600EBDA000`
@@ -134,6 +139,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] The World Ends with You -Final Remix- · `0100C1500B82E000`
 - [x] Tomodachi Life: Living the Dream · `010051F0207B2000`
 - [x] Toy Story 3 Complete Edition · `01001DC025BC4000` · Galaxy S23 Ultra; shaders in Octane zips, skinned characters need the USCALED vertex fetch fix
+- [x] Trials of Mana (Korean release) · `0100E2D00FE90000`
 - [x] Ultra Kaiju Monster Rancher · `01008E0019388000` · AYN Odin 2 / Turnip; tested through the tutorials and battles
 - [x] UNDER NIGHT IN-BIRTH Exe:Late[cl-r] · `010038C00EC34000`
 - [x] UNDER NIGHT IN-BIRTH II Sys:Celes · `0100BD401D18A000`

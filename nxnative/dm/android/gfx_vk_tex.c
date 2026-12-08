@@ -617,10 +617,21 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     if (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) return 0;
     // A BC format decoded on the CPU (f->dec != 0, f->compressed == 0) is still block-compressed in guest memory.
     int guest_comp = f->compressed || f->dec;
+    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
+    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
+    // final colour pass consequently erased an otherwise correct title image.
+    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
+    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     // COMPRESSIBLE leaves out what the GPU may render into, which a block-compressed format never is: there the flag says nothing about who wrote the storage. With the
     // profile's tex_cpu_uncached it does not leave such a texture out: Cardfight!! Vanguard Dear Days 2 sets the flag on every texture and copies its BC7 font arrays
     // (1024x1024, 4 to 18 layers) into CPU-uncached pools with no flush; left out, they were images of zeros and no text was drawn anywhere
-    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
+    // SPARSE on a physical pool (virtual ones returned above) maps nothing: the storage is the pool's bytes in the ordinary layout. Refunct (UE4.20) sets it on its
+    // 256x16 B8G8R8A8 grading strip and on its block-compressed 2D tables; excluded, the GPU sampled a black strip (the 32³ colour-grading LUT baked from it was black,
+    // and so was the whole screen over a correct scene) and the compressed tables came out as flat colours. Its profile's tex_sparse_upload row, with
+    // DM_NVN_CPU_TEX2D_FIRST_USE, uploads a SPARSE 2D table like any other, compressed or not (a block-compressed one's guest storage is uploaded as it is). Its own
+    // row: Rune Factory 5 and both NieR:Automata profiles set the 2D switch and leave this row off, so their textures do not change
+    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
+                      (t->d.target == NVN_TEXTURE_TARGET_2D && tex2d && DM_GAME_TEX_SPARSE_UPLOAD ? 0 : NVN_TEXTURE_FLAGS_SPARSE))) return 0;
     int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0;
     int initial_only = 0;
     // IMAGE (a render target or storage image) does not exclude a compressed texture: BC and ASTC are neither, so its bytes at first use are the CPU's.
@@ -633,11 +644,6 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
         if (!enabled) return 0;
         initial_only = 1;
     }
-    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
-    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
-    // final colour pass consequently erased an otherwise correct title image.
-    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
-    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     if (!guest_comp && t->d.target != 2 &&
         ((!initial_only && (!tex2d || no_cpu)) || f->depth || f->stencil ||
          (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) || cpu_storage_gpu_written(t))) return 0;
@@ -1086,8 +1092,8 @@ VkBufferView vk_dummy_tbuf(int storage) {
 // allowing buffer views to be created directly on the live GPU pool buffer (zero copy, same as Metal on iOS/macOS).
 // Final Fantasy Resonance (Unreal Engine 5.6) binds its Niagara sprite particles' parameters (R32F, 44/36 elements: colours, sizes)
 // at offsets 36 bytes past a multiple of Adreno's 64, computed by GPU compute shaders into the pool buffer.
-// If the driver rejects the offset, a read-only view falls back to the CPU copy (vk_ubd_read) into aligned scratch, made per bind: it reads the bytes as last copied
-// back, so parameters a compute shader wrote earlier in the same submission are stale there; a storage one keeps the dummy (its writes would go to the copy).
+// If the driver rejects the offset, a read-only view falls back to a copy into aligned scratch, made per bind: a GPU copy recorded after the GPU writes over it when there are
+// some (gfx_vk_core.c vk_tbuf_land, #707), else a CPU copy (vk_ubd_read); a storage one keeps the dummy (its writes would go to the copy).
 typedef struct { uint64_t mem, pool; uint32_t fmt, n; } tbkey;   // pool: the chunk's serial (vkpool_t.serial)
 static nvn_hmap g_tbuf_cache = {.klen = sizeof(tbkey)}; static pthread_mutex_t g_tbuf_mu = PTHREAD_MUTEX_INITIALIZER;
 // A pool chunk goes (gfx_vk_core.c mtl_pool_del): the views over its buffer leave the cache and are destroyed once the GPU is past the submission open or next (vk_defer_free_bview,
@@ -1106,6 +1112,7 @@ void vk_tbuf_drop_pool(uint64_t serial) {
         pthread_mutex_unlock(&g_tbuf_mu);
         for (int j = 0; j < nv; j++) vk_defer_free_bview(vs[j]);
     }
+    vk_tbuf_gpu_forget(serial);   // (its GPU-copied tables)
 }
 unsigned g_tbuf_copies;   // views over a per-bind copy in scratch memory (gfx_vk_exec.c stage_set: such a stage is not kept for later draws, rmemo)
 VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
@@ -1167,7 +1174,10 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
             // The bind is already inside a render pass (prepare_draw begins it before stage_set): record no copy there, as Vulkan forbids it. The CPU copy the host used
             // before the direct views is what is left for a driver that does not allow this offset.
             VkDeviceSize n = (VkDeviceSize)t->d.width * f->bpb, so; VkBuffer sb; void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst);
+            // a table the GPU wrote and copied on the GPU after it (#707: gfx_vk_core.c vk_tbuf_land), else a CPU copy of its bytes now
+            if ((v = vk_tbuf_gpu_view((uint64_t)(uintptr_t)t->mem, n, t->d.format, f->vk, pl->serial, sa))) { g_tbuf_copies++; pthread_mutex_unlock(&g_tbuf_mu); return v; }
             uint8_t *p = vk_scratch(n, sa, &sb, &so); vk_ubd_read((uint64_t)(uintptr_t)t->mem, n, p);
+            if (vk_tbuf_probe_on()) vk_tbuf_probe_copy((uint64_t)(uintptr_t)t->mem, n, t->d.format, p);   // DM_VK_X_TBUF_PROBE (gfx_vk_core.c, #707)
             VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, sb, f->vk, so, n};
             if (vkCreateBufferView(V.dev, &ci, NULL, &v)) v = VK_NULL_HANDLE; else { vk_defer_free_bview(v); g_tbuf_copies++; }
             static unsigned nc; if (nc++ < 4) VKLOG("buffer texture at a misaligned offset (%llu, not a multiple of %llu; format %#x, %u elements): read from a copy", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);

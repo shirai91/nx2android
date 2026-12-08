@@ -36,11 +36,12 @@ HLE_FORCE("_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3
 HLE_FORCE("_ZN2nn7friends14AddPlayHistoryERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameES6_", "play history is not registered (cut)",
           Result, h_fr_AddPlayHistory, const void *k, const void *a, const void *b) { (void)k; (void)a; (void)b; return dm_lan_on() ? RES_OK : RES_FAIL; }
 // The play history key: on a Switch made locally, without the network, and a game in local play asks for it to exchange with the others (Animal Crossing:
-// New Horizons ended its local-play session with "A communication error has occurred" when it failed). With local play over the LAN on (DM_LAN) it is made as
+// New Horizons ended its local-play session with "A communication error has occurred" when it failed). It is made always, as on the Switch, where the call
+// needs no network: BlazBlue Centralfiction asks for it first thing in nnMain and quits through nn::err::ShowError (main+0x33864) when it fails. It is made as
 // Ryujinx makes it: 0x40 bytes, u16 type 0x101, a key index, the local flag, the user ID at +0x10; the 32-byte MAC at +0x20 stays zero (no friends service checks it here)
-HLE_FORCE("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb", "play history key: made locally with local play over the LAN on, else unavailable (cut)",
+HLE_FORCE("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb", "play history key: made locally, as on the Switch (no network needed)",
           Result, h_fr_GetPHKey, uint8_t *k, const uint8_t *uid, int local) {
-    if (!dm_lan_on() || !k) return RES_FAIL;
+    if (!k) return RES_FAIL;
     memset(k, 0, 0x40); k[0] = 0x01; k[1] = 0x01; k[2] = 0x2a; k[4] = local & 1; if (uid) memcpy(k + 0x10, uid, 0x10);
     return RES_OK;
 }

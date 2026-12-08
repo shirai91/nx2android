@@ -115,7 +115,7 @@ class GlslcNroDetectionTests(unittest.TestCase):
                 dirs={'v0': ver_dir},
                 versions=['v0'],
                 pkg_ver='v0',
-                g=SimpleNamespace(id='0100000000000000', table=lambda n: shmap),
+                g=SimpleNamespace(id='0100000000000000', table=lambda n: shmap, get=lambda k, d=None: d, words=lambda k, d=None: []),
                 tools={'adb': 'adb', 'ndk': 'ndk'},
                 o=SimpleNamespace(device='', debug=False, jobs=1),
                 cfg={},

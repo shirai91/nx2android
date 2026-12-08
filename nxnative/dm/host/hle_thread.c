@@ -144,44 +144,59 @@ static thr_t *cur(void) {
 // and builds the next one in the same memory; on the host the threads truly run in parallel, the dispatcher still had the old holders linked and the worker still had the old object queued, so SignalEvent hit a null MultiWait and the worker read a freed object.
 // svc_thread calls it after an SVC that woke such a thread: it waits until every started, unexited, not host-created thread allowed only on this core with a higher priority is waiting or sleeping, for at most max_us; returns −1 on timeout
 void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t) t->host_owned = 1; }
-// Whether a thread is really running: besides guest waits / timed sleeps it may be blocked in host code (an HLE call waiting on a host condition variable, the GPU, a file), which has no guest wait kind; only the kernel's thread state tells
-static int thr_running(const thr_t *t) {
-    if (t->wkind || t->sleeping || !t->mport || (t->host_work && *t->host_work)) return 0;
+// Whether a thread is really running: besides guest waits / timed sleeps it may be blocked in host code (an HLE call waiting on a host condition variable, the GPU, a file), which has no guest wait kind; only the kernel's thread state tells.
+// It takes the thread's port, not its thr_t: busy_peer reads it after G is released, when the peer may have exited and, if its handle was closed, been freed (thr_free) with its TLS
+static int port_running(mach_port_t port) {
     thread_basic_info_data_t bi; mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
-    if (thread_info(t->mport, THREAD_BASIC_INFO, (thread_info_t)&bi, &n) != KERN_SUCCESS) return 0;
+    if (thread_info(port, THREAD_BASIC_INFO, (thread_info_t)&bi, &n) != KERN_SUCCESS) return 0;   // a thread that has ended reads as not running
     return bi.run_state == TH_STATE_RUNNING;
 }
 // The higher-priority threads pinned to self's core that are running now: candidates are picked under G, and their kernel state is read after it is released (on Android that is a
 // /proc/self/task/<tid>/stat read each, tens of µs: with G held across them every other thread's SVC waited, the dispatcher a game waits for among them, and a thread blocked on G reads
-// as not running). Returns the first busy one (its handle, priority, last SVC and lr in *b) or 0
-typedef struct { thr_t *t; uint32_t handle; int prio, svc; uint64_t lr; } peer_t;
+// as not running). Everything read from a peer's thr_t (and its dm_host_work, which lives in its TLS) is copied under G, where an unexited thread cannot go away. Returns the first busy one
+// (its handle, priority, last SVC and lr in *b) or 0
+typedef struct { mach_port_t port; uint32_t handle; int prio, svc; uint64_t lr; } peer_t;
 static int busy_peer(thr_t *self, peer_t *b) {
     uint64_t bit = 1ull << (self->core & 63); peer_t c[64]; int n = 0;
     G_lock();
     for (thr_t *t = g_all; t && n < 64; t = t->all)
-        if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && !t->wkind && !t->sleeping) c[n++] = (peer_t){t, t->handle, t->prio, t->last_svc, t->last_lr};
+        if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && !t->wkind && !t->sleeping && t->mport && !(t->host_work && *t->host_work))
+            c[n++] = (peer_t){t->mport, t->handle, t->prio, t->last_svc, t->last_lr};
     pthread_mutex_unlock(&G);
-    for (int i = 0; i < n; i++) if (thr_running(c[i].t)) { if (b) *b = c[i]; return 1; }
+    for (int i = 0; i < n; i++) if (port_running(c[i].port)) { if (b) *b = c[i]; return 1; }
     return 0;
+}
+// Both entries below run on the calling thread's big host stack (hle_bigstack.c): svc_thread calls dm_yield_to_core_peers after every thread SVC, on the game thread's own stack, and
+// busy_peer's candidates (2 KB) with thread_info's /proc read (about 0.6 KB) ran past the end of a stack the game had nearly used up: SIGSEGV in clock_gettime, sp unreadable
+// (Super Mario Odyssey's main thread, 1 start of 4, in the airship intro). A host thread, or one already on the big stack, calls the implementation directly
+uint64_t dm_bigstack_call(uint64_t (*fn)(void *), void *arg);   // hle_bigstack.c
+static uint64_t core_peer_busy_big(void *arg) {
+    uint32_t *out = arg; thr_t *self = pthread_getspecific(g_keythr);
+    out[0] = self ? self->handle : 0; out[1] = self ? (uint32_t)self->prio : 0;
+    return self ? (uint64_t)busy_peer(self, NULL) : 0;
 }
 // One look: whether a higher-priority thread pinned to the caller's core is running now (0 for a non-guest caller); the caller's handle and priority for logs
 int dm_core_peer_busy(uint32_t *handle, int *prio) {
-    thr_t *self = pthread_getspecific(g_keythr); if (handle) *handle = self ? self->handle : 0; if (prio) *prio = self ? self->prio : 0;
-    return self ? busy_peer(self, NULL) : 0;
+    uint32_t out[2]; int r = (int)dm_bigstack_call(core_peer_busy_big, out);
+    if (handle) *handle = out[0];
+    if (prio) *prio = (int)out[1];
+    return r;
 }
-int dm_yield_to_core_peers(unsigned max_us) {
+static uint64_t yield_to_core_peers_big(void *arg) {
+    unsigned max_us = (unsigned)(uintptr_t)arg;
     thr_t *self = pthread_getspecific(g_keythr); if (!self) return 0;
     uint64_t t0 = now_ns(); int waited = 0; peer_t b;
     for (;;) {
-        if (!busy_peer(self, &b)) return waited;
+        if (!busy_peer(self, &b)) return (uint64_t)(int64_t)waited;
         if (now_ns() - t0 > (uint64_t)max_us * 1000) {
             static _Atomic int nlog; if (nlog++ < 8) { module_t *m = module_of((void *)b.lr);   // the first few cap hits: who waits, who keeps running
                 LOG("same-core preemption yield hit its cap: thread %#x (priority %d core %d) waits for %#x (priority %d, last svc %#x lr=%s+%#llx)", self->handle, self->prio, self->core, b.handle, b.prio, b.svc, m ? m->name : "?", (unsigned long long)(m ? b.lr - (uint64_t)m->base : b.lr)); }
-            return -1;
+            return (uint64_t)(int64_t)-1;
         }
         { struct timespec ts = {0, 50000}; nanosleep(&ts, 0); } waited = 1;
     }
 }
+int dm_yield_to_core_peers(unsigned max_us) { return (int)(int64_t)dm_bigstack_call(yield_to_core_peers_big, (void *)(uintptr_t)max_us); }
 
 // ---------- Wait primitives (called holding G) ----------
 static void wait_unlink(thr_t *t) {

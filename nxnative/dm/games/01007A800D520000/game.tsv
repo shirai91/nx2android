@@ -1,0 +1,40 @@
+# Refunct, Unreal Engine 4.20 on SDK 6.4.0 (NVN). Generated from the survey by scripts/build_ipa_from_nsp.py (dm/games/profile_guess.py), then brought up
+# on Android 2026-12-02 (android.tsv). The memory keys below are still the survey's: the port has not run on the Mac host that checks the heap.
+
+# ---- Identity ----
+title_id	01007A800D520000
+program_id	01007A800D520000
+
+# ---- App ----
+name	Refunct
+ipa	Refunct.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	11.1	main=f8a4882d03a666f2d2ddd77a822646d0	sdk=e29be8ad6778527aa248310d0c71a8a5
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main sdk
+romfs_marker	Refunct/Content/Paks/Refunct-Switch.pak
+zip_store	.pak:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the survey's heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Textures ----
+# Unreal bakes its 32x32 colour-grading LUT from a 256x16 strip flagged SPARSE on a physical pool; with the 2D first-use switch on, this row uploads it (gfx_vk_tex.c)
+tex_sparse_upload	on
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	GlobalShaderCache=global #Engine/=engine #Refunct/=game
+shader_note	Refunct shaders
