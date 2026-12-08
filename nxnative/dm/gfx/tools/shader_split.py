@@ -32,6 +32,9 @@
 #       game's own decoder in the Mac host), see pkz_entries, pgdat_members and pg_shader
 #   · Monolith archives (Xenoblade Chronicles 3: bf3.arh index + bf3.ard data): HCPS shader archives (a control section and a code area per stage, vertex / pixel per program) in the files and in
 #       their xbc1 streams (zstd / zlib), see arh_entries, ard_shaders and spch_shaders
+#   · LCD1 files (Lancarse's engine, Cardfight!! Vanguard Dear Days 2): 'LCD1', u32 length, one zlib stream; its materials (*.lcmtl.lgx) and shader packages (*.shader.lgx) hold whole
+#       GLSLC outputs (output version 0x1c.2, unlike the 0x1d.3 ones of its pack.*.obj files), which the game draws with; read in every game, but only a file whose zlib stream
+#       inflates to the length in its header (lcd1_inflate), so a file that merely starts with 'LCD1' goes on to the other readers
 #   · control sections loose in main, in no GLSLC output or BNSH file (Advance Wars 1+2: Re-Boot Camp's Bink 2 shaders): paired with their code areas by data records or adjacency, see raw_shaders
 #   · Octane zips (Digital Eclipse's Octane engine, Toy Story 3 Complete Edition): deflate members behind a leading end-of-central-directory record; the .tfx effects hold, after the D3D9
 #       bytecode of the PC build, each NVN stage as its code area immediately followed by its control section, see octane_members and octane_shaders; read only for a profile
@@ -157,6 +160,14 @@ def mshd_shaders(d, label):
         c = d.find(CTL_MAGIC, g + ncode)
     if len(out) % 2: red(f'{label} MSHD: {len(out)} stages, not in pairs')
     return out
+
+def lcd1_inflate(path):
+    """A Lancarse LCD1 file ('LCD1', u32 inflated length, one zlib stream; Cardfight!! Vanguard Dear Days 2's *.lgx) → its inflated bytes; None when the stream does not inflate to that length
+    (another engine's file that starts with the same 4 bytes)"""
+    d = open(path, 'rb').read()
+    try: z = zlib.decompress(d[8:])
+    except zlib.error: return None
+    return z if len(d) >= 8 and len(z) == struct.unpack_from('<I', d, 4)[0] else None
 
 # DrinkBox container reader adapted from seedds/nxnative df20cc2.
 DBX = b'SHADERS\0'
@@ -308,6 +319,14 @@ def glslc_shaders(d, label, need=True):
             if not sec or len(sec) != 1: continue
             (ctl, code), = sec; st = glslc_stage(ctl, code)
             if not st or check(label, st, ctl, code): continue
+        else:
+            # Cardfight!! Vanguard Dear Days 2's pack.*.obj (output version 0x1d.3): 56 headerless compute outputs keep 0x80 bytes between the control's own length (+0x20, 0x8d18 in one)
+            # and the code area; the section header gives the code's true start (0x8d98), and the device draws with that code (missing-shader capture fd552bc71b96e0f4). The rule
+            # runs in every game, but only on that shape: both readings compute, the section's control longer than +0x20 says and starting with the same bytes, the code of the same
+            # length. In those 56 the section's control is 0x80 bytes longer, and so is the code's start; an output of any other shape keeps the key it had (2026-12-07)
+            sec = glslc_section(d, h, size)
+            if sec and len(sec) == 1 and st == 'cs' and len(sec[0][0]) > len(ctl) and sec[0][0][:len(ctl)] == ctl and len(sec[0][1]) == len(code) \
+                    and sec[0][1] != code and glslc_stage(*sec[0]) == 'cs' and not check(label, 'cs', *sec[0]): ctl, code = sec[0]
         out.append((f'{label}#GLSLC@{h:#x}', st, ctl, code))
     if not out and need: red(f'{label}: no GLSLC output')
     return out
@@ -2012,6 +2031,9 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if LOOSE_MONO and ext in LOOSE_MONO and not (len(args) > 2):   # a loose Monolith file (.wishp, .wismt, .wismda …): HCPS archives in the file itself or in its xbc1 streams (mono_shaders)
         mono_shaders(open(path, 'rb').read(), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'LCD1' and (z := lcd1_inflate(path)) is not None:   # a Lancarse LCD1 file: the GLSLC outputs in its zlib stream; a file that only starts with the same 4 bytes goes on below
+        found += glslc_shaders(z, '/' + rel, need=False)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == NLG_DICT:
         nlg_shaders(path, '/' + rel, found)
