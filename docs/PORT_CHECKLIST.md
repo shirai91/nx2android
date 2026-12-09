@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**157 / 199 ported**
+**158 / 200 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -58,6 +58,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Fire Emblem: Three Houses · `010055D009F78000` · 60 fps with 1.2.0
 - [x] Five Nights at Freddy's: Help Wanted 2 · `010032F01F7CC000`
 - [x] Five Nights at Freddy's: Into the Pit · `010015F01C8EC000`
+- [x] Five Nights at Freddy's: Security Breach · `01009060193C4000`
 - [x] Five Nights at Freddy's: Sister Location · `01003B200E440000`
 - [x] FM24 Touch · `01008B101B87A000`
 - [x] Football Manager 26 Touch · `0100D4A023450000`

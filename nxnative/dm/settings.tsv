@@ -310,7 +310,7 @@ DM_VK_LOG	str		debug,ios	?	hle_vk.m
 DM_VK_LOG_FS	hex		debug	live	gfx_vk_exec.c	one line per draw with that fragment shader (present, pass, depth state, viewport), and its samplers as the draw sees them (`DM_VK_SAMP_LOG` explains why one changed)
 DM_VK_LOG_SPARSE	bool		debug	?	gfx_vk_tex.c	which sparse textures are read, and how much of them was not mapped yet
 DM_VK_LOG_UPLOADS	bool		debug	start	gfx_vk_tex.c	which packaged textures are uploaded or re-uploaded
-DM_VK_LRZ_TOUCH	bool		debug	live	gfx_vk_exec.c	drop the LRZ touches: the one-texel depth read before passes that load a depth-stencil buffer (brings NEO's menu-wipe flicker back) the texel written back into the depth buffer a pass switches away from (brings XC3's cloud-layer drop-outs back), and the texel written back into a depth buffer a pass 
+DM_VK_LRZ_TOUCH	bool		profile	live	gfx_vk_exec.c	drop the LRZ touches: the one-texel depth read before passes that load a depth-stencil buffer (brings NEO's menu-wipe flicker back) the texel written back into the depth buffer a pass switches away from (brings XC3's cloud-layer drop-outs back), and the texel written back into a depth buffer a pass 
 DM_VK_MDI	int		debug	start	gfx_vk_exec.c	3`
 DM_VK_MDI_LOG	int		debug	start	gfx_vk_exec.c	two frames from that present: each multi-draw's count (GPU copy, CPU), its records below and past it, the dispatches, copies and clears
 DM_VK_MEMLOG	int		debug	start	gfx_vk_core.c	every s seconds a `[mem]` line: the process's memory (anonymous, file, shared, swapped), the system's (available, free, swap, pressure) and the pools (zero-copy, of it backed when first used, not used yet, copied, used). Sampling from outside stalls under memory pressure; this does not
