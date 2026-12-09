@@ -50,6 +50,7 @@ static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, 
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
