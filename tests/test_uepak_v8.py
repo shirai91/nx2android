@@ -137,6 +137,24 @@ class UnrealV8(unittest.TestCase):
             self.assertNotIn(ARCHIVE, pack.files)
             pack.f.close()   # Windows cannot remove the temporary folder while the pak is open
 
+    def test_v5_pak_reads_relative_block_offsets(self):   # Piczle Colors: version 4's footer and entry layout, compressed blocks at offsets relative to the entry
+        with tempfile.TemporaryDirectory() as t:
+            pak = Path(t) / 'Game-Switch.pak'
+            raw = b'cooked package ' * 40
+            blob = zlib.compress(raw)
+            name = b'Content/Package.uasset\0'
+            head = 8 + 8 + 8 + 4 + 20 + 4 + 16 + 1 + 4   # offset, size, raw size, method, SHA-1, one block, flags, block size: 73
+            table = struct.pack('<IQQ', 1, head, head + len(blob))   # relative to the entry, as versions 5 and up keep them
+            entry = struct.pack('<QQI20s', len(blob), len(raw), 1, bytes(20)) + table + struct.pack('<BI', 0, len(raw))
+            payload = bytes(8) + entry + blob   # the entry's own offset (0) in front, as in the index
+            index = struct.pack('<i', 10) + b'../../../\0' + struct.pack('<i', 1) + struct.pack('<i', len(name)) + name + struct.pack('<Q', 0) + entry
+            pak.write_bytes(payload + index + struct.pack('<BIIQQ20s', 0, 0x5A6F12E1, 5, len(payload), len(index), bytes(20)))
+            pack = uepak.Pak(pak)
+            with pack.f:
+                self.assertEqual((pack.version, pack.entry_header), (5, 53))
+                self.assertEqual(pack.read('Content/Package.uasset'), raw)
+                self.assertEqual([n for n, _ in pack.legacy_shader_entries()], ['Content/Package.uasset'])   # inline shaders, as version 4
+
     def test_v7_shader_split_runs_offline(self):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
