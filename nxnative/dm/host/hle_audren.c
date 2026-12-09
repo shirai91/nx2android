@@ -156,8 +156,13 @@ static void render_main(void *arg) {
             // second argument (none when NULL: sdk+0x1545f0 in Moving Out's SDK 9.4.1), and the render can wait on the renderer's update lock while an update waits for
             // queue space (up to 50 ms, h_ars_Update). Moving Out destroys a movie renderer's event before it closes the renderer: skipping a movie with A in handheld
             // destroyed it inside that wait, after ev_check, and SignalSystemEvent aborted (state not 1 or 2; 2 of 2 skips)
-            ev_check(); g_frame_n = 0; t_which = 1; void *ev1 = g_ev_layout == 1 ? g_handle[1] : NULL;
-            exec(g_handle[0], ev1 ? NULL : g_handle[1]); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
+            ev_check(); g_frame_n = 0; t_which = 1; void *ev1 = g_ev_layout == 1 ? g_handle[1] : NULL, *ev2 = ev1 ? NULL : g_handle[1];
+            // SDK 10 and older keep the event itself at the handle's second word, and the render signals it. One that is no event (state neither 1 nor 2: Five Nights at
+            // Freddy's: Sister Location's, state 0 from the open on, SDK 10.4.1) aborted the first render in SignalSystemEvent (sdk+0x33a2a8): render without one, as the
+            // SDK does for NULL, since nothing can wait on it. Read only: OCTOPATH TRAVELER (SDK 3.5.1) crashed when the event check wrote here (ev_check, layout 1)
+            if (ev2 && !g_ev_layout && DM_SDK_OLD(dm_sdk_major())) { uint8_t st = ((const uint8_t *)ev2)[0x28];
+                if (st != 1 && st != 2) { static int said; if (!said++) LOG("audren: the renderer's event %p is no event (state %d): rendering without it", ev2, st); ev2 = NULL; } }
+            exec(g_handle[0], ev2); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
             if (ev1) { uint8_t st = ((const uint8_t *)ev1)[0x28]; static void (*sig)(void *); if (!sig) sig = gsym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
                        if ((st == 1 || st == 2) && sig) sig(ev1); }
         }
