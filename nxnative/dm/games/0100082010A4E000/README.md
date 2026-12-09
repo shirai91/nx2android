@@ -34,4 +34,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known.
+- The game saves on its own auto-save timer, not when you solve a puzzle. If you close the app less than about a minute after you solve a puzzle, the game does not keep that puzzle. This is also true on the Switch.
