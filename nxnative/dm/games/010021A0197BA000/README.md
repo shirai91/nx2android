@@ -34,4 +34,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known.
+- The black, orange and pink bands behind the menus are the game's own moving background.
