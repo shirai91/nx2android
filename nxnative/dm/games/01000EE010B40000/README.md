@@ -20,7 +20,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 60 fps, as on Switch.
+- 30 fps: the game presents every second vsync (its own present interval); frame times stay near 2 ms of GPU work, so the device is not the limit.
 
 ## Tested devices
 
