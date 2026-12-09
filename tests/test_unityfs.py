@@ -95,4 +95,11 @@ class ComputeVariants(unittest.TestCase):
         self.assertFalse(any(p.endswith(('m_PlayerSubPrograms', 'm_ParameterBlobIndices', 'stageCounts')) for p in seen))
 
 
+    def test_shader_2020_3_1_layout(self):
+        # Unity 2020.3.1 (Nonogram Minimal): no common parameters per program and no partial flag per constant buffer (both from 2020.3.2)
+        def names(n): return [n.name] + [x for k in n.kids for x in names(k)]
+        seen = names(unityfs.known_tree(48, bytes.fromhex('472bfa4c1a5c40f3919aaa36ff509188')))
+        self.assertIn('m_LocalKeywordIndices', seen); self.assertNotIn('m_CommonParameters', seen); self.assertNotIn('m_IsPartialCB', seen)
+
+
 if __name__ == '__main__': unittest.main()
