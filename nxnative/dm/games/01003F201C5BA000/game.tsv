@@ -1,0 +1,36 @@
+# Piczle Cross: Story of Seasons (01003F201C5BA000): Jupiter's engine on NVN, SDK 15, update 1.021 (v131072). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01003F201C5BA000
+program_id	01003F201C5BA000
+
+# ---- App ----
+name	Piczle Cross: Story of Seasons
+ipa	PiczleCrossStoryOfSeasons.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.021	main=b3630600658657938ae9a69e2b701bb5	subsdk0=34577ede441d6dddaa1af845b7869356	sdk=d5a1029a57d8cd4fdf4eacad87b0cfd0
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	PiczleCross_SoS/Content/Paks/PiczleCross_SoS-Switch.pak
+zip_store	.mp4:.pak:.png:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Piczle Cross: Story of Seasons shaders
