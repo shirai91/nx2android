@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 void dm_guest_sleep_ns(int64_t ns);   // hle_thread.c
@@ -18,7 +19,20 @@ void dm_guest_sleep_ns(int64_t ns);   // hle_thread.c
 static int ldn_trace(void) { static int t = -1; if (t < 0) { const char *e = getenv("DM_LAN_TRACE"); t = e && *e == '1'; } return t; }
 #define LT(...) do { if (ldn_trace()) LOG("[lan] " __VA_ARGS__); } while (0)
 
-int dm_lan_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_LAN"); on = e && *e == '1'; if (on) LOG("[lan] local play over the LAN is on (DM_LAN=1)"); } return on; }
+// Local play over the LAN is there for every game unless DM_LAN=0; the pause menu's Local Play toggle turns it on (it starts held; front_android.c turns it on at start when settings.txt has lan=1 from an earlier run)
+int dm_lan_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_LAN"); on = !(e && *e == '0'); LOG("[lan] local play over the LAN is %s", on ? "available (Local Play in the pause menu)" : "off (DM_LAN=0)"); } return on; }
+// The pause menu's Multiplayer tab holds local play while Local Play is off (front_android.c): no new scan, network or connection, while a joined one goes on until the game leaves it
+static _Atomic int g_lan_held = 1;
+static _Atomic int g_lan_used;   // Local Play was on at some time in this run
+void dm_lan_hold(int held) {
+    if (!held && dm_lan_on()) atomic_store(&g_lan_used, 1);
+    if (dm_lan_on() && atomic_exchange(&g_lan_held, held != 0) != (held != 0)) LOG("[lan] local play %s from the pause menu", held ? "held" : "resumed");
+}
+int dm_lan_held(void) { return atomic_load(&g_lan_held); }
+// The game's sockets are the host's once Local Play was turned on in this run, and stay so (a socket the game holds is not cut when Local Play goes off); before
+// that they are offline, as in a game without local play
+int dm_lan_live(void) { return dm_lan_on() && atomic_load(&g_lan_used); }
+static int lan_open(void) { return dm_lan_on() && !atomic_load(&g_lan_held); }
 
 // The device's own IPv4 address and subnet mask (network byte order) on the LAN: Wi-Fi (wlan*, Darwin en0) first, else the first other interface that is up, not loopback and
 // can broadcast. 0 when there is none
@@ -112,14 +126,31 @@ static pthread_t g_lthr; static _Atomic int g_lrun;
 static _Atomic int g_state; static int g_reason, g_inited;
 static void *g_ev;                                         // the game's state change event (AttachStateChangeEvent)
 static lan_sock g_udp = {.fd = -1}, g_tcp = {.fd = -1};    // g_tcp: the host's listening socket, or a station's connection to its host
-static lan_station g_sta[LDN_NODES - 1];                   // the host's stations: node i + 1
+// the host's stations: node i + 1. A free one's fd is -1, not 0: stations_reset closes every slot, and a zero fd closed fd 0, which open() then handed to the game's next
+// file (Pokémon Sword's Y-Comm: a font opened as fd 0 read as the null handle, its buffer stayed empty, SIGSEGV at main+0x1890804)
+static lan_station g_sta[LDN_NODES - 1] = {[0 ... LDN_NODES - 2] = {.s = {.fd = -1}}};
 static ldn_info g_info;                                    // the network: the host's own, a station's as last synced
-static ldn_info g_scan[LDN_SCAN_MAX]; static int g_nscan;
+// The networks found: each answer, or advertise data a host pushed, replaces its network's entry (same BSSID) and its time. A scan lists those heard from in the last
+// LDN_SCAN_KEEP_MS, so a network that went away drops out after that
+enum { LDN_SCAN_KEEP_MS = 2000 };
+static ldn_info g_scan[LDN_SCAN_MAX]; static int64_t g_scan_ms[LDN_SCAN_MAX]; static int g_nscan;
+// Devices that scanned or answered before (network byte order). Wi-Fi delivers broadcasts late (at the access point's DTIM beacon) or drops them, so a scan also goes to each of
+// these directly, and a host sends them its new advertise data as soon as the game sets it
+static uint32_t g_peer[LDN_SCAN_MAX]; static int g_npeer;
+static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void peer_add(uint32_t ip) { int p = 0; while (p < g_npeer && g_peer[p] != ip) p++; if (p == g_npeer && p < LDN_SCAN_MAX) g_peer[g_npeer++] = ip; }
+static void scan_expire(int64_t now) {
+    int j = 0;
+    for (int i = 0; i < g_nscan; i++) if (now - g_scan_ms[i] <= LDN_SCAN_KEEP_MS) { g_scan[j] = g_scan[i]; g_scan_ms[j] = g_scan_ms[i]; j++; }
+    g_nscan = j;
+}
 static uint8_t g_last_conn[LDN_NODES];
 static uint32_t g_ip, g_mask;                              // this device, network byte order
 
+static _Atomic int g_lan_ver;                              // counts changes of the state and the nodes: the pause menu's Multiplayer tab draws again when it moves
+
 static void ev_signal(void) { if (g_ev) hle_signal_system_event(g_ev); }
-static void set_state(int s) { if (g_state != s) LOG("[lan] ldn state %d -> %d", (int)g_state, s); g_state = s; ev_signal(); }
+static void set_state(int s) { if (g_state != s) { LOG("[lan] ldn state %d -> %d", (int)g_state, s); atomic_fetch_add(&g_lan_ver, 1); } g_state = s; ev_signal(); }
 static void sock_close(lan_sock *s) { if (s->fd >= 0) close(s->fd); s->fd = -1; s->n = 0; }
 
 // Zero-run compression as lan_protocol.cpp has it: fails (the body goes uncompressed) when the result is not smaller than the input
@@ -176,15 +207,65 @@ static int lan_recv(lan_sock *s, int dgram, lan_fn fn) {
     return 0;
 }
 
+// Trace: the advertise data as hex, only when it differs from the last dump with the same label, so a scan every second does not repeat it
+static void adv_dump(const char *what, const char *who, const uint8_t *d, unsigned n) {
+    static uint8_t last[2][LDN_ADV_MAX]; static unsigned last_n[2] = {~0u, ~0u};
+    int slot = what[0] == 's'; if (n > LDN_ADV_MAX) n = LDN_ADV_MAX;
+    if (last_n[slot] == n && !memcmp(last[slot], d, n)) return;
+    memcpy(last[slot], d, n); last_n[slot] = n;
+    char hex[LDN_ADV_MAX * 2 + 1]; for (unsigned i = 0; i < n; i++) sprintf(hex + i * 2, "%02x", d[i]); hex[n * 2] = 0;
+    LOG("[lan] %s %s: advertise data %u bytes: %s", what, who, n, hex);
+}
 static void fake_mac(ldn_mac *m) { uint32_t ip = ntohl(g_ip); m->raw[0] = 2; m->raw[1] = 0; memcpy(m->raw + 2, &ip, 4); }
+// The pause menu's User Name (dm_lan_set_name): when set, it is the name every player sees in place of the game's own
+static char g_lan_name[33];
+static ldn_node g_me;   // a station's node as it last sent it to the host, for a rename while joined
 static void own_node(ldn_node *n, const ldn_userconf *u, int ver) {
     memset(n, 0, sizeof *n); n->ipv4 = ntohl(g_ip); fake_mac(&n->mac); n->connected = 1; n->lc_version = (int16_t)ver;
-    memcpy(n->user_name, u->user_name, 32); n->user_name[32] = 0;
+    if (g_lan_name[0]) memcpy(n->user_name, g_lan_name, 33); else { memcpy(n->user_name, u->user_name, 32); n->user_name[32] = 0; }
 }
 static void node_changes(void) {   // the event fires when a node joined or left (lan_discovery.cpp isNodeStateChanged)
     int ch = 0;
     for (int i = 0; i < LDN_NODES; i++) if ((uint8_t)g_info.ldn.nodes[i].connected != g_last_conn[i]) { g_last_conn[i] = g_info.ldn.nodes[i].connected; ch = 1; }
-    if (ch) { LOG("[lan] ldn nodes: %d of %d connected", g_info.ldn.node_count, g_info.ldn.node_count_max); ev_signal(); }
+    if (ch) { LOG("[lan] ldn nodes: %d of %d connected", g_info.ldn.node_count, g_info.ldn.node_count_max); atomic_fetch_add(&g_lan_ver, 1); ev_signal(); }
+}
+
+// The other connected nodes' addresses (network byte order, this device left out) and this device's broadcast address, for hle_socket.c's broadcast-to-unicast send.
+// Returns -1 when the lock is busy (the caller keeps what it had), else the count; 0 with no network up
+int dm_lan_peers(uint32_t *out, int max, uint32_t *bcast) {
+    if (pthread_mutex_trylock(&g_lmu)) return -1;
+    int k = 0;
+    *bcast = g_ip | ~g_mask;
+    if (g_state == ST_AP_CREATED || g_state == ST_STA_CONNECTED)
+        for (int i = 0; i < LDN_NODES && k < max; i++) {
+            const ldn_node *n = &g_info.ldn.nodes[i]; uint32_t a = htonl(n->ipv4);
+            if (n->connected && a && a != g_ip) out[k++] = a;
+        }
+    pthread_mutex_unlock(&g_lmu);
+    return k;
+}
+// What the pause menu's Multiplayer tab shows: the ldn state (nn::ldn::State), the players connected and the most the network takes, this device's LAN address (network byte
+// order, 0 with no Wi-Fi; looked up again every two seconds), each node's user name ("" for a free node) and LAN address (network byte order). Node 0 is the host.
+// Returns a count that changes whenever any of these changes
+int dm_lan_view(int *state, int *count, int *max, uint32_t *ip, char names[LDN_NODES][33], uint32_t ips[LDN_NODES]) {
+    static uint32_t s_ip; static int s_ip_ver; static struct timespec s_last;
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+    if (!s_last.tv_sec || now.tv_sec - s_last.tv_sec >= 2) {
+        uint32_t a, m; dm_lan_addr(&a, &m); s_last = now; if (!s_last.tv_sec) s_last.tv_sec = 1;
+        if (a != s_ip) { s_ip = a; s_ip_ver++; }
+    }
+    *ip = s_ip;
+    pthread_mutex_lock(&g_lmu);
+    *state = g_state;
+    int on = g_state == ST_AP_CREATED || g_state == ST_STA_CONNECTED;
+    *count = on ? g_info.ldn.node_count : 0; *max = on ? g_info.ldn.node_count_max : 0;
+    for (int i = 0; i < LDN_NODES; i++) {
+        const ldn_node *n = &g_info.ldn.nodes[i];
+        if (on && n->connected) { memcpy(names[i], n->user_name, 32); names[i][32] = 0; if (!names[i][0]) strcpy(names[i], "Player"); ips[i] = htonl(n->ipv4); }
+        else { names[i][0] = 0; ips[i] = 0; }
+    }
+    pthread_mutex_unlock(&g_lmu);
+    return atomic_load(&g_lan_ver) + s_ip_ver * 31;
 }
 static void host_sync(void) {   // the host: node slots from the stations, then the NetworkInfo to every connected station
     int n = 0;
@@ -193,12 +274,53 @@ static void host_sync(void) {   // the host: node slots from the stations, then 
     for (int i = 0; i < LDN_NODES - 1; i++) if (g_sta[i].status == 2 && lan_send(&g_sta[i].s, PK_SYNC, &g_info, sizeof g_info, NULL) < 0) LOG("[RED] [lan] SyncNetwork to node %d failed", i + 1);
     node_changes();
 }
+// The pause menu's User Name: kept for the next network or connection, and sent now when there is one. The host puts it in node 0 and sends the NetworkInfo to every
+// station; a joined station sends its node again (a second Connect), and the host passes it on. One small packet per rename: nothing is sent while the name stays
+// A Switch user's nickname holds at most 10 characters, and the User Name keeps the same limit: the string is cut after its 10th character (UTF-8 code point)
+void dm_lan_name_cut(char *s) { int n = 0; for (char *p = s; *p; p++) if ((*p & 0xC0) != 0x80 && ++n > 10) { *p = 0; break; } }
+void dm_lan_set_name(const char *name) {
+    pthread_mutex_lock(&g_lmu);
+    memset(g_lan_name, 0, sizeof g_lan_name); if (name) strncpy(g_lan_name, name, 32); dm_lan_name_cut(g_lan_name);
+    if (g_lan_name[0] && g_state == ST_AP_CREATED) { memcpy(g_info.ldn.nodes[0].user_name, g_lan_name, 33); atomic_fetch_add(&g_lan_ver, 1); host_sync(); }
+    else if (g_lan_name[0] && g_state == ST_STA_CONNECTED && g_tcp.fd >= 0) {
+        memcpy(g_me.user_name, g_lan_name, 33);
+        if (lan_send(&g_tcp, PK_CONNECT, &g_me, sizeof g_me, NULL) < 0) LOG("[RED] [lan] the new name did not reach the host");
+    }
+    pthread_mutex_unlock(&g_lmu);
+    LOG("[lan] user name '%s' from the pause menu", name ? name : "");
+}
+// The User Name for nn::account::GetNickname (hle_account.c): the game's own player name is the same name; "" when the player has not typed one
+void dm_lan_get_name(char out[33]) { pthread_mutex_lock(&g_lmu); memcpy(out, g_lan_name, 33); pthread_mutex_unlock(&g_lmu); }
+// The pause menu's Kick (the host only): the station's connection is closed, so its game sees the network lost, and the others get the NetworkInfo without it
+int dm_lan_kick(int node) {
+    int ok = 0;
+    pthread_mutex_lock(&g_lmu);
+    if (g_state == ST_AP_CREATED && node >= 1 && node < LDN_NODES && g_sta[node - 1].status == 2) {
+        LOG("[lan] node %d kicked from the pause menu (%.32s)", node, g_info.ldn.nodes[node].user_name);
+        sock_close(&g_sta[node - 1].s); g_sta[node - 1].status = 0; host_sync(); ok = 1;
+    }
+    pthread_mutex_unlock(&g_lmu);
+    return ok;
+}
 static void on_udp(lan_sock *s, int type, const uint8_t *b, int n, const struct sockaddr_in *from) {
-    if (type == PK_SCAN && g_state == ST_AP_CREATED) lan_send(s, PK_SCAN_RESP, &g_info, sizeof g_info, from);
-    else if (type == PK_SCAN_RESP && n == (int)sizeof(ldn_info)) {
+    // The scan broadcast comes back to the sender: a device never answers its own scan nor lists its own network, as a Switch never finds itself
+    // (Pokémon Sword dereferenced null a few seconds after its scans returned its own network)
+    if (from->sin_addr.s_addr == g_ip) return;
+    if (type == PK_SCAN) {   // logged when the scanner or the outcome changes: a device that others do not find shows here whether their scans arrive and are answered
+        static uint32_t s_from; static int s_out = -1;
+        peer_add(from->sin_addr.s_addr);
+        int out = g_state != ST_AP_CREATED ? 0 : lan_send(s, PK_SCAN_RESP, &g_info, sizeof g_info, from) < 0 ? -2 : 1;
+        if (from->sin_addr.s_addr != s_from || out != s_out) {
+            s_from = from->sin_addr.s_addr; s_out = out;
+            LOG("[lan] scan from %s:%d: %s", inet_ntoa(from->sin_addr), ntohs(from->sin_port),
+                out == 1 ? "answered" : out ? strerror(errno) : "not answered (no network created here)");
+        }
+    } else if (type == PK_SCAN_RESP && n == (int)sizeof(ldn_info)) {
         const ldn_info *in = (const void *)b; int k = 0;
         while (k < g_nscan && memcmp(&g_scan[k].common.bssid, &in->common.bssid, 6)) k++;
-        if (k < LDN_SCAN_MAX) { g_scan[k] = *in; if (k == g_nscan) g_nscan++; }
+        if (k < LDN_SCAN_MAX) { g_scan[k] = *in; g_scan_ms[k] = now_ms(); if (k == g_nscan) g_nscan++; }
+        peer_add(from->sin_addr.s_addr);
+        if (ldn_trace()) adv_dump("scan answer from", inet_ntoa(from->sin_addr), in->ldn.adv, in->ldn.adv_size);
     }
 }
 static lan_station *g_cur_sta;
@@ -206,13 +328,14 @@ static void on_station(lan_sock *s, int type, const uint8_t *b, int n, const str
     (void)s; (void)from;
     if (type != PK_CONNECT || n != (int)sizeof(ldn_node)) { LOG("[RED] [lan] node packet type %d, %d bytes: not a Connect", type, n); return; }
     int id = (int)(g_cur_sta - g_sta) + 1; memcpy(&g_info.ldn.nodes[id], b, sizeof(ldn_node));
-    struct in_addr a = {htonl(g_info.ldn.nodes[id].ipv4)}; LOG("[lan] node %d joined: %s (%.32s)", id, inet_ntoa(a), g_info.ldn.nodes[id].user_name);
-    g_cur_sta->status = 2; host_sync();
+    struct in_addr a = {htonl(g_info.ldn.nodes[id].ipv4)};   // a second Connect from a joined node is a rename from its pause menu
+    LOG("[lan] node %d %s: %s (%.32s)", id, g_cur_sta->status == 2 ? "renamed" : "joined", inet_ntoa(a), g_info.ldn.nodes[id].user_name);
+    g_cur_sta->status = 2; atomic_fetch_add(&g_lan_ver, 1); host_sync();
 }
 static void on_host(lan_sock *s, int type, const uint8_t *b, int n, const struct sockaddr_in *from) {
     (void)s; (void)from;
     if (type != PK_SYNC || n != (int)sizeof(ldn_info)) { LOG("[RED] [lan] host packet type %d, %d bytes: not a SyncNetwork", type, n); return; }
-    memcpy(&g_info, b, sizeof g_info);
+    memcpy(&g_info, b, sizeof g_info); atomic_fetch_add(&g_lan_ver, 1);   // (a name may have changed)
     if (g_state == ST_STA) set_state(ST_STA_CONNECTED);
     node_changes();
 }
@@ -269,17 +392,26 @@ static Result ldn_init(void) {
     if (g_inited) return RES_OK;
     if (!dm_lan_addr(&g_ip, &g_mask)) { LOG("[RED] [lan] ldn: the device has no LAN address (Wi-Fi off?): local play is unavailable"); return RES_FAIL; }
     g_udp.fd = lan_listen_on(SOCK_DGRAM); if (g_udp.fd < 0) return RES_FAIL;
-    memset(&g_info, 0, sizeof g_info); stations_reset(); g_reason = 0;
+    memset(&g_info, 0, sizeof g_info); stations_reset(); g_reason = 0; g_nscan = 0;
     g_lrun = 1; if (pthread_create(&g_lthr, NULL, lan_worker, NULL)) { g_lrun = 0; sock_close(&g_udp); return RES_FAIL; }
     g_inited = 1; struct in_addr a = {g_ip}; LOG("[lan] ldn initialized on %s, port %d", inet_ntoa(a), LDN_PORT);
     set_state(ST_INIT); return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn10InitializeEv", LDN_WHY, Result, h_ldn_Init, void) { LOCKED(ldn_init()); }
-HLE_FORCE("_ZN2nn3ldn8FinalizeEv", LDN_WHY, void, h_ldn_Fini, void) {
+static void ldn_fini(void) {
     pthread_mutex_lock(&g_lmu); int run = g_inited; g_lrun = 0; pthread_mutex_unlock(&g_lmu);
     if (!run) return;
     pthread_join(g_lthr, NULL);
     pthread_mutex_lock(&g_lmu); sock_close(&g_udp); sock_close(&g_tcp); stations_reset(); g_inited = 0; set_state(ST_NONE); pthread_mutex_unlock(&g_lmu);
+}
+HLE_FORCE("_ZN2nn3ldn8FinalizeEv", LDN_WHY, void, h_ldn_Fini, void) { ldn_fini(); }
+// The system-side entry points (ldn:s) some games use in place of Initialize and Finalize (Super Smash Bros. Ultimate); the SDK's own call through an unopened service reads a null pointer
+HLE_FORCE("_ZN2nn3ldn16InitializeSystemEv", LDN_WHY, Result, h_ldn_InitSys, void) { LOCKED(ldn_init()); }
+HLE_FORCE("_ZN2nn3ldn14FinalizeSystemEv", LDN_WHY, void, h_ldn_FiniSys, void) { ldn_fini(); }
+// Radio settings of the system service: nothing to set over a LAN, accepted (Super Smash Bros. Ultimate calls them right after Initialize)
+HLE_FORCE("_ZN2nn3ldn16SetOperationModeENS0_13OperationModeE", LDN_WHY, Result, h_ldn_OpMode, int m) { LT("ldn SetOperationMode(%d)", m); return dm_lan_on() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn32SetWirelessControllerRestrictionENS0_29WirelessControllerRestrictionE", LDN_WHY, Result, h_ldn_WcRestrict, int m) {
+    LT("ldn SetWirelessControllerRestriction(%d)", m); return dm_lan_on() ? RES_OK : RES_FAIL;
 }
 HLE_FORCE("_ZN2nn3ldn8GetStateEv", LDN_WHY, int, h_ldn_State, void) { static int last = -1; if (last != g_state) LT("ldn GetState -> %d", (int)g_state); last = g_state; return g_state; }
 HLE_FORCE("_ZN2nn3ldn22AttachStateChangeEventEPNS_2os15SystemEventTypeE", "local wireless state event: bound, fires on state and node changes with DM_LAN", void, h_ldn_Attach, void *ev) {
@@ -299,16 +431,29 @@ HLE_FORCE("_ZN2nn3ldn10DisconnectEv", LDN_WHY, Result, h_ldn_Disc, void) { LOCKE
 static Result ldn_destroy(void) { if (g_state != ST_AP && g_state != ST_AP_CREATED) return R_LDN_STATE; sock_close(&g_tcp); stations_reset(); set_state(ST_AP); return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn14DestroyNetworkEv", LDN_WHY, Result, h_ldn_Destroy, void) { LOCKED(ldn_destroy()); }
 
-// Scan: broadcast, then one second of answers, filtered as lan_discovery.cpp scan() does
+// Scan: broadcast and ask each known device, then list the networks found, filtered as lan_discovery.cpp scan() does
 static Result ldn_scan(ldn_info *out, int *count, int max, const ldn_filter *f) {
     if (count) *count = 0;
     if (g_state == ST_NONE) return R_LDN_STATE;
-    pthread_mutex_lock(&g_lmu); g_nscan = 0;
+    pthread_mutex_lock(&g_lmu); scan_expire(now_ms()); int cached = g_nscan;
     struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = g_ip | ~g_mask};
     int r = lan_send(&g_udp, PK_SCAN, NULL, 0, &b);
+    for (int i = 0; i < g_npeer; i++) { struct sockaddr_in u = b; u.sin_addr.s_addr = g_peer[i]; lan_send(&g_udp, PK_SCAN, NULL, 0, &u); }
     pthread_mutex_unlock(&g_lmu);
     if (r < 0) { LOG("[RED] [lan] scan broadcast failed: %s", strerror(errno)); return R_MITM(20); }
-    dm_guest_sleep_ns(1000000000ll);
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    // Games that share state through advertise data (Pokémon Sword and Shield's Wild Area) scan in a loop, and every millisecond a scan waits delays the other players'
+    // updates. With networks heard from lately, the scan returns them at once: this scan's answers refresh them for the next one, and hosts push new advertise data as it is set.
+    // With none, it waits for answers: until 30 ms pass without a new one, or a whole second with none
+    if (!cached) {
+        int seen = 0, quiet = 0;
+        for (int ms = 0; ms < 1000; ms += 10) {
+            dm_guest_sleep_ns(10000000ll);
+            pthread_mutex_lock(&g_lmu); int n = g_nscan; pthread_mutex_unlock(&g_lmu);
+            if (n != seen) { seen = n; quiet = 0; } else quiet += 10;
+            if (seen && quiet >= 30) break;
+        }
+    }
     pthread_mutex_lock(&g_lmu);
     int k = 0;
     for (int i = 0; i < g_nscan && k < max; i++) {
@@ -320,16 +465,17 @@ static Result ldn_scan(ldn_info *out, int *count, int max, const ldn_filter *f) 
         if (f->flag & 32) ok &= f->id.intent.scene_id == in->id.intent.scene_id;
         if (ok) out[k++] = *in;
     }
-    LOG("[lan] scan: %d network(s) answered, %d match", g_nscan, k);
+    struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+    LOG("[lan] scan: %d network(s) answered, %d match (%ld ms)", g_nscan, k, (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000));
     pthread_mutex_unlock(&g_lmu);
     if (count) *count = k;
     return RES_OK;
 }
 HLE_FORCE_BIG("_ZN2nn3ldn4ScanEPNS0_11NetworkInfoEPiiRKNS0_10ScanFilterEi", LDN_WHY, Result, h_ldn_Scan, void *out, int *n, int max, const void *f, int ch) {
-    (void)ch; if (!dm_lan_on()) { if (n) *n = 0; return RES_FAIL; } return ldn_scan(out, n, max, f);
+    (void)ch; if (!lan_open()) { if (n) *n = 0; return RES_FAIL; } return ldn_scan(out, n, max, f);
 }
 HLE_FORCE_BIG("_ZN2nn3ldn11ScanPrivateEPNS0_11NetworkInfoEPiiRKNS0_10ScanFilterEi", LDN_WHY, Result, h_ldn_ScanP, void *out, int *n, int max, const void *f, int ch) {
-    (void)ch; if (!dm_lan_on()) { if (n) *n = 0; return RES_FAIL; } return ldn_scan(out, n, max, f);
+    (void)ch; if (!lan_open()) { if (n) *n = 0; return RES_FAIL; } return ldn_scan(out, n, max, f);
 }
 
 // CreateNetwork: the TCP listener, then this device as node 0 (lan_discovery.cpp createNetwork); a private network keeps the session ID it is given
@@ -356,11 +502,11 @@ static Result ldn_create(const ldn_netconf *nc, const ldn_secconf *sc, const ldn
     return RES_OK;
 }
 HLE_FORCE_BIG("_ZN2nn3ldn13CreateNetworkERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_10UserConfigE", LDN_WHY, Result, h_ldn_Create, const void *a, const void *b, const void *c) {
-    if (!dm_lan_on()) return RES_FAIL; LOCKED(ldn_create(a, b, c, NULL));
+    if (!lan_open()) return RES_FAIL; LOCKED(ldn_create(a, b, c, NULL));
 }
 HLE_FORCE_BIG("_ZN2nn3ldn20CreateNetworkPrivateERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_17SecurityParameterERKNS0_10UserConfigEiPKNS0_12AddressEntryE", LDN_WHY,
           Result, h_ldn_CreateP, const void *a, const void *b, const void *c, const void *d, int n, const void *e) {
-    (void)n; (void)e; if (!dm_lan_on()) return RES_FAIL; LOCKED(ldn_create(a, b, d, &((const ldn_secparam *)c)->session));
+    (void)n; (void)e; if (!lan_open()) return RES_FAIL; LOCKED(ldn_create(a, b, d, &((const ldn_secparam *)c)->session));
 }
 // Connect: TCP to node 0's address, our NodeInfo, then up to 3 seconds for the host's SyncNetwork (ldn_mitm waits one second and returns success either way)
 static Result ldn_connect(const ldn_info *ni, const ldn_userconf *uc, int ver) {
@@ -375,10 +521,10 @@ static Result ldn_connect(const ldn_info *ni, const ldn_userconf *uc, int ver) {
     int r = connect(fd, (void *)&a, sizeof a);
     if (r && errno == EINPROGRESS) { struct pollfd p = {fd, POLLOUT, 0}; int e = 0; socklen_t el = sizeof e; r = poll(&p, 1, 3000) == 1 && !getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el) && !e ? 0 : -1; }
     if (r) { LOG("[RED] [lan] connect to the host %s failed", inet_ntoa(a.sin_addr)); close(fd); return R_MITM(31); }
-    ldn_node me; own_node(&me, uc, ver);
     pthread_mutex_lock(&g_lmu);
+    own_node(&g_me, uc, ver);
     g_tcp = (lan_sock){.fd = fd}; memset(g_last_conn, 0, sizeof g_last_conn);
-    r = lan_send(&g_tcp, PK_CONNECT, &me, sizeof me, NULL);
+    r = lan_send(&g_tcp, PK_CONNECT, &g_me, sizeof g_me, NULL);
     pthread_mutex_unlock(&g_lmu);
     if (r < 0) { LOG("[RED] [lan] Connect packet to the host failed"); return R_MITM(32); }
     LOG("[lan] connecting to the host %s", inet_ntoa(a.sin_addr));
@@ -387,27 +533,43 @@ static Result ldn_connect(const ldn_info *ni, const ldn_userconf *uc, int ver) {
     return RES_OK;
 }
 HLE_FORCE_BIG("_ZN2nn3ldn7ConnectERKNS0_11NetworkInfoERKNS0_14SecurityConfigERKNS0_10UserConfigEiNS0_13ConnectOptionE", LDN_WHY, Result, h_ldn_Connect,
-          const void *a, const void *b, const void *c, int v, int o) { (void)b; (void)o; return dm_lan_on() ? ldn_connect(a, c, v) : RES_FAIL; }
+          const void *a, const void *b, const void *c, int v, int o) { (void)b; (void)o; return lan_open() ? ldn_connect(a, c, v) : RES_FAIL; }
 // ConnectPrivate names the network by its session ID: a scan finds its host first (ldn_mitm does not implement it)
 HLE_FORCE_BIG("_ZN2nn3ldn14ConnectPrivateERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_17SecurityParameterERKNS0_10UserConfigEiNS0_13ConnectOptionE", LDN_WHY,
           Result, h_ldn_ConnectP, const void *a, const void *b, const void *c, const void *d, int v, int o) {
-    (void)b; (void)o; if (!dm_lan_on()) return RES_FAIL;
+    (void)b; (void)o; if (!lan_open()) return RES_FAIL;
     static ldn_info found; static ldn_filter f; memset(&f, 0, sizeof f);
     f.id.intent = ((const ldn_netconf *)a)->intent; f.id.session = ((const ldn_secparam *)c)->session; f.flag = 1 | 2 | 32;
     int n = 0; Result r = ldn_scan(&found, &n, 1, &f);
     if (r || !n) { LOG("[RED] [lan] ConnectPrivate: the network was not found"); return r ? r : R_MITM(30); }
     return ldn_connect(&found, d, v);
 }
+// The overloads without a ConnectOption connect with none
+HLE_FORCE_BIG("_ZN2nn3ldn7ConnectERKNS0_11NetworkInfoERKNS0_14SecurityConfigERKNS0_10UserConfigEi", LDN_WHY, Result, h_ldn_Connect4,
+          const void *a, const void *b, const void *c, int v) { return h_ldn_Connect(a, b, c, v, 0); }
+HLE_FORCE_BIG("_ZN2nn3ldn14ConnectPrivateERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_17SecurityParameterERKNS0_10UserConfigEi", LDN_WHY,
+          Result, h_ldn_ConnectP5, const void *a, const void *b, const void *c, const void *d, int v) { return h_ldn_ConnectP(a, b, c, d, v, 0); }
 static Result ldn_netinfo(ldn_info *o) { if (g_state != ST_AP_CREATED && g_state != ST_STA_CONNECTED) return R_LDN_STATE; *o = g_info; return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE", LDN_WHY, Result, h_ldn_NetInfo, void *o) {
     if (!dm_lan_on()) return RES_FAIL;
     pthread_mutex_lock(&g_lmu); Result r = ldn_netinfo(o); pthread_mutex_unlock(&g_lmu); LT("ldn GetNetworkInfo -> %#x (state %d, %d nodes)", r, (int)g_state, g_info.ldn.node_count); return r;
 }
+// With the nodes' latest changes (NodeLatestUpdate, 16 bytes each): reported as none, the game reads the node list itself
+HLE_FORCE("_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoEPNS0_16NodeLatestUpdateEi", LDN_WHY, Result, h_ldn_NetInfoU, void *o, void *u, int n) {
+    if (u && n > 0) memset(u, 0, (size_t)n * 16);
+    return h_ldn_NetInfo(o);
+}
+// The monitor (ldn:m) side reads the same state
+HLE_FORCE("_ZN2nn3ldn17InitializeMonitorEv", LDN_WHY, Result, h_ldn_InitMon, void) { LT("ldn InitializeMonitor"); return RES_OK; }
+HLE_FORCE("_ZN2nn3ldn15FinalizeMonitorEv", LDN_WHY, void, h_ldn_FiniMon, void) { }
+HLE_FORCE("_ZN2nn3ldn18GetStateForMonitorEv", LDN_WHY, int, h_ldn_StateMon, void) { return g_state; }
+HLE_FORCE("_ZN2nn3ldn24GetNetworkInfoForMonitorEPNS0_11NetworkInfoE", LDN_WHY, Result, h_ldn_NetInfoMon, void *o) { return h_ldn_NetInfo(o); }
 HLE_FORCE("_ZN2nn3ldn14GetIpv4AddressEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE", "the device's LAN address and mask, host byte order (ldn_mitm's GetIpv4Address)", Result, h_ldn_Ip,
           uint32_t *a, uint32_t *m) {
     uint32_t ip = 0, mask = 0; Result r = dm_lan_on() && dm_lan_addr(&ip, &mask) ? RES_OK : RES_FAIL;
     if (a) *a = ntohl(ip); if (m) *m = ntohl(mask); LT("ldn GetIpv4Address -> %#x (%08x / %08x)", r, ntohl(ip), ntohl(mask)); return r;
 }
+HLE_FORCE("_ZN2nn3ldn24GetIpv4AddressForMonitorEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE", LDN_WHY, Result, h_ldn_IpMon, uint32_t *a, uint32_t *m) { return h_ldn_Ip(a, m); }
 static Result ldn_secprm(ldn_secparam *o) { if (g_state != ST_AP_CREATED && g_state != ST_STA_CONNECTED) return R_LDN_STATE; memcpy(o->random, g_info.ldn.random, 16); o->session = g_info.id.session; return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn20GetSecurityParameterEPNS0_17SecurityParameterE", LDN_WHY, Result, h_ldn_SecPrm, void *o) {
     if (!dm_lan_on()) return RES_FAIL;
@@ -426,7 +588,15 @@ static Result ldn_adv(const void *d, uint64_t n) {
     if (n > LDN_ADV_MAX) return R_MITM(10);
     if (n && d) memcpy(g_info.ldn.adv, d, n);
     g_info.ldn.adv_size = (uint16_t)n;
-    if (g_state == ST_AP_CREATED) host_sync();
+    if (ldn_trace()) adv_dump("own", "network", g_info.ldn.adv, (unsigned)n);
+    if (g_state == ST_AP_CREATED) {
+        host_sync();
+        // pushed to the devices that scan for it as an unrequested scan answer: they show it at their next scan, not one scan later
+        for (int i = 0; i < g_npeer; i++) {
+            struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = g_peer[i]};
+            lan_send(&g_udp, PK_SCAN_RESP, &g_info, sizeof g_info, &u);
+        }
+    }
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn16SetAdvertiseDataEPKvm", LDN_WHY, Result, h_ldn_Adv, const void *d, uint64_t n) {
@@ -437,4 +607,6 @@ HLE_FORCE("_ZN2nn3ldn19GetDisconnectReasonEv", "why the last network ended (0 no
 // Accept filters and policies are not carried by ldn_mitm's protocol: accepted and ignored, as it does
 HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryENS0_10MacAddressE", LDN_WHY, Result, h_ldn_Filter, uint64_t mac) { LT("ldn AddAcceptFilterEntry(%012llx)", (unsigned long long)(mac & 0xffffffffffffull)); return dm_lan_on() ? RES_OK : RES_FAIL; }
 HLE_FORCE("_ZN2nn3ldn22SetStationAcceptPolicyENS0_12AcceptPolicyE", LDN_WHY, Result, h_ldn_Policy, int p) { LT("ldn SetStationAcceptPolicy(%d)", p); return dm_lan_on() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryERKNS0_8NodeInfoE", LDN_WHY, Result, h_ldn_FilterN, const void *n) { (void)n; LT("ldn AddAcceptFilterEntry(node)"); return dm_lan_on() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn17ClearAcceptFilterEv", LDN_WHY, Result, h_ldn_FilterClr, void) { LT("ldn ClearAcceptFilter"); return dm_lan_on() ? RES_OK : RES_FAIL; }
 HLE_FORCE("_ZN2nn3ldn6RejectENS0_11Ipv4AddressE", LDN_WHY, Result, h_ldn_Reject, uint32_t a) { LT("ldn Reject(%08x)", a); return dm_lan_on() ? RES_OK : RES_FAIL; }

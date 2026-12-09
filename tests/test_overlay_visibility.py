@@ -64,6 +64,9 @@ static int dm_opmode(void) { return 0; }
 static void dm_set_opmode(int mode) { (void)mode; }
 static int pad_labels(void) { return 0; }
 static void menu_tab(int tab) { (void)tab; }
+static void dm_lan_hold(int held) { (void)held; }   // hle_ldn.c, and front_android.c's copy of its view
+static int dm_lan_held(void) { return 0; }
+static void lan_refresh(void) {}
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}
