@@ -23,7 +23,8 @@ zip_store	.bundle:.csv:.dat:.onnx:.png:.resource:.ress:.metallib
 
 # ---- Memory ----
 # Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at 33 s on the title, 94 regions held 4.05 GB with
-# 1.05 GB mapped and the guessed 4.375 GB alias region refused the next (0x1803). A 16 GB alias region; the heap region stays the 256 MB the provisional block left
+# 1.05 GB mapped and the guessed 4.375 GB alias region refused the next (0x1803). A 16 GB alias region; the heap region
+# is 256 MB (the provisional block left 128 MB)
 mem_reserve	0x430000000
 mem_alias	0x400000000
 mem_stack	0x10000000
