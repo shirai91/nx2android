@@ -1,0 +1,35 @@
+# Picture Painting Puzzle 1000 (0100A1A00C5D8000): Unity on NVN, SDK 4, update 1.0.2 (v131072). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100A1A00C5D8000
+program_id	0100A1A00C5D8000
+
+# ---- App ----
+name	Picture Painting Puzzle 1000!
+ipa	PicturePaintingPuzzle1000.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=4568fd21ef8b6348b2299f2424006773	subsdk0=303578054faefc2198114b62e408c498	sdk=e01ad5381c948c4ec3b0bb210b08d5c8
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/Switch/test
+zip_store	.dat:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Picture Painting Puzzle 1000! shaders
