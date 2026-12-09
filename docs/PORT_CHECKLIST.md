@@ -103,7 +103,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Octopath Traveler 0 (Chinese release) · `01001300232F4000`
 - [x] Octopath Traveler 0 · `01005270232F2000`
 - [x] Octopath Traveler II · `0100A3501946E000` · 60 fps with 1.1.1
-- [x] OCTOPATH TRAVELER · `010057D006492000` · plays; saving checked, battles not checked yet
+- [x] OCTOPATH TRAVELER · `010057D006492000` · plays; saving and a battle checked
 - [x] ŌKAMI HD · `0100276009872000`
 - [x] Ori and the Will of the Wisps · `01008DD013200000` · experimental; startup lock fix unavailable
 - [x] Paper Mario: The Origami King · `0100A3900C3E2000`

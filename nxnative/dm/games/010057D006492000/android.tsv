@@ -17,7 +17,9 @@
 # Later on 2026-12-09: a new game as Therion, his prologue in Bolderfall at night, free walking through the town, the main menu, a save at a save point (slot 1,
 # "Save successful"), the app closed and started again, Continue, the save and an autosave listed, the save loaded back to the same spot. Frame captures while
 # walking through the town at night (60 frames): no block goes black for a frame; the dark blue night sky and the dark cliff faces are the scene's lighting.
-# Not yet seen: a battle (the town's exits are closed until a story step that was not found by remote control).
+# Battle (2026-12-09, new game as H'aanit, Provoke on a fledgling hunter in S'warkii): the battle transition, Summon Beast,
+# BREAK, hit effects and smoke drew correctly; 300 captured frames had no one-frame black blocks. The black frames at the
+# start are the game's own transition (the field breaks into pieces and goes to black), not a bug.
 status	playable
 tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.t010057d006492000
