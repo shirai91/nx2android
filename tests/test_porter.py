@@ -397,7 +397,7 @@ class Misc(unittest.TestCase):
 
     def test_sysdata_needs_firmware(self):   # a profile with the standard shared font fails before any stage without --firmware or --shared-font: the game would not start
         text = pipeline.sysdata_needs_firmware('Super Smash Bros. Ultimate', [0x0100000000000811, 0x0100000000000810])
-        self.assertIn('does not start', text); self.assertIn('(0100000000000811, 0100000000000810', text); self.assertIn('U+25A1', text)
+        self.assertIn("needs your console's firmware", text); self.assertIn('Setup tab', text); self.assertIn('(0100000000000811, 0100000000000810)', text); self.assertIn('U+25A1', text)
         self.assertIn('--firmware', text); self.assertIn('Firmware folder', text); self.assertIn('--shared-font', text); self.assertNotIn('\n', text)
         src = Path(pipeline.__file__).read_text(encoding='utf-8')
         self.assertIn('if FONT_STANDARD in ap.sysdata and not o.firmware and not o.shared_font:', src)
