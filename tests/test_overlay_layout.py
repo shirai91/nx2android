@@ -27,6 +27,8 @@ static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
+int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
