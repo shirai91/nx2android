@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
     // four tabs (a fifth, Multiplayer, only when the build has local play), thirteen logical rows each (fixed 5-row viewport with scroll); the Counter tab:
     // the five rows (FPS, SOC, BAT, driver, graph) then blanks; the Style tab: the four choices then blanks
     assert(OVM_TABS == 5 && ov_menu_tabs() == 4 && OVM_PER_TAB == 14 && OVM_ROWS == 16);
-    assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 14) == OVM_RESUME);
+    assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 15) == OVM_RESUME);
     assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == -1);
     const int counter[5] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
     for (int r = 0; r < 5; r++) { assert(ov_menu_item(2, r + 1) == counter[r]); assert(ov_menu_item(3, r + 1) == style[r]); }
