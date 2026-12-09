@@ -3,8 +3,18 @@
 # a 64-bit compare (patch_nso.py), the sparse tile layout queries and a virtual pool per streamed texture read through its page table (hle_nvn.c, gfx_vk_tex.c), and the automatic
 # block height for sparse textures smaller than a tile (nvn_tex.c: the menus' button frames and the travelers' signatures were scrambled).
 # Tested 2026-11-03 on the Red Magic Astra (NP05J, Snapdragon 8 Elite, Adreno 830, Android 16): the boot, the title, a new game, the traveler selection and its confirmation at 30 fps,
-# no red log line. Not yet seen: a story opening, a battle.
-status	boots
-tested	v327680 Red Magic Astra NP05J (Snapdragon 8 Elite, Adreno 830, Android 16)
+# no red log line.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the language notice, the
+# title, a new game as Cyrus, the opening in the classroom, the tutorials, free walking through the academy halls, the main menu, handheld. 30 fps by itself (the game's
+# own cap, as on Switch: frame work p50 33.3 ms, GPU about 3 ms), footprint about 1.5 GB. Frame captures while walking (150 frames): no flash, luma steady.
+# Black areas judged normal: hard black notches under the front edge of raised floors (classroom, throne room) stay fixed to the floor and shrink with the camera's
+# parallax, so they are the dark space below the floor slab, not a rendering fault; the dark vignette of the traveler map is the art.
+# The yes/no confirmation shows no cursor until a D-pad press (the game's own focus; A alone does nothing there). One red line: the yield watchdog (a game thread at
+# sdk+0xa2f578 yields about 21,000 times a second): costs CPU only.
+# Not yet seen: a battle, a save point and loading a save (the route out of the academy was not found by remote control).
+status	wip
+tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.t010057d006492000
 orientation	landscape
+readme_image	docs/images/octopath-traveler.jpg
+readme_tag	v0.5.1

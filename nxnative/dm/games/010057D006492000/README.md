@@ -1,0 +1,40 @@
+<!-- game facts: made by docs/gen_tables.py from android.tsv; edit android.tsv, not this block -->
+# OCTOPATH TRAVELER
+
+![OCTOPATH TRAVELER](../../../../docs/images/octopath-traveler.jpg)
+
+| | |
+|---|---|
+| Status | **wip** |
+| Title ID | `010057D006492000` |
+| Tested with nx2android | `v0.5.1` |
+| Tested build and device | v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) |
+| App package | `org.nx2a.t010057d006492000` |
+
+Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
+<!-- end of the game facts -->
+## Game version
+
+- Update 1.0.5.
+- The profile was checked with `v327680` (the `tested` row of android.tsv).
+
+## Frame rate
+
+- 30 fps, as on Switch (the game's own limit). Steady in the story scenes and while walking.
+
+## Tested devices
+
+| Device | GPU | Vulkan driver | Game version | nx2android | Result |
+|---|---|---|---|---|---|
+| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 1.0.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening story, walking through the first town, the menu, docked and handheld; battles and saving not checked yet |
+| Red Magic Astra (NP05J) | Adreno 830 | system | 1.0.5 (v327680) | earlier build | boots: the title, a new game, the traveler choice |
+
+## Options
+
+- None: the default options work.
+
+## Quirks and known issues
+
+- On a yes/no question (for example "Begin your adventure as Cyrus?") no choice is highlighted at first, and A does nothing. Press up or down on the D-pad first, then A.
+- Black notches under the front edge of raised floors are normal: they are the dark space below the floor, as on the Switch.
+- Not checked yet: battles, save points and loading a save.
