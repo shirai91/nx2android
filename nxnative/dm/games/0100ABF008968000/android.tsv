@@ -21,6 +21,8 @@
 # type 3"), the dummy view read zero and the Fresnel term made the whole surface black. DM_VK_CUBE_WIDEN=1 widens such a view to the whole cube; water has its colour
 # and reflections again.
 env	DM_VK_CUBE_WIDEN=1
+# Local play: the game puts the user's Uid in its advertise data and skips a network that advertises its own user, so every install gets a Uid of its own.
+env	DM_UID=auto
 status	playable
 tested	v458752 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.pokemonsword

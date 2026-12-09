@@ -65,10 +65,10 @@ DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (k
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
-DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): 1 = on
+DM_LAN	bool	1	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): on for every game (the pause menu's Multiplayer tab, Local Play off until the player turns it on); 0 = off, no Multiplayer tab
 DM_LANG	str	en-US	porter	?	hle_oe.c main.m front_android.c	the system language the game sees (en-US, ja, fr, ...); system follows the Android locale at app launch
 DM_LANG_SUPPORTED	str		porter	start	front_android.c	space-separated language codes from the title's control data for DM_LANG=system
-DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with `DM_LAN=1`: every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines
+DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with local play on (`DM_LAN`, the pause menu's Local Play): every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines
 DM_LAT_PROBE	int	0	debug	live	gfx_vk_present.c	1 = measures input to screen on the frames themselves: a controller press (a key down, a stick or the hat leaving its centre) starts a probe, and one `[perf] input to screen` line gives the 30 frames after it with each one's present call and on-screen time after the event and how much of the picture changed (copies of each frame at 192x108 while on); 2 also writes those copies as `latprobe_*.ppm` in DM_ROOT
 DM_LAT_PROBE_BOX	str		debug	live	gfx_vk_present.c	`x,y,w,h` in the game's frame: `DM_LAT_PROBE` copies only that part (a character or a cursor, so a small change is not lost at 192x108)
 DM_LINK_VTICK	str		debug,ios	?	nvn_mtl.m	
@@ -269,6 +269,7 @@ DM_TOUCH_HAPTICS	int		debug,ios	?	DmGamepad.m
 DM_TOUCH_LOG	str		debug	?	front_android.c hle_touch.c	DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
 DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries hold it
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
+DM_UID	str		profile	start	hle_account.c front_android.c	the local user's Uid low word in hex (1-16 digits), or auto: a random value made once per install (uid.txt in internal storage); each device needs its own for local multiplayer, because Pokémon Sword and Shield put the Uid in the advertise data and skip a network that advertises their own user
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
 DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded

@@ -372,6 +372,16 @@ class Misc(unittest.TestCase):
         self.assertEqual((o.folder, o.keys, o.firmware, o.vulkan_driver, o.jobs, o.alias_headroom, o.vercode_offset), (Path('game'), Path('k.keys'), Path('fw'), 'system', 3, 4, 7))
         self.assertEqual({f.name for f in dataclasses.fields(pipeline.Options)} - set(vars(a)), set(), 'an Options field with no porter port argument of its name')
 
+    def test_local_multiplayer_has_no_option(self):   # local play is in every game (hle_ldn.c, DM_LAN=0 turns it off) and the pause menu's Local Play toggle opens it: no porter option, no GUI checkbox
+        from porter import cli
+        with self.assertRaises(SystemExit): cli._parser().parse_args(['port', 'x', '--local-multiplayer'])
+        self.assertFalse(hasattr(pipeline.Options(Path('.')), 'local_multiplayer'))
+        gui = (Path(pipeline.__file__).parents[1] / 'gui/app.py').read_text(encoding='utf-8')
+        self.assertNotIn('local-multiplayer', gui)
+        ldn = (Path(pipeline.__file__).parents[1] / 'nxnative/dm/host/hle_ldn.c').read_text(encoding='utf-8')
+        self.assertIn('on = !(e && *e == \'0\')', ldn)   # on unless DM_LAN=0
+        self.assertIn('static _Atomic int g_lan_held = 1;', ldn)   # held (Local Play off) at each launch
+
     def test_no_menu_button_option(self):   # --no-menu-button (issue #397): off unless given; the port then writes DM_MENU_BUTTON=0 to env.txt (front_android.c g_menu_btn)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--no-menu-button']).no_menu_button)
