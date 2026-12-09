@@ -1,0 +1,35 @@
+# Picross Juufuutei Raden's Guide for Pixel Museum (01003D2020ABA000): Jupiter's engine on NVN, SDK 18, update 1.0.3 (v196608). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01003D2020ABA000
+program_id	01003D2020ABA000
+
+# ---- App ----
+name	Picross™ : Juufuutei Raden™'s Guide for Pixel Museum
+ipa	PicrossJuufuuteiRadenSGuideForPixelMuseum.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.0.3	main=48deee85b22633935cffa6243ddc3730	subsdk0=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets.resS
+zip_store	.assets:.bundle:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Picross™ : Juufuutei Raden™'s Guide for Pixel Museum shaders

@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**132 / 174 ported**
+**133 / 175 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -102,6 +102,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
 - [ ] Persona 4 Golden · `010062B01525C000` · upstream profile
 - [ ] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Picross Juufuutei Raden's Guide for Pixel Museum · `01003D2020ABA000`
 - [x] Picross Logiart Grimoire · `010061501E5C4000`
 - [x] Picross Lord of the Nazarick · `010012100E8DC000`
 - [x] Picross Records of the Shield Hero · `01004C602018A000`
