@@ -1,0 +1,36 @@
+# Picross X: Picbits vs Uzboross (0100F08018840000): Unity on NVN, SDK 13, update 1.1.0 (v131072). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100F08018840000
+program_id	0100F08018840000
+
+# ---- App ----
+name	PICROSS X : PICBITS VS UZBOROSS
+ipa	PicrossXPicbitsVsUzboross.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.1.0	main=4f0f49e2051b074b56fb00d7a596a592	subsdk0=a8cb97803f7f442a3b6cce1c7cd4ee4a	sdk=357efc198e728cb5d55265aff304f03c
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/AssetBundles/tutorial_movie_22
+zip_store	.assets:.dat:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as address regions (AllocateAddressRegion) and maps only part of each: in the main menu the regions reached +4.25 GB of the guessed 4.375 GB alias region.
+# A 16 GB alias region, as Picross S4's; the heap region is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	PICROSS X : PICBITS VS UZBOROSS shaders
