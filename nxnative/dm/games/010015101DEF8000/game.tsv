@@ -1,0 +1,36 @@
+# Picross S Namco Legendary Edition (010015101DEF8000): Jupiter, Unity on NVN, SDK 16, update 1.0.2 (v131072). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010015101DEF8000
+program_id	010015101DEF8000
+
+# ---- App ----
+name	PICROSS S NAMCO LEGENDARY edition
+ipa	PicrossSNamcoLegendaryEdition.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=b67a696a58ff1faa912bf917ad5e4814	subsdk0=ff0149d0b5e882b87c2f06a981302b13	sdk=3053b22935e32ddf15ef81997603e5c2
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets
+zip_store	.assets:.dat:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at 0.47 s 38 regions held 3.33 GB with 0.26 GB mapped, the guessed 4.375 GB alias region refused the next (0x1803) and the game crashed.
+# A 16 GB alias region, as Picross S4's; the heap region is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	PICROSS S NAMCO LEGENDARY edition shaders
