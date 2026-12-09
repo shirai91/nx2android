@@ -87,6 +87,7 @@ DM_MOTION_RAW	float		debug	start	front_android.c	opt in to preserving measured a
 DM_MOVIE	str		debug	?	main.c	
 DM_MOVIE_AAC_MPEG_ORDER	str		debug	?	audioconverter_mediacodec.c	
 DM_MOVIE_AUDIO_SLOTS	int		profile	start	hle_movie.c	audio output buffers of a movie with sound (4 up to the decoder's maximum). Default: the maximum
+DM_MOVIE_EOS_EMPTY	bool	0	profile	start	hle_movie.c	1 = an H.264 movie's end-of-stream flag comes back on an empty output after the last picture, not on the last picture: Unreal 4's Electra player drops a flagged output unread and waits for every packet's picture, so FNAF: Security Breach's intro film never ended
 DM_MOVIE_FAST	bool		profile	start	movie_avc.c hle_nvn.c nvn_deswizzle.c	the movie frame's NEON NV12 -> RGBA conversion (bit-exact) and block-linear copies a whole GOB at a time (the same addresses). MMBN Legacy Collection Vol. 1 and 2: 30 -> 60 fps on an Odin 2 in Standard mode
 DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP	bool	0	profile	start	hle_movie.c	1 = native-texture video output accepts client buffer capacity 0 when Data() is a valid NVNtexture object (capacities 1..7 and NULL data are still rejected)
 DM_MOVIE_RESET_STATE	bool	0	profile	start	hle_movie.c movie_avc.c	1 = clear stale AAC packet state on movie decoder reset and reset AVC timestamp remapping on codec close/flush
