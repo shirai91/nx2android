@@ -45,6 +45,8 @@ DM_FPS_TARGET	int		profile	?	hle_fpslock.c loader.c	the frame rate the game is h
 DM_FS	str		debug	?	main.c	
 DM_FSLOG	str		debug	?	hle_fs.c	line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
 DM_FSLOG_HASH	str		debug	?	hle_fs.c	DM_FSLOG_HASH=1: append a column with the FNV-1a 64 of the content read (to compare whether the bytes read from two resource packs match)
+DM_FS_RO_DIRCOUNT_ONCE	bool	1	profile	start	hle_fs.c	1 (default) = GetDirectoryEntryCount counts a directory handle of a read-only mount once and keeps the answer (a game that asks before every entry it reads: Atelier Ryza 1 and 2 from an SD card RomFS); 0 = count on every call as before
+DM_FS_RO_DIRFD	bool	0	profile	start	hle_fs.c	1 = on a read-only mount, OpenFile (read-only) and OpenDirectory open the name relative to its directory kept open, GetEntryType answers from the name index's d_type, GetDirectoryEntryCount uses d_type or fstatat: no host path walk per call (Atelier Ryza 1 and 2 from an SD card RomFS, where each path component is a FUSE lookup); 0 (default) = whole host paths as before
 DM_FULLSCREEN	str		debug,ios	?	front_mac.m	start in fullscreen
 DM_GAME_ARGS_ADD	str		debug	start	main.c	more arguments after the profile's `game_args`, split at spaces: an engine's own options tried without a new port. A shipping Unreal build ignores `-dpcvars=` and `-ini:` (Final Fantasy Resonance: `r.ScreenPercentage=25` changed nothing)
 DM_GAME_ENV	str		debug	?	hle_os.c	
