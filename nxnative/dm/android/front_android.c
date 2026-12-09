@@ -72,20 +72,22 @@ static pthread_mutex_t g_lan_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_lan_state; static uint32_t g_lan_ip, g_lan_ips[8]; static char g_lan_names[8][33];
 static char g_lan_name[33];   // the User Name row (settings.txt lan_name=): "" until the player types one, then the game's own name (DM_NICK) is not used
 static _Atomic int g_lan_ver, g_lan_rows;
+static _Atomic int g_set_lan_ps;   // the Multiplayer tab's Wi-Fi power save (settings.txt lan_ps=): off by default, so the Wi-Fi lock is held while Local Play is on
 static void lan_refresh(void) {
     int st, n, mx; uint32_t ip, ips[8]; char names[8][33];
-    int v = dm_lan_view(&st, &n, &mx, &ip, names, ips) * 2 + dm_lan_held(), rows = 0;
+    int v = (dm_lan_view(&st, &n, &mx, &ip, names, ips) * 2 + dm_lan_held()) * 2 + atomic_load(&g_set_lan_ps), rows = 0;
     for (int k = 0; k < 8; k++) rows |= (names[k][0] != 0) << k;
     pthread_mutex_lock(&g_lan_mu);
     g_lan_state = st; g_lan_ip = ip; memcpy(g_lan_ips, ips, sizeof ips); memcpy(g_lan_names, names, sizeof names);
     pthread_mutex_unlock(&g_lan_mu);
     atomic_store(&g_lan_rows, rows | (st == 3) << 8 | (st == 5) << 9); atomic_store(&g_lan_ver, v);
 }
-// bit 0: the tab shows; bit 1: Local Play is on; bit 2: this device hosts a room; bit 3: it joined one; bits 4..11: the players' rows that hold a player
+// bit 0: the tab shows; bit 1: Local Play is on; bit 2: this device hosts a room; bit 3: it joined one; bits 4..11: the players' rows that hold a player;
+// bit 12: Wi-Fi power save is on
 int dm_menu_lan_available(void) {
     if (!dm_lan_on()) return 0;
     int r = atomic_load(&g_lan_rows);
-    return 1 | !dm_lan_held() << 1 | (r >> 8 & 1) << 2 | (r >> 9 & 1) << 3 | (r & 255) << 4;
+    return 1 | !dm_lan_held() << 1 | (r >> 8 & 1) << 2 | (r >> 9 & 1) << 3 | (r & 255) << 4 | atomic_load(&g_set_lan_ps) << 12;
 }
 static void lan_ip_text(uint32_t ip, char *out, int cap) { const uint8_t *b = (const uint8_t *)&ip; snprintf(out, (size_t)cap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]); }   // (network byte order)
 // The name the row shows: the typed User Name, else DM_NICK, else Player, cut to 10 characters as the game's nickname (hle_account.c)
@@ -207,6 +209,7 @@ static void settings_load(void) {
         else if (sscanf(line, "labels=%d", &v) == 1) atomic_store(&g_set_labels, v != 0);
         else if (sscanf(line, "menu_autohide=%d", &v) == 1) atomic_store(&g_set_menu_autohide, v != 0);
         else if (sscanf(line, "lan=%d", &v) == 1) atomic_store(&g_set_lan, v != 0);
+        else if (sscanf(line, "lan_ps=%d", &v) == 1) atomic_store(&g_set_lan_ps, v != 0);
         else if (!strncmp(line, "lan_name=", 9)) { pthread_mutex_lock(&g_lan_mu); snprintf(g_lan_name, sizeof g_lan_name, "%.*s", 32, line + 9); g_lan_name[strcspn(g_lan_name, "\r\n")] = 0; dm_lan_name_cut(g_lan_name); pthread_mutex_unlock(&g_lan_mu); }   // the Multiplayer tab's User Name
         else if (!strncmp(line, "ui=", 3)) {   // ui=<layout>,<control>,<x>,<y>,<size>[,<hidden>]: x, y in 1/10000 of the window (-1 the layout's place), size in 1/1000
             char lay[16], name[32]; int x, y, z, hid = 0, l, i;
@@ -234,6 +237,7 @@ static void settings_save(void) {
     fprintf(f, "touch=%d\n", atomic_load(&g_set_touch));
     fprintf(f, "menu_autohide=%d\n", atomic_load(&g_set_menu_autohide));
     fprintf(f, "lan=%d\n", atomic_load(&g_set_lan));
+    fprintf(f, "lan_ps=%d\n", atomic_load(&g_set_lan_ps));
     pthread_mutex_lock(&g_lan_mu); if (g_lan_name[0]) fprintf(f, "lan_name=%s\n", g_lan_name); pthread_mutex_unlock(&g_lan_mu);
     for (int l = 0; l < 2; l++) for (int i = 0; i < OV_N; i++) {
         _Atomic int *c = g_cust[0][l][i]; int x = atomic_load(&c[0]), y = atomic_load(&c[1]), z = atomic_load(&c[2]), hid = atomic_load(&c[3]);
@@ -242,6 +246,7 @@ static void settings_save(void) {
     fclose(f); rename(tmp, p);
 }
 void dm_lan_android_start(ANativeActivity *act);   // lan_android.c: the Wi-Fi multicast lock for local play over the LAN (taken when Local Play is first turned on)
+void dm_lan_android_power_save(int on);   // lan_android.c: on, the Wi-Fi lock is released (Android's Wi-Fi power save); off, it is held again
 void dm_haptics_android_start(ANativeActivity *act, int on); void dm_haptics_android_tap(void); void dm_haptics_android_device(int id); void dm_haptics_android_set(int on);
 void dm_haptics_suspend(unsigned reason, int suspended);
 __attribute__((weak)) void dm_overlay_redraw(void) {}   // the backend presents the last frame again (the pause menu changed while the game is held)
@@ -782,9 +787,9 @@ int dm_menu_state(void) {
     if (tab == OVM_TAB_LAN && !dm_lan_on()) atomic_store(&g_menu_tab, tab = 0);
     if (tab == OVM_TAB_LAN) lan_refresh();   // the Multiplayer tab: its change count in place of the export's bits (overlay_layout.h)
     int low = tab == OVM_TAB_LAN ? (atomic_load(&g_lan_ver) & 127) << 20 : (atomic_load(&g_sv_st) & 7) << 20 | (atomic_load(&g_sv_n) & 7) << 24;
-    return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 |
-           (tab & 1) << 8 | (tab >> 1 & 1) << 19 | (tab >> 2 & 1) << 27 | (atomic_load(&g_fps_ver) & 3) << 29 |
-           (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 << 9 | (atomic_load(&g_set_sharp) / 25) << 13 |
+    int hi = atomic_load(&g_menu_hi) + 1, slider = tab == 0 ? (atomic_load(&g_set_opacity) - OV_OPACITY_MIN) / 5 : tab == 1 ? atomic_load(&g_set_sharp) / 25 : 0;   // (overlay_layout.h)
+    return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (hi & 15) << 4 | (hi >> 4 & 1) << 13 |
+           (tab & 1) << 8 | (tab >> 1 & 1) << 19 | (tab >> 2 & 1) << 27 | (atomic_load(&g_fps_ver) & 3) << 29 | (slider & 15) << 9 |
            low | pad_labels() << 28 | atomic_load(&g_set_sr) << 23;
 }
 int dm_touch_passthrough(void) { return atomic_load(&g_set_touch) != 0; }   // gfx_vk_present.c: the Touch input row reads it; hle_touch.c takes the docked mapping from DM_TOUCH_DOCKED alone
@@ -900,6 +905,8 @@ static void menu_do(int item) {
     else if (item == OVM_LAN_ON) {   // saved (settings.txt lan=): the next run starts with Local Play as the player left it. On, the game finds a room or creates one (a game that hosts when none is found)
         int on = dm_lan_held(); if (on) dm_lan_android_start(g_act);
         dm_lan_hold(!on); atomic_store(&g_set_lan, on); settings_save(); lan_refresh(); hold_sync();   // (the open menu holds the game only with Local Play off)
+    } else if (item == OVM_LAN_PS) {   // saved (settings.txt lan_ps=); takes effect at once, also during a game
+        int on = !atomic_load(&g_set_lan_ps); atomic_store(&g_set_lan_ps, on); dm_lan_android_power_save(on); settings_save(); lan_refresh();
     } else if (item == OVM_LAN_NAME) { pthread_t t; if (!pthread_create(&t, NULL, lan_name_entry, NULL)) pthread_detach(t); }
     else if (item > OVM_LAN_ON && item <= OVM_LAN_P7) return;   // (rows that only show)
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
@@ -1860,6 +1867,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     if (!romfs_readable(act, sdk)) { g_quit = 1; return; }   // after the save manager's requests, which need no RomFS
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));
     if (g_lan_name[0]) dm_lan_set_name(g_lan_name);   // the User Name the player typed in an earlier run: the name other players see
+    dm_lan_android_power_save(atomic_load(&g_set_lan_ps));   // (before the Wi-Fi lock is first taken)
     if (atomic_load(&g_set_lan) && dm_lan_on()) { dm_lan_android_start(act); dm_lan_hold(0); }   // Local Play left on in an earlier run: on from the start (the Wi-Fi lock, and no hold)
     g_vm = act->vm;
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }

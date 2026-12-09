@@ -263,7 +263,7 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
        OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY,
-       OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7,
+       OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
        OVM_RESUME, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
             // OVM_ROW_*: the counter's rows on or off; OVM_POS .. OVM_SIZE: its corner, colour, outline and size, one value on with each press (fpso_step below);
@@ -274,20 +274,21 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
             // OVM_MENU_BTN: the on-screen menu button shown or auto-hidden in play (front_android.c dm_menu_btn_autohide)
             // OVM_LAN_*: the Multiplayer tab (local play over the LAN, hle_ldn.c): Local Play, a switch off by default that creates a room when turned on; this
             // device's address; the user name the other players see (a tap types a new one); the room joined; then the players in the room, one row each, in a
-            // box under its title, with a Kick button for the host (dm_menu_lan_text, dm_menu_lan_available)
+            // box under its title, with a Kick button for the host (dm_menu_lan_text, dm_menu_lan_available); OVM_LAN_PS: Wi-Fi power save, a switch off by default
+            // (lan_android.c dm_lan_android_power_save), after Local Play in the tab but last in the enum, out of the OVM_LAN_ON .. OVM_LAN_P7 rows that show text
 #define OVM_TABS 5   // the tabs there can be: the fifth, Multiplayer, only when the build has local play (ov_menu_tabs)
-#define OVM_PER_TAB 13   // (a tab's logical row capacity, at most 14: the highlighted row + 1 fits dm_menu_state's 4 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
+#define OVM_PER_TAB 14   // (a tab's logical row capacity, at most 30: the highlighted row + 1 fits dm_menu_state's 5 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {
-    {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1},
-    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, -1, -1, -1, -1, -1},
-    {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1},
-    {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1},
-    {OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
+    {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1, -1},
+    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, -1, -1, -1, -1, -1, -1},
+    {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+    {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+    {OVM_LAN_ON, OVM_LAN_PS, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
 static const char *const OVM_TAB_NAMES_EN[OVM_TABS] = {"Gamepad", "Game", "Counter", "Style", "Multiplayer"};
 static const char *const OVM_TAB_NAMES_ZH[OVM_TABS] = {"手柄", "游戏", "计数", "样式", "联机"};
 #define OVM_TAB_LAN 4
 // front_android.c: the Multiplayer tab. Bit 0: the tab is shown; bit 1: Local Play is on; bit 2: this device hosts the room (its Kick buttons show);
-// bit 3: this device joined a room (the Room row names its host); bits 4..11: the players' rows (OVM_LAN_P0 ..) that hold a player
+// bit 3: this device joined a room (the Room row names its host); bits 4..11: the players' rows (OVM_LAN_P0 ..) that hold a player; bit 12: Wi-Fi power save is on
 int dm_menu_lan_available(void);
 int dm_menu_lan_text(int item, char *out, int cap);   // front_android.c: an OVM_LAN_* row's value or label ("" for none)
 static inline int ov_menu_tabs(void) { return dm_menu_lan_available() & 1 ? OVM_TABS : OVM_TABS - 1; }
@@ -330,6 +331,7 @@ static inline int ov_menu_item(int tab, int row) {
         int lan = dm_menu_lan_available();
         if (!(lan & 1) || (item >= OVM_LAN_P0 && !(lan >> (4 + item - OVM_LAN_P0) & 1))) return -1;
     }
+    if (item == OVM_LAN_PS && !(dm_menu_lan_available() & 1)) return -1;
     return item;
 }
 #define OV_MENU_ROW 0.115f   // row height, of the window's height
@@ -337,12 +339,14 @@ static inline int ov_menu_item(int tab, int row) {
 #define OV_MENU_PAD 0.03f
 #define OV_OPACITY_MIN 20    // the gamepad's opacity, percent (the Opacity slider, settings.txt opacity=)
 #define OV_OPACITY_MAX 80
-// what the menu shows (-1 = closed): bit 0 the gamepad is on, bit 1 rumble is on, bit 2 docked, bit 3 the frame rate shown, bits 4..7 the highlighted row + 1
-// (0 = none), bit 8 the open tab's first bit, bit 19 its second (the Counter and Style tabs) and bit 27 its third (Multiplayer), bits 9..12 the opacity as
-// steps of 5 from OV_OPACITY_MIN, bits 13..15 the sharpness in 25 percent steps, bit 23 the super resolution is on, bits 20..22 the last export's outcome
+// what the menu shows (-1 = closed): bit 0 the gamepad is on, bit 1 rumble is on, bit 2 docked, bit 3 the frame rate shown, bits 4..7 and 13 the highlighted row + 1
+// (0 = none; bit 13 its fifth bit), bit 8 the open tab's first bit, bit 19 its second (the Counter and Style tabs) and bit 27 its third (Multiplayer), bits 9..12
+// the open tab's slider: on the Gamepad tab the opacity as steps of 5 from OV_OPACITY_MIN, on the Game tab the sharpness in 25 percent steps (0 on the others;
+// bits 14..15 are free), bit 23 the super resolution is on, bits 20..22 the last export's outcome
 // (OVX_*), bits 24..26 a count of exports (its name changes with each; on the Multiplayer tab bits 20..26 count its changes instead), bit 28 the face buttons by label, bits 29..30 a count of the counter options' changes (dm_fps_opts: the panel shows
 // them); bit 31 is never set (a negative state reads as "no menu", which is how a closed one is named). Bit 16: the text entry's panel instead (its edit
 // count below); bit 17: the layout editor (OVE_ST_* below); bit 18: the save picker (OVS_ST)
+static inline int ov_menu_state_hi(int st) { return ((st >> 4 & 15) | (st >> 13 & 1) << 4) - 1; }   // the highlighted row in dm_menu_state, -1 none
 #define OVT_ST 0x10000   // the mode bits of dm_menu_state, one each: OVT_ST the text entry, OVE_ST the layout editor, OVS_ST the save picker (tests/test_menu_bits.py)
 int dm_menu_state(void);
 enum { OVX_IDLE, OVX_BUSY, OVX_DONE, OVX_NOSAVE, OVX_FAILED };   // Export save: the button; copying; the export's name; the game has not saved yet; failed
