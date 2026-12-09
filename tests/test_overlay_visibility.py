@@ -67,6 +67,14 @@ static void menu_tab(int tab) { (void)tab; }
 static void dm_lan_hold(int held) { (void)held; }   // hle_ldn.c, and front_android.c's copy of its view
 static int dm_lan_held(void) { return 0; }
 static void lan_refresh(void) {}
+static _Atomic int g_set_lan;
+static void *g_act;
+static void dm_lan_android_start(void *act) { (void)act; }   // lan_android.c: the Wi-Fi locks
+static void hold_sync(void) {}
+static void *lan_name_entry(void *arg) { return arg; }   // the user name's text entry (no thread is started here)
+#define pthread_t int
+#define pthread_create(t, attr, fn, arg) ((void)(t), (void)(attr), (void)(fn), (void)(arg), 1)
+#define pthread_detach(t) ((void)(t))
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}

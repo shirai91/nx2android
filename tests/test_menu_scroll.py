@@ -139,6 +139,8 @@ static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
 static void dm_haptics_android_tap(void) {}
 static void settings_save(void) {}
+static int dm_lan_kick(int node) { (void)node; return 0; }   // hle_ldn.c: the host's Kick (no players here)
+static void lan_refresh(void) {}
 static int ctl_at(float x,float y,float W,float H) { (void)x;(void)y;(void)W;(void)H;return -1; }
 static void menu_do(int item) { actions++; last_action=item; }
 static void menu_close(void) {}
