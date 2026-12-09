@@ -1,7 +1,7 @@
 # The nx2android desktop app: four tabs over porter.
 #   Port   pick the game folder (porter inspect), options, Port (porter port --progress json): the stage list, the current stage's bar, the log; then open or install the result
 #   Setup  the tools a port needs (porter doctor), downloading the missing ones (porter tools --download), and the saved settings (porter.config): prod.keys, the NDK,
-#          dotnet, adb, the output folder, the device
+#          dotnet, adb, the output folder, the firmware folder (porter port --firmware), the device
 #   Games  the game profiles (porter profiles --all)
 #   Saves  a ported game's save between the device and the PC (porter saves): the save folders on the device, a fresh export to a folder here, an import of a
 #          folder or .zip (a console's save, or an export)
@@ -362,7 +362,7 @@ class PortTab(QWidget):
 # ---------------- Setup ----------------
 class SetupTab(QWidget):
     FIELDS = [('keys', 'prod.keys', 'file'), ('ndk', 'Android NDK folder', 'dir'), ('dotnet', 'dotnet', 'file'), ('adb', 'adb', 'file'),
-              ('out', 'Default output folder', 'dir'), ('device', 'Device (adb serial)', 'text')]
+              ('out', 'Default output folder', 'dir'), ('firmware', 'Firmware folder', 'dir'), ('device', 'Device (adb serial)', 'text')]
 
     def __init__(self, win):
         super().__init__()
@@ -385,7 +385,7 @@ class SetupTab(QWidget):
         s = QGroupBox('Settings'); f = QFormLayout(s); self.edits = {}
         for key, label, kind in self.FIELDS:
             e = QLineEdit(); self.edits[key] = e
-            e.setPlaceholderText({'ndk': 'found automatically', 'dotnet': 'found automatically', 'adb': 'found automatically', 'out': 'the game folder', 'device': 'the only connected device'}.get(key, ''))
+            e.setPlaceholderText({'ndk': 'found automatically', 'dotnet': 'found automatically', 'adb': 'found automatically', 'out': 'the game folder', 'firmware': "your console's system .nca files, for games that read system data", 'device': 'the only connected device'}.get(key, ''))
             f.addRow(label, e if kind == 'text' else path_row(e, lambda _=False, k=key, kd=kind: self.pick(k, kd)))
         row = QHBoxLayout(); save = QPushButton('Save and check'); save.clicked.connect(self.save); row.addStretch(1); row.addWidget(save)
         f.addRow('', row)
