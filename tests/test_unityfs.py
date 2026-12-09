@@ -79,4 +79,12 @@ class ComputeVariants(unittest.TestCase):
             list(unityfs.serialized_objects(serialized(compute_object(), bytes(16)), {}, {72}, {(72, COMPUTE_HASH): tree}))
 
 
+    def test_shader_2019_1_layout(self):
+        # Unity 2019.1 (Depixtion): 2018.3's Shader with the keyword indices split into global and local, without 2019.3's ray tracing program
+        def names(n): return [n.name] + [x for k in n.kids for x in names(k)]
+        seen = names(unityfs.known_tree(48, bytes.fromhex('ba38e7fa8c2561e09fad219bd4b98f3b')))
+        self.assertIn('m_GlobalKeywordIndices', seen); self.assertIn('m_LocalKeywordIndices', seen)
+        self.assertNotIn('m_KeywordIndices', seen); self.assertNotIn('progRayTracing', seen)
+
+
 if __name__ == '__main__': unittest.main()

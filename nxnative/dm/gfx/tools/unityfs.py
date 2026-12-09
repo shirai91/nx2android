@@ -238,6 +238,11 @@ SHADER_2019_4 = (SHADER_2018_3.replace('vector<data:UInt16> m_KeywordIndices;', 
                  .replace('vector<data:unsigned int> offsets; vector<data:unsigned int> compressedLengths; vector<data:unsigned int> decompressedLengths;',
                           'vector<data:vector<data:unsigned int>> offsets; vector<data:vector<data:unsigned int>> compressedLengths; vector<data:vector<data:unsigned int>> decompressedLengths;'))
 assert SHADER_2019_4.count('m_LocalKeywordIndices') == SHADER_2019_4.count('progRayTracing') == 1 and SHADER_2019_4.count('vector<data:vector<data:unsigned int>>') == 3
+# The Unity 2019.1 Shader (Depixtion, Unity 2019.1.5f1: its shaders in Data/Resources/unity default resources, which carries no type trees, and no bundles): 2018.3's with the keyword
+#   indices split into global and local, as in 2019.4, but without 2019.3's ray tracing program and per-tier blob offsets. Found by reading the file's 5 Shaders (type hash ba38e7fa…)
+#   with each candidate: only this one reads all of them to their ends (names, platform 19 and blob lengths as expected); 2018.3's, 2019.4's and the two in between fail (2026-12-09)
+SHADER_2019_1 = SHADER_2018_3.replace('vector<data:UInt16> m_KeywordIndices;', 'vector<data:UInt16> m_GlobalKeywordIndices; vector<data:UInt16> m_LocalKeywordIndices;')
+assert SHADER_2019_1.count('m_LocalKeywordIndices') == 1 and 'progRayTracing' not in SHADER_2019_1
 # The Unity 2017.1 Shader (Kingdom: New Lands, Unity 2017.1.2p1: no bundles, its shaders in Data/*.assets and Data/Resources), from 2017.1.2p1's type tree as AssetRipper's TypeTreeDumps
 # records it (StructsDump/release/2017.1.2p1.dump), checked node for node with the flags: 2018.3's without the zClip state, the multisampled texture flag, struct parameters in constant
 # buffers, the shader requirements per subprogram, the procedural instancing flag and the non-modifiable textures
@@ -286,6 +291,7 @@ KNOWN_TREES = {(CLASS_SHADER, bytes.fromhex('ea424a5fc1e48db62144df956f9e1005'))
                (CLASS_SHADER, bytes.fromhex('a30e3dcf6c6d25153d6f64e5e41caf4e')): ('Shader', SHADER_2020_3),
                (CLASS_SHADER, bytes.fromhex('8db760073e1392061e4a36995f0735af')): ('Shader', SHADER_2018_3),
                (CLASS_SHADER, bytes.fromhex('ed2a06ce7fb8203f6efb5ab5e0ce20d5')): ('Shader', SHADER_2019_4),
+               (CLASS_SHADER, bytes.fromhex('ba38e7fa8c2561e09fad219bd4b98f3b')): ('Shader', SHADER_2019_1),
                (CLASS_SHADER, bytes.fromhex('5d6434c04f879e08410f59355c6dfe0a')): ('Shader', SHADER_2017_1),
                (CLASS_SHADER, bytes.fromhex('266d53113fa30d2b858f2768f92eaa14')): ('Shader', SHADER_2017_3),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('1a95529ac2eb1a97cd9d2a4356bd722f')): ('ComputeShader', COMPUTE_2019_4),
