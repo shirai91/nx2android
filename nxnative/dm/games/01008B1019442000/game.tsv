@@ -1,0 +1,36 @@
+# Piczle Lines 2: Into the Puzzleverse (01008B1019442000): Jupiter's engine on NVN, SDK 14, update 1.03 (v196608). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01008B1019442000
+program_id	01008B1019442000
+
+# ---- App ----
+name	Piczle Lines 2: Into The Puzzleverse
+ipa	PiczleLines2IntoThePuzzleverse.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.03	main=58bd957a2431820342e8e020602baf4b	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	PiczleLines2/Content/Paks/PiczleLines2-Switch.pak
+zip_store	.pak:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Piczle Lines 2: Into The Puzzleverse shaders
