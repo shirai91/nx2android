@@ -1,0 +1,11 @@
+# Pic-a-Pix Pieces on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Jupiter, NVN, SDK 6, update 1.01. Unity (Lightwood Games). Porter's provisional profile as generated; like Pic-a-Pix Deluxe it deletes saveData:/ after its first Commit, which the core answers with path not found since 792cafe7a. Checked: the first puzzle opens and paints, the save commits, a restart opens the piece list.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.picapixpieces
+orientation	landscape
+readme_image	docs/images/pic-a-pix-pieces.jpg
+readme_tag	v0.5.1
