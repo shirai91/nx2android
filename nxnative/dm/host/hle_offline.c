@@ -88,6 +88,10 @@ HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStat
     if (out && ids) for (int i = 0; i < count; i++) { uint64_t *e = out + 3 * i; e[0] = ids[i]; e[1] = 0; e[2] = 0; }
     return RES_OK;
 }
+// The form without a user: Picross S4 (SDK 13) asks at its first menu how much Picross S, S2, S3 and two more were played (bonus puzzles for owners of the earlier
+// games); the SDK's call found no pdm service and crashed reading address 0 at sdk+0x387124. The same answer: never played
+HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsEPKNS_13ApplicationIdEi", "play statistics of other games (no user): never played (no play log on the host)",
+          Result, h_pdm_QueryStats0, uint64_t *out, const uint64_t *ids, int count) { return h_pdm_QueryStats(out, NULL, ids, count); }
 
 // ---------- web: web page applet (online lobby). Unavailable ----------
 HLE_FORCE("_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE", "online lobby web applet (cut)", Result, h_web_Lobby, void *rv, const void *arg) { (void)rv; (void)arg; LOG("web::ShowLobbyPage (cut)"); return RES_FAIL; }
