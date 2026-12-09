@@ -51,6 +51,7 @@ static _Atomic int g_menu_exit_armed;   // front_android.c: Exit game armed (one
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
