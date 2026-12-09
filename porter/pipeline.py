@@ -61,6 +61,7 @@ class Options:
     device: str = ''                   # adb serial
     replace_signer: bool = False       # uninstall an app of the same package signed with another key
     debug: bool = False                # a development build: debug information, debuggable, DM_CTL
+    program: int = 0                   # --program N: program N of a multi-program application, its own app (title ID + N; inputs)
     experimental: bool = False         # a game not ported to Android yet: a provisional profile from upstream's survey (or a copy of its iOS profile), status experimental
     package: str = ''                  # the app's package instead of the profile's (a test install beside another build of the game)
     fps60: bool = False                # 60 fps: the profile's own frame-rate cap, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
@@ -362,6 +363,12 @@ class Port:
         o = self.o
         say(f'game folder: {o.folder}')
         self.app, self.fam = nsp.scan_nsps(o.folder, dumps.EXTS, o.keys, only=getattr(o, 'dump', None))
+        # --program N: program N of a multi-program application (Piczle Lines DX Bundle: its launcher, program 0, starts games 1 and 2 with oe::ExecuteProgram, and the host runs one
+        # program), ported as an app of its own: the profile, work folder and package are title ID + N's, and nx_extract takes that program's NCA
+        nsp.PROGRAM = getattr(o, 'program', 0) or 0
+        if nsp.PROGRAM:
+            if not 0 < nsp.PROGRAM < 16: raise BuildError(f'--program {nsp.PROGRAM}: a program index is 1 to 15')
+            self.app += nsp.PROGRAM; say(f'program {nsp.PROGRAM} of the application: title ID {self.app:016X}')
         tid = f'{self.app:016X}'
         self.work = o.folder / f'{tid}_build'
         g, ap = profiles.by_title(self.app)
