@@ -1,0 +1,11 @@
+# Pictooi on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity, NVN, SDK 10, base game 1.0. Unity 2019.3.15f1: porter's provisional profile as generated, no changes; the game saves only once the first puzzle's dialogue ends and the daily calendar is stamped
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.pictooi
+orientation	landscape
+readme_image	docs/images/pictooi.jpg
+readme_tag	v0.5.1
