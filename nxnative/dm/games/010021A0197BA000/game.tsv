@@ -1,0 +1,35 @@
+# Picross S9 (010021A0197BA000): Jupiter's engine on NVN, SDK 14, update 1.0.1 (v65536). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010021A0197BA000
+program_id	010021A0197BA000
+
+# ---- App ----
+name	Picross S9
+ipa	PicrossS9.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.0.1	main=b89166b276b4ea41aa2fb243172b7b94	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets
+zip_store	.assets:.dat:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Picross S9 shaders
