@@ -15,7 +15,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 <!-- end of the game facts -->
 ## Game version
 
-- Update 1.0.0.
+- Base game 1.0.0 (no update).
 - The profile was checked with `v0` (the `tested` row of android.tsv).
 
 ## Frame rate
