@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**153 / 195 ported**
+**154 / 196 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -141,6 +141,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Piczle Lines 2: Into the Puzzleverse · `01008B1019442000`
 - [x] Piczle Puzzle and Watch Collection · `01001A30155B6000`
 - [ ] Pikmin 4 · `0100B7C00933A000` · upstream profile
+- [x] Pixel Puzzle Makeout League · `010000E00E612000`
 - [x] Pokémon Brilliant Diamond · `0100000011D90000`
 - [x] Pokémon Legends: Arceus · `01001F5010DFA000`
 - [x] Pokémon Legends: Z-A · `0100F43008C44000`
