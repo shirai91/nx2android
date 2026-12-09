@@ -30,7 +30,6 @@ HEAD = r'''
 #include <string.h>
 typedef struct tex_stub tex_t;
 @FMT@
-@GPUDEC@
 @IMG@
 __attribute__((unused)) static const vkfmt_t F_BC4 = {.vk = VK_FORMAT_BC4_UNORM_BLOCK, .bpb = 8, .bw = 4, .bh = 4, .compressed = 1}, F_BC7 = {.vk = VK_FORMAT_BC7_UNORM_BLOCK, .bpb = 16, .bw = 4, .bh = 4, .compressed = 1},
                      F_U16 = {.vk = VK_FORMAT_R16G16B16A16_UINT, .bpb = 8}, F_U32 = {.vk = VK_FORMAT_R32G32B32A32_UINT, .bpb = 16},
@@ -198,7 +197,7 @@ def build_and_run(code, tag):
 class BcDraw(unittest.TestCase):
     def setUp(self):
         header = (ROOT / 'nxnative/dm/android/gfx_vk.h').read_text(encoding='utf-8')
-        self.head = {'@FMT@': between(header, 'typedef struct { VkFormat vk;', 'const vkfmt_t *vk_fmt'), '@GPUDEC@': between(header, 'static inline int vk_bc_gpu_decodes', '\n'),
+        self.head = {'@FMT@': between(header, 'typedef struct { VkFormat vk;', 'const vkfmt_t *vk_fmt'),
                      '@IMG@': between(header, 'typedef struct vkimg vkimg_t;', 'vkimg_t *vk_tex(')}
 
     def fill(self, code, **parts):
