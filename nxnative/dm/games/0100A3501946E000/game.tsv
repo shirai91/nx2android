@@ -1,0 +1,40 @@
+# OCTOPATH TRAVELER II (0100A3501946E000): Square Enix, Unreal Engine 4 on SDK 12, update 1.1.1 (v131072). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100A3501946E000
+program_id	0100A3501946E000
+
+# ---- App ----
+name	OCTOPATH TRAVELER II
+ipa	OctopathTravelerIi.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.1.1	main=0d9649011312f62e93f6a5673a09d7e9	subsdk0=dade22cfe6f24efe62d76409522c850b	sdk=5bcf525f24eb28658a8d67ac27800d9b
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Majesty/Content/Paks/Majesty-Switch.pak
+zip_store	.awb:.pak:.usm:.metallib
+
+# the game caps itself at 30 (t.MaxFPS, rhi.SyncInterval 2); fps_locks.tsv raises both to 60
+fps_target	60
+
+# ---- Memory ----
+# porter's guess for an Unreal game (a 64 GB alias region for the engine's address reservation), kept as it runs on Android: footprint about 2.7 GB on the Legion Y700.
+# An iPhone would need the allocator cut and a capped region (game_args), as Octopath Traveler 0's profile; not done (no iOS test)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	OCTOPATH TRAVELER II shaders

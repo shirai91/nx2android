@@ -1,0 +1,16 @@
+# OCTOPATH TRAVELER II on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Square Enix, Unreal Engine 4 on SDK 12, update 1.1.1; 14,100 shaders, all translated (13,980 in the shader split). Started from porter's provisional profile, with no core change.
+# 60 fps: the game caps itself at 30 (t.MaxFPS 30, rhi.SyncInterval 2), as OCTOPATH TRAVELER 0; fps_locks.tsv raises both (found from their registration, checked live first).
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: initial settings, the title
+# movie, a new game as Castti (the ship prologue: dialogue, tutorials, free walking, Inquire, the minimap; docked) and as Hikari (the battlefield prologue: the battle tutorial
+# won with attacks, Break and Boost, the war camp cutscene; handheld), a save written and loaded after a restart. At 30 fps by its own cap: frame time p50 33.4 ms, 0 dropped;
+# at 60: frame time p50 16.7 / p95 18.1 ms, 3 of 300 dropped, footprint about 2.7 GB. Audio goes out through AudioOut (6 channels, 0 underruns).
+# Flashes and black areas checked with frame captures (630 frames, each 16x16 block checked for one-frame black drops: none): the battle hit flare with its colour split,
+# the BREAK ring, the scene fades and the moving cloud shadows on the desert are the game's own effects.
+# The menu (X) does not open on Castti's ship before the story allows it; Continue on the title stays closed until the game's first story save.
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.octopathtraveler2
+orientation	landscape
+readme_image	docs/images/octopath-traveler-ii.jpg
+readme_tag	v0.5.1
