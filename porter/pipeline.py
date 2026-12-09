@@ -151,6 +151,13 @@ def sysdata_no_firmware(name, ids):   # the one [RED] line for a profile whose s
                        'and a game that needs a glyph they lack can fail at start: --shared-font <ttf> is the other way (every shared font but the button icons)')
     return text
 
+FONT_STANDARD = 0x0100000000000811   # the title every profile that crashed on Android's Roboto takes: the game looks up U+25A1 in it at start and uses the null a font without it gives
+
+def sysdata_needs_firmware(name, ids):   # the error for a profile whose game does not start without the console's standard shared font, when neither --firmware nor --shared-font gives one
+    return (f'{name} does not start without the console\'s shared fonts ({", ".join(f"{t:016x}" for t in ids if t in FONT_TITLES)}, system data from the firmware; its profile\'s '
+            'sysdata line): Android\'s own font lacks U+25A1, which it looks up at start. Give --firmware <your firmware dump\'s system content folder> (once: `porter config '
+            'firmware <folder>`, or Firmware folder on the app\'s Setup tab), or --shared-font <ttf> with a font that has U+25A1')
+
 VERCODE_OFFSET_MAX = 65535   # Switch versions are 65536 apart (v65536, v131072): a rebuild of one, offset by this much at most, stays below the next one's port
 
 
@@ -374,6 +381,8 @@ class Port:
         self.package = o.package or ap.package
         if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): raise BuildError(f'not a package name: {self.package}')
         say(f'game profile: {g.id} {g.get("name", "")} (Android: {ap.status}' + (f', tested on {ap.tested}' if ap.tested else '') + ')')
+        if FONT_STANDARD in ap.sysdata and not o.firmware and not o.shared_font:   # fails now, not after the extraction: the port would not start
+            raise BuildError(sysdata_needs_firmware(g.get('name', g.id), ap.sysdata))
         if ap.vulkan_driver == 'turnip' and not o.vulkan_driver and not self.driver_system:   # android.tsv vulkan_driver turnip: the driver the profile was tested with
             lib = toolchain.find_turnip(self.cfg)
             if lib: o.vulkan_driver = lib.resolve(); say(f"the profile asks for Mesa's Turnip driver (vulkan_driver turnip): {lib} is packed (--vulkan-driver system: the device's driver)")

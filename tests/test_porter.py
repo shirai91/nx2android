@@ -395,6 +395,17 @@ class Misc(unittest.TestCase):
         both = pipeline.sysdata_no_firmware('X', [0x0100000000000802, 0x0100000000000810])
         self.assertIn('MiiModel: the Mii heads', both); self.assertIn('(0100000000000810)', both)
 
+    def test_sysdata_needs_firmware(self):   # a profile with the standard shared font fails before any stage without --firmware or --shared-font: the game would not start
+        text = pipeline.sysdata_needs_firmware('Super Smash Bros. Ultimate', [0x0100000000000811, 0x0100000000000810])
+        self.assertIn('does not start', text); self.assertIn('(0100000000000811, 0100000000000810', text); self.assertIn('U+25A1', text)
+        self.assertIn('--firmware', text); self.assertIn('Firmware folder', text); self.assertIn('--shared-font', text); self.assertNotIn('\n', text)
+        src = Path(pipeline.__file__).read_text(encoding='utf-8')
+        self.assertIn('if FONT_STANDARD in ap.sysdata and not o.firmware and not o.shared_font:', src)
+        self.assertLess(src.index('if FONT_STANDARD in ap.sysdata'), src.index('self.sysdata = self.extract_sysdata(nx)'))   # before the extraction, not after it
+        games = Path(pipeline.__file__).parents[1] / 'nxnative/dm/games'
+        need = sorted(d.name for d in games.iterdir() if (d / 'android.tsv').is_file() and pipeline.FONT_STANDARD in android_profile.AndroidProfile(game.load(d.name)).sysdata)
+        self.assertEqual(need, ['01006A800016E000', '01006B601380E000', '01006BB00C6F0000'])   # Smash, Kirby's Return to Dream Land Deluxe, Link's Awakening: each crashed at start without it
+
     def test_shared_font_option(self):   # --shared-font FILE: parsed, and a file that is not a .ttf fails before any stage
         from porter import cli
         self.assertEqual(cli._parser().parse_args(['port', 'x', '--shared-font', 'cjk.ttf']).shared_font, 'cjk.ttf')
