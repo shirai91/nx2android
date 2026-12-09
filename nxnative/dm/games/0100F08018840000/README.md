@@ -34,4 +34,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known.
+- The menus use a paw pointer: move it with the left stick, then press A (in TV mode the game turns touch off). The first start shows one dialog for each DLC found: B closes it.
