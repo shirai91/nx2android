@@ -1,0 +1,37 @@
+# Five Nights at Freddy's: Sister Location (01003B200E440000): Clickteam Fusion runtime on OpenGL ES (subsdk0 NintendoSDK_OpenGL, served by the host), SDK 10.4.1,
+# update 1.0.2 (v131072). Started from porter's provisional profile; brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01003B200E440000
+program_id	01003B200E440000
+
+# ---- App ----
+name	Five Nights at Freddy's: Sister Location
+ipa	FiveNightsAtFreddysSisterLocation.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=e2e51f208555cc3e069fe355faef3d4e	sdk=d9add76fc264863d85fbbd1d70076c76
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_OpenGL)
+modules	main sdk
+romfs_marker	fnafsl.dat
+zip_store	.dat:.png:.metallib
+
+# ---- Memory ----
+# nninitStartup asks for a heap of 0xC9400000 (the application pool 0xCD500000 - 64 MB of used memory - 1 MB); the provisional 5 GB block with a large alias region left
+# 0x8000000 of heap and it aborted ("SetHeapSize OOM: req 0xc9400000 > cap 0x8000000"). The heap region is the reserve - 0x10000000 - the alias region - the stack
+# (hle_svc.c mem_init): 8 GB with a 4 GB alias region leaves 3.5 GB, as South Park: The Stick of Truth's profile
+mem_reserve	0x200000000
+mem_alias	0x100000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 500 MB of system resource
+sys_resource	0x1f400000
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Five Nights at Freddy's: Sister Location shaders
