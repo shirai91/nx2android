@@ -11,6 +11,9 @@
 # parallax, so they are the dark space below the floor slab, not a rendering fault; the dark vignette of the traveler map is the art.
 # The yes/no confirmation shows no cursor until a D-pad press (the game's own focus; A alone does nothing there). One red line: the yield watchdog (a game thread at
 # sdk+0xa2f578 yields about 21,000 times a second): costs CPU only.
+# 60 fps since 2026-12-09: fps_locks.tsv raises Unreal's t.MaxFPS (the game's own cap of 30) to 60, as the OCTOPATH TRAVELER 0 and II profiles do. On the Legion Y700:
+# frame time p50 16.6 / p95 18.4 ms from the title on, through the classroom story and walking through the academy halls. Frame captures (330 frames) at 60:
+# no block of the picture goes black for a frame; only the 1-pixel outlines of the pixel art shift as the camera scrolls.
 # Not yet seen: a battle, a save point and loading a save (the route out of the academy was not found by remote control).
 status	wip
 tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)

@@ -20,7 +20,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 30 fps, as on Switch (the game's own limit). Steady in the story scenes and while walking.
+- 60 fps (30 on Switch). The game limits itself to 30; the profile raises the engine's limit to 60. Steady in the story scenes and while walking.
 
 ## Tested devices
 

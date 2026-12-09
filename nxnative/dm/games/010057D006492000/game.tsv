@@ -23,6 +23,10 @@ modules	main subsdk0 sdk
 romfs_marker	Kingship/Content/Paks/Kingship-Switch.pak
 zip_store	.awb:.pak:.usm:.metallib
 
+# ---- Frame rate ----
+# the game caps itself at 30 (t.MaxFPS); fps_locks.tsv raises it to 60
+fps_target	60
+
 # ---- Input ----
 # menus and the battle commands take the D-pad
 pad_layout	full

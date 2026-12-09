@@ -1,0 +1,10 @@
+# Engine frame limits kept in game memory that the host raises to the frame-rate target (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the
+# profile header as DM_GAME_FPS_LOCKS). Each row runs only on its main build. ptr_off: a pointer at main + ptr_off to the object holding the field (0: the field is at
+# main + field); kind: FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32; copies: consecutive copies of the value; ptr2: a second pointer at that object + ptr2 (0 = none).
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Octopath Traveler 1.0.5: Unreal Engine 4.18's console variable t.MaxFPS (the game thread's frame limit; the game steps by the time that really passed), the same
+# TAutoConsoleVariable layout as Octopath Traveler 0's (the object in main's bss, at +0x10 the pointer to its value: the game thread's copy, then the render thread's).
+# Its name is UTF-32 in this engine build. Registered in a static constructor at main+0x1bfdb88 (float, IConsoleManager slot 1, default 0; object main+0x50b5688).
+# The present interval needs no row: nvn.SyncInterval (object main+0x5adc4a8, default -1) set to 1 changed nothing. Checked live 2026-12-09 on the Legion Y700
+# with DM_CTL cvarf: frame time 33.3 → 16.6 ms
+67dacc049ceee8585b1583336c565b43	Unreal t.MaxFPS	0x50b5698	0x0	FPS_F32	2	0
