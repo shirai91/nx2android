@@ -1,0 +1,36 @@
+# Squeakross: Home Squeak Home (0100E1D01EB2E000): Unity on NVN, SDK 18, update 1.2 (v262144). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100E1D01EB2E000
+program_id	0100E1D01EB2E000
+
+# ---- App ----
+name	Squeakross: Home Squeak Home
+ipa	SqueakrossHomeSqueakHome.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	1.2	main=fe380299da0f9701c5636e67da8aa4e0	subsdk0=eaa05846a807df718924f51c796ed63c	sdk=ad9ee4518b1d8ca811fbdf35fc4f26d5
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.assets.resS
+zip_store	.assets:.bundle:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as address regions (AllocateAddressRegion) and maps only part of each: AllocateAddressRegion +0x223f000 refused at 0.5 s with 3.33 GB reserved in the 4.38 GB alias region, then CRASH at main+0xb68a08
+# A 16 GB alias region, as Picross S4's; the heap region is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Squeakross: Home Squeak Home shaders
