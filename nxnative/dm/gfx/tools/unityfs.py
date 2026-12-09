@@ -186,6 +186,14 @@ Shader: string m_Name; SerializedShader m_ParsedForm; vector<data:unsigned int> 
 # and all 214 stripped Shader objects read to their exact ends. Keep the older layout intact: its pass headers still contain those two arrays.
 SHADER_6000_0 = SHADER_2022_3.replace('vector<data:Hash128> m_EditorDataHash; vector<data:UInt8> m_Platforms; ', '').replace(
     'bool! m_ShaderIsBaked\n', 'bool! m_ShaderIsBaked; GUID m_AssetGUID\n') + 'GUID: unsigned int data[0]; unsigned int data[1]; unsigned int data[2]; unsigned int data[3]\n'
+# The Unity 2021.3 Shader before 2021.3.10 (Nono Adventure, Unity 2021.3.3f1: no bundles, its 78 shaders in Data/*.assets and Data/Resources, all without type trees): 2022.3's
+#   without the player subprograms and parameter blob indices (2021.3.10), without the stage counts, and with the keyword state mask at the end of each pass instead of each program
+#   (2022.1 moved it). Found by reading every Shader of the game with each candidate and requiring each object to end at its size: only this one does (2026-12-09)
+SHADER_2021_3 = (SHADER_2022_3.replace('vector<data:vector<data:SerializedPlayerSubProgram>> m_PlayerSubPrograms; vector<data:vector<data:unsigned int>> m_ParameterBlobIndices; ', '')
+                 .replace('; vector<data:UInt16> m_SerializedKeywordStateMask\nSerializedPass', '\nSerializedPass')
+                 .replace('SerializedTagMap m_Tags\nSerializedSubShader', 'SerializedTagMap m_Tags; vector<data:UInt16> m_SerializedKeywordStateMask\nSerializedSubShader')
+                 .replace(' vector<data:unsigned int> stageCounts;', ''))
+assert SHADER_2021_3.count('m_SerializedKeywordStateMask') == 1 and 'm_PlayerSubPrograms' not in SHADER_2021_3 and 'stageCounts' not in SHADER_2021_3
 # The Unity 2020.3 Shader (Patrick's Parabox, Unity 2020.3.30f1: only Data/*.assets, its shaders the built-in ones in Data/Resources) matches the type tree in Fire Emblem Engage's bundles
 # (Unity 2020.3.18f1), whose hash is the same: global and local keyword indices per subprogram, every subprogram in m_SubPrograms, no parameter blobs, keyword names or stage counts
 SHADER_2020_3 = _SHADER_COMMON + '''SerializedSubProgram: unsigned int m_BlobIndex; ParserBindChannels m_Channels; vector<data:UInt16> m_GlobalKeywordIndices; vector<data:UInt16> m_LocalKeywordIndices; SInt8 m_ShaderHardwareTier; SInt8! m_GpuProgramType; SerializedProgramParameters m_Parameters; int m_ShaderRequirements
@@ -292,6 +300,7 @@ KNOWN_TREES = {(CLASS_SHADER, bytes.fromhex('ea424a5fc1e48db62144df956f9e1005'))
                (CLASS_SHADER, bytes.fromhex('8db760073e1392061e4a36995f0735af')): ('Shader', SHADER_2018_3),
                (CLASS_SHADER, bytes.fromhex('ed2a06ce7fb8203f6efb5ab5e0ce20d5')): ('Shader', SHADER_2019_4),
                (CLASS_SHADER, bytes.fromhex('ba38e7fa8c2561e09fad219bd4b98f3b')): ('Shader', SHADER_2019_1),
+               (CLASS_SHADER, bytes.fromhex('d8236c9bd87d85edb203acf352348124')): ('Shader', SHADER_2021_3),
                (CLASS_SHADER, bytes.fromhex('5d6434c04f879e08410f59355c6dfe0a')): ('Shader', SHADER_2017_1),
                (CLASS_SHADER, bytes.fromhex('266d53113fa30d2b858f2768f92eaa14')): ('Shader', SHADER_2017_3),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('1a95529ac2eb1a97cd9d2a4356bd722f')): ('ComputeShader', COMPUTE_2019_4),

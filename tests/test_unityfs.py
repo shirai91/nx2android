@@ -87,4 +87,12 @@ class ComputeVariants(unittest.TestCase):
         self.assertNotIn('m_KeywordIndices', seen); self.assertNotIn('progRayTracing', seen)
 
 
+    def test_shader_2021_3_layout(self):
+        # Unity 2021.3.3 (Nono Adventure): the keyword state mask on the pass, no player subprograms, parameter blob indices or stage counts
+        def path(n, pre=''): return [pre + n.name] + [x for k in n.kids for x in path(k, pre + n.name + '/')]
+        seen = path(unityfs.known_tree(48, bytes.fromhex('d8236c9bd87d85edb203acf352348124')))
+        self.assertTrue(any(p.endswith('m_Passes/Array/data/m_SerializedKeywordStateMask') for p in seen))
+        self.assertFalse(any(p.endswith(('m_PlayerSubPrograms', 'm_ParameterBlobIndices', 'stageCounts')) for p in seen))
+
+
 if __name__ == '__main__': unittest.main()
