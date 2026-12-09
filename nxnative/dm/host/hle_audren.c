@@ -102,12 +102,12 @@ typedef struct { void *ptr; uint64_t cap, size; } gbuf;       // same as the fro
 // ExecuteAudioRendererRendering. Such an event is replaced with one the host owns (auto-clear), which nothing waits on
 static int g_ev_layout;   // 1: the handle's second word is the event itself (SDK 10 and older, with DM_AUDREN_EVENT_DIRECT: Refunct's sdk+0x8adf8 stores it and
                           // ExecuteAudioRendererRendering passes it to SignalSystemEvent); 2: it holds a slot whose first word is the event (SDK 11 and newer, FM24 Touch).
-                          // 0: this SDK keeps neither, and the check stays off
+                          // 0: this SDK keeps neither, and the check stays off. 3: SDK 10 and older whose event was a local event at open, made an inter-process one there (below)
 // Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
 // on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
 // (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
 static void ev_check(void) {
-    if (!g_ev_layout || !g_handle[1]) return;
+    if (!g_ev_layout || g_ev_layout == 3 || !g_handle[1]) return;   // layout 3: the host owns the binding, nothing to replace
     void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
     if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
     uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
@@ -160,7 +160,7 @@ static void render_main(void *arg) {
             // SDK 10 and older without the layout check take the same path: Pixel Puzzle Makeout League (SDK 10.4.1) destroys its intro movie renderer's event when the movie
             // stops, inside such a render, and SignalSystemEvent aborted (sdk+0x33a2ac from ExecuteAudioRendererRendering+0x3c, every start). The event is the second word there too
             ev_check(); g_frame_n = 0; t_which = 1;
-            void *ev1 = g_ev_layout == 1 || (!g_ev_layout && DM_SDK_OLD(dm_sdk_major())) ? g_handle[1] : NULL, *ev2 = ev1 ? NULL : g_handle[1];
+            void *ev1 = g_ev_layout == 1 || (!g_ev_layout && DM_SDK_OLD(dm_sdk_major())) ? g_handle[1] : NULL, *ev2 = ev1 || g_ev_layout == 3 ? NULL : g_handle[1];
             // SDK 10 and older keep the event itself at the handle's second word, and the render signals it. One that is no event (state neither 1 nor 2: Five Nights at
             // Freddy's: Sister Location's, state 0 from the open on, SDK 10.4.1) aborted the first render in SignalSystemEvent (sdk+0x33a2a8): the path above renders without
             // it and leaves it unsignalled, since nothing can wait on it. Read only: OCTOPATH TRAVELER (SDK 3.5.1) crashed when the event check wrote here (ev_check, layout 1)
@@ -169,6 +169,7 @@ static void render_main(void *arg) {
             exec(g_handle[0], ev2); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
             if (ev1) { uint8_t st = ((const uint8_t *)ev1)[0x28]; static void (*sig)(void *); if (!sig) sig = gsym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
                        if ((st == 1 || st == 2) && sig) sig(ev1); }
+            if (g_ev_layout == 3) hle_signal_bound_system_event(g_handle[1]);   // by its kernel handle: the game may have moved the struct (layout 3 above)
         }
         pthread_mutex_unlock(&g_order_mu);
         if (g_second > 0) {   // the second renderer (DM_AUDREN_SECOND): one frame per block, mixed in
@@ -247,8 +248,16 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     { static int direct = -1; if (direct < 0) { const char *e = getenv("DM_AUDREN_EVENT_DIRECT"); direct = e && atoi(e) != 0; }
       void *ev0 = handle[1]; uint8_t st = 0; g_ev_layout = 0;   // every open decides anew (a close and reopen must not keep an earlier layout)
       if (ev0 && direct && ev0 == ev) { st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = (st == 1 || st == 2) ? 1 : 0; }
+      // SDK 10 and older in the host's manual mode make the renderer's event a local nn::os event (state 1), whose first words point at the struct itself. Piczle Lines DX
+      // (Unreal Engine 4, SDK 9) moves the struct after the open: the old memory held another object by the first render (state 108), the render left the moved event
+      // unsignalled and the audio thread waited forever (3 frames shown; another run aborted on a SignalEvent with a garbage handle). On the Switch the service signals the
+      // event through a kernel handle, which a move keeps: the event is made an inter-process one here, on the opening thread, and the render thread signals it by its handle
+      else if (ev0 && ev0 == ev && DM_SDK_OLD(dm_sdk_major()) && ((const uint8_t *)ev0)[0x28] == 1 && !(getenv("DM_AUDREN_EVENT_KEEP") && atoi(getenv("DM_AUDREN_EVENT_KEEP")))) {
+          int clear = ((const uint8_t *)ev0)[0x12];   // the local event's clear mode (EventType +0x12), kept
+          static void (*destroy)(void *); if (!destroy) destroy = gsym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
+          if (destroy) { destroy(ev0); hle_rebind_system_event(ev0, clear); st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = st == 2 ? 3 : 0; } }
       else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
-      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : ""); }
+      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : g_ev_layout == 3 ? "made inter-process, signalled by its handle" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
     return r;
