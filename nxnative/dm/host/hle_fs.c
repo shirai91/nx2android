@@ -264,7 +264,7 @@ static const dir_index *dir_index_get(const char *dir) {
 // on an SD card (FUSE over exFAT, MediaProvider) each of those lookups can wait on the FUSE daemon. Atelier Ryza from an SD card RomFS took about 95 s to its title, its two loader
 // threads blocked in FUSE lookups (fuse_dentry_revalidate, request_wait_answer) about half of the time, while reads ran at 25 MiB/s.
 static dir_index *g_hit_dir; static const name_ent *g_hit;
-static int ro_dirfd_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_FS_RO_DIRFD"); on = e && atoi(e) > 0; if (on) LOG("fs: read-only mounts open names relative to their directory (DM_FS_RO_DIRFD)"); } return on; }
+static int ro_dirfd_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_FS_RO_DIRFD"); on = !e || !*e || atoi(e) > 0; if (on) LOG("fs: read-only mounts open names relative to their directory (DM_FS_RO_DIRFD)"); } return on; }
 static int hit_dirfd(void) {   // the directory of the last resolved read-only name, opened once; -1 if none (caller holds PATH_LOCK)
     dir_index *x = g_hit_dir; if (!x || !g_hit) return -1;
     if (x->fd == -1) { static int nfd;   // directories kept open: capped, as each holds a descriptor for the whole run
