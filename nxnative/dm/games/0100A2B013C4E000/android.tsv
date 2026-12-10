@@ -1,0 +1,11 @@
+# Puppy Cross on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# a native engine whose name is not known (spisettings.ini, its log names Construct 3 / c3), NVN, SDK 14, update 1.0.2. its shaders are GLSL files it compiles at run time with GLSLC, now found by the porter (core fix 131dc5a34); 13 outputs captured, no draw left without a program; the dog splash stays about 35 s at each start on the Y700
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.puppycross
+orientation	landscape
+readme_image	docs/images/puppy-cross.jpg
+readme_tag	v0.5.1

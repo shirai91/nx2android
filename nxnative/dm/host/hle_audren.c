@@ -28,6 +28,7 @@ void dm_pcmout_wait(void *k, int ms);
 // P_SIZE: bytes of the game's AudioRendererParameter copied before the two fields are changed. SDK 16's struct is 0x38 bytes; SDK 8's (Link's Awakening) has one more word,
 // its revision at +0x38: copying only 0x38 left the revision uninitialized and the SDK rejected it (CheckValidRevision, Result 0x499). The SDK reads only its own size of the copy
 enum { P_DEVICE = 0x2c, P_MODE = 0x30, P_SIZE = 0x40, WORK_PAGE = 0x1000, FRAME_MAX = 1024, NBUF = 4 };
+static int g_nmix;   // the renderer's mix buffer count (AudioRendererParameter +8; the largest of the open renderers): DeviceSink's input indices name buffers below it
 static void *gsym(const char *n) { void *p = guest_sym(n); if (!p) die("audren: missing SDK symbol %s", n); return p; }
 static void cpu_manual(uint8_t *dst, const uint8_t *src) { memcpy(dst, src, P_SIZE); *(int32_t *)(dst + P_DEVICE) = 1; *(int32_t *)(dst + P_MODE) = 1; }
 
@@ -101,12 +102,12 @@ typedef struct { void *ptr; uint64_t cap, size; } gbuf;       // same as the fro
 // ExecuteAudioRendererRendering. Such an event is replaced with one the host owns (auto-clear), which nothing waits on
 static int g_ev_layout;   // 1: the handle's second word is the event itself (SDK 10 and older, with DM_AUDREN_EVENT_DIRECT: Refunct's sdk+0x8adf8 stores it and
                           // ExecuteAudioRendererRendering passes it to SignalSystemEvent); 2: it holds a slot whose first word is the event (SDK 11 and newer, FM24 Touch).
-                          // 0: this SDK keeps neither, and the check stays off
+                          // 0: this SDK keeps neither, and the check stays off. 3: SDK 10 and older whose event was a local event at open, made an inter-process one there (below)
 // Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
 // on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
 // (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
 static void ev_check(void) {
-    if (!g_ev_layout || !g_handle[1]) return;
+    if (!g_ev_layout || g_ev_layout == 3 || !g_handle[1]) return;   // layout 3: the host owns the binding, nothing to replace
     void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
     if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
     uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
@@ -156,15 +157,19 @@ static void render_main(void *arg) {
             // second argument (none when NULL: sdk+0x1545f0 in Moving Out's SDK 9.4.1), and the render can wait on the renderer's update lock while an update waits for
             // queue space (up to 50 ms, h_ars_Update). Moving Out destroys a movie renderer's event before it closes the renderer: skipping a movie with A in handheld
             // destroyed it inside that wait, after ev_check, and SignalSystemEvent aborted (state not 1 or 2; 2 of 2 skips)
-            ev_check(); g_frame_n = 0; t_which = 1; void *ev1 = g_ev_layout == 1 ? g_handle[1] : NULL, *ev2 = ev1 ? NULL : g_handle[1];
+            // SDK 10 and older without the layout check take the same path: Pixel Puzzle Makeout League (SDK 10.4.1) destroys its intro movie renderer's event when the movie
+            // stops, inside such a render, and SignalSystemEvent aborted (sdk+0x33a2ac from ExecuteAudioRendererRendering+0x3c, every start). The event is the second word there too
+            ev_check(); g_frame_n = 0; t_which = 1;
+            void *ev1 = g_ev_layout == 1 || (!g_ev_layout && DM_SDK_OLD(dm_sdk_major())) ? g_handle[1] : NULL, *ev2 = ev1 || g_ev_layout == 3 ? NULL : g_handle[1];
             // SDK 10 and older keep the event itself at the handle's second word, and the render signals it. One that is no event (state neither 1 nor 2: Five Nights at
-            // Freddy's: Sister Location's, state 0 from the open on, SDK 10.4.1) aborted the first render in SignalSystemEvent (sdk+0x33a2a8): render without one, as the
-            // SDK does for NULL, since nothing can wait on it. Read only: OCTOPATH TRAVELER (SDK 3.5.1) crashed when the event check wrote here (ev_check, layout 1)
-            if (ev2 && !g_ev_layout && DM_SDK_OLD(dm_sdk_major())) { uint8_t st = ((const uint8_t *)ev2)[0x28];
-                if (st != 1 && st != 2) { static int said; if (!said++) LOG("audren: the renderer's event %p is no event (state %d): rendering without it", ev2, st); ev2 = NULL; } }
+            // Freddy's: Sister Location's, state 0 from the open on, SDK 10.4.1) aborted the first render in SignalSystemEvent (sdk+0x33a2a8): the path above renders without
+            // it and leaves it unsignalled, since nothing can wait on it. Read only: OCTOPATH TRAVELER (SDK 3.5.1) crashed when the event check wrote here (ev_check, layout 1)
+            if (ev1 && !g_ev_layout) { uint8_t st = ((const uint8_t *)ev1)[0x28];
+                if (st != 1 && st != 2) { static int said; if (!said++) LOG("audren: the renderer's event %p is no event (state %d): rendering without it", ev1, st); } }
             exec(g_handle[0], ev2); t_which = 0; got = g_frame_n; if (got) memcpy(b->ptr, g_frame, (size_t)got * 4);
             if (ev1) { uint8_t st = ((const uint8_t *)ev1)[0x28]; static void (*sig)(void *); if (!sig) sig = gsym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
                        if ((st == 1 || st == 2) && sig) sig(ev1); }
+            if (g_ev_layout == 3) hle_signal_bound_system_event(g_handle[1]);   // by its kernel handle: the game may have moved the struct (layout 3 above)
         }
         pthread_mutex_unlock(&g_order_mu);
         if (g_second > 0) {   // the second renderer (DM_AUDREN_SECOND): one frame per block, mixed in
@@ -208,7 +213,7 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (!orig_ev) orig_ev = gsym("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEventERKNS0_22AudioRendererParameterEPvm");
     if (!orig) orig = gsym("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleERKNS0_22AudioRendererParameterEPvm");
     if (t_in_open) return orig(handle, param, work, sz);
-    uint8_t p[P_SIZE]; cpu_manual(p, param);
+    uint8_t p[P_SIZE]; cpu_manual(p, param); if (*(int32_t *)(param + 8) > g_nmix) g_nmix = *(int32_t *)(param + 8);
     LOG("audren: OpenAudioRenderer%s rate %d samples per frame %d mix buffers %d submixes %d voices %d sinks %d effects %d splitters %d (original device %d mode %d → CPU / manual) work buffer %p+%#zx",
         ev ? "" : " (no event)", *(int32_t *)param, *(int32_t *)(param + 4), *(int32_t *)(param + 8), *(int32_t *)(param + 0xc), *(int32_t *)(param + 0x10), *(int32_t *)(param + 0x14),
         *(int32_t *)(param + 0x18), *(int32_t *)(param + 0x24), *(int32_t *)(param + P_DEVICE), *(int32_t *)(param + P_MODE), work, sz);
@@ -243,8 +248,16 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     { static int direct = -1; if (direct < 0) { const char *e = getenv("DM_AUDREN_EVENT_DIRECT"); direct = e && atoi(e) != 0; }
       void *ev0 = handle[1]; uint8_t st = 0; g_ev_layout = 0;   // every open decides anew (a close and reopen must not keep an earlier layout)
       if (ev0 && direct && ev0 == ev) { st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = (st == 1 || st == 2) ? 1 : 0; }
+      // SDK 10 and older in the host's manual mode make the renderer's event a local nn::os event (state 1), whose first words point at the struct itself. Piczle Lines DX
+      // (Unreal Engine 4, SDK 9) moves the struct after the open: the old memory held another object by the first render (state 108), the render left the moved event
+      // unsignalled and the audio thread waited forever (3 frames shown; another run aborted on a SignalEvent with a garbage handle). On the Switch the service signals the
+      // event through a kernel handle, which a move keeps: the event is made an inter-process one here, on the opening thread, and the render thread signals it by its handle
+      else if (ev0 && ev0 == ev && DM_SDK_OLD(dm_sdk_major()) && ((const uint8_t *)ev0)[0x28] == 1 && !(getenv("DM_AUDREN_EVENT_KEEP") && atoi(getenv("DM_AUDREN_EVENT_KEEP")))) {
+          int clear = ((const uint8_t *)ev0)[0x12];   // the local event's clear mode (EventType +0x12), kept
+          static void (*destroy)(void *); if (!destroy) destroy = gsym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
+          if (destroy) { destroy(ev0); hle_rebind_system_event(ev0, clear); st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = st == 2 ? 3 : 0; } }
       else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
-      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : ""); }
+      LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : g_ev_layout == 3 ? "made inter-process, signalled by its handle" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
     return r;
@@ -339,17 +352,21 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
     }
     if (!hist_logged && layout_done && ncmd > 4) {   // first full command list (once the layout is known): command ID histogram and the sink ID check
         hist_logged = 1;
-        int hist[64] = {0}, cand = -1, ncand = 0, cand4 = -1, ncand4 = 0, cand5 = -1, ncand5 = 0, sink_sz = 0x148 + sink_body(); const uint8_t *q = cl + 0x20; char line[512]; size_t o = 0;
+        int hist[64] = {0}, idsz[64] = {0}, csz = -1, ncsz = 0, cand = -1, ncand = 0, cand4 = -1, ncand4 = 0, cand5 = -1, ncand5 = 0, sink_sz = 0x148 + sink_body(); const uint8_t *q = cl + 0x20; char line[512]; size_t o = 0;
         for (uint32_t i = 0; i < ncmd && cmd_ok(q, cend); i++) {
-            int sz = cmd_size(q); hist[cmd_id(q) & 63]++;
+            int sz = cmd_size(q); hist[cmd_id(q) & 63]++; if (!idsz[cmd_id(q) & 63]) idsz[cmd_id(q) & 63] = sz;
+            if (sz == sink_sz) { csz = cmd_id(q); ncsz++; }
             if (sz == sink_sz && *(const uint32_t *)(q + 0x130 + sink_body()) - 1 < 6) { cand = cmd_id(q); ncand++; }
             if (g_hdr6 && sz == 0x130 && *(const uint32_t *)(q + 0x120) - 1 < 6) { cand4 = cmd_id(q); ncand4++; }
             if (g_hdr6 && sz == 0x138 && *(const uint32_t *)(q + 0x120) - 1 < 6) { cand5 = cmd_id(q); ncand5++; }
             q += sz;
         }
-        for (int k = 0; k < 64; k++) if (hist[k]) o += snprintf(line + o, sizeof line - o, " %d×%d", k, hist[k]);
-        LOG("audren: first-frame commands %u, by command ID: %s", ncmd, line);
-        if (!hist[g_sink_id & 63] && ncand == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_sink_id, cand); g_sink_id = cand; }
+        for (int k = 0; k < 64; k++) if (hist[k]) o += snprintf(line + o, sizeof line - o, " %d×%d (%#x)", k, hist[k], idsz[k]);
+        LOG("audren: first-frame commands %u, by command ID (count, first one's size): %s", ncmd, line);
+        // SDK 8 (Piczle Cross Adventure, 3 effects): DeviceSink is ID 0x10 and the list has another command with ID 0x13, which was read as the sink; its other fields were read as
+        // the input count and indices, and the render thread read past the mix buffers and crashed (SIGSEGV in capture, 2026-12-09). A command of the expected ID that is not DeviceSink's size is not the sink: the one command of that size is
+        if (hist[g_sink_id & 63] && idsz[g_sink_id & 63] != sink_sz && ncsz == 1) { LOG("audren: command ID %#x is %#x bytes, not DeviceSink's %#x; the only %#x-byte command is ID %#x, taking it as DeviceSink", g_sink_id, idsz[g_sink_id & 63], sink_sz, sink_sz, csz); g_sink_id = csz; }
+        else if (!hist[g_sink_id & 63] && ncand == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x148-byte command is ID %#x, taking it as DeviceSink", g_sink_id, cand); g_sink_id = cand; }
         else if (!hist[g_sink_id & 63] && !ncand && ncand4 == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x130-byte command is ID %#x, taking it as the SDK 4 DeviceSink", g_sink_id, cand4); g_sink_id = cand4; g_sink4 = 1; }
         else if (!hist[g_sink_id & 63] && !ncand && !ncand4 && ncand5 == 1) { LOG("audren: no command with ID %#x in the command list; the only 0x138-byte command is ID %#x, taking it as the SDK 5 DeviceSink", g_sink_id, cand5); g_sink_id = cand5; g_sink4 = 2; }
         else if (!hist[g_sink_id & 63]) LOG("[RED] audren: no DeviceSink (ID %#x) in the command list, %d commands of %#x bytes: the game will have no sound", g_sink_id, ncand, sink_sz);
@@ -366,6 +383,9 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
             if (!logged++) LOG("audren: DeviceSink inputs %u (%d %d …) rate %u samples per frame %u mix buffer %p upsample buffer %p%s", nin, nin ? in[0] : -1, nin > 1 ? in[1] : -1, rate, samples, (void *)mix, (void *)up,
                                rate == 32000 ? " (32 kHz: resampled to 48 kHz on the host)" : "");
             if (!nin || samples > (rate == 48000 ? FRAME_MAX : FRAME_MAX * 2 / 3 - 1)) return 0;
+            for (uint32_t j = 0; j < nin && j < 6; j++) if (in[j] < 0 || (g_nmix && in[j] >= g_nmix)) {   // not a mix buffer: the command is not DeviceSink after all (a layout not known here); silence, not a read past the buffers
+                static int bad; if (!bad++) LOG("[RED] audren: DeviceSink (ID %#x) input %u names mix buffer %d of %d: not the sink's layout, no sound", g_sink_id, j, in[j], g_nmix);
+                return 0; }
             if (rate != 48000 && rate != 32000) { static int once; if (!once++) LOG("[RED] audren: renderer sample rate %u (the SDK takes 32000 or 48000): no sound", rate); return 0; }
             // Input buffers: the mix buffers the DeviceSink inputs name, at the renderer's rate (with CPU rendering the SDK makes no upsampler, below)
             const int32_t *ch[6]; uint32_t k = nin > 6 ? 6 : nin;

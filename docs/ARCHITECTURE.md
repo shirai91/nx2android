@@ -433,6 +433,8 @@ The split reads version 1 shader libraries directly from Unreal version 8 paks, 
 
 **Experimental ports** (`--experimental`, the GUI's Experimental box): a game without an Android profile. With no profile at all, upstream's survey (`<game folder>/<title ID>_survey/survey.md`) guesses a provisional one; with only an iOS profile, that profile is copied. Either way it goes to `<title ID>_build/profile/<title ID>/` with an `android.tsv` of status `experimental`, and every tool finds it there (`DM_GAMES_DIR`). That folder is where a bring-up starts; a game that works gets its profile into `nxnative/dm/games/`.
 
+**One program of a multi-program application** (`--program N`): a bundle whose launcher, program 0, starts its games with `oe::ExecuteProgram` (Piczle Lines DX Bundle). The host runs one program, so program N is ported as an app of its own: its profile, work folder and package are those of title ID + N, and `nx_extract --program N` takes that program's NCA from the base dump (not from a merged dump). It starts without the launcher.
+
 For an Unreal NVN game with virtual address memory, the survey expands the guest block by the same amount as the alias region and keeps the 128 MiB provisional heap. If an older provisional profile has `mem_reserve 0x1028000000` and `mem_alias 0x1008000000` with the default 256 MiB stack, set `mem_reserve` to `0x1030000000` in that profile's `game.tsv` to give its startup heap request room (issue #425).
 
 `--package` installs a port under another package than the profile's, beside the player's other build of the game (a test).

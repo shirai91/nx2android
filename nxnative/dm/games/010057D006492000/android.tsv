@@ -14,8 +14,13 @@
 # 60 fps since 2026-12-09: fps_locks.tsv raises Unreal's t.MaxFPS (the game's own cap of 30) to 60, as the OCTOPATH TRAVELER 0 and II profiles do. On the Legion Y700:
 # frame time p50 16.6 / p95 18.4 ms from the title on, through the classroom story and walking through the academy halls. Frame captures (330 frames) at 60:
 # no block of the picture goes black for a frame; only the 1-pixel outlines of the pixel art shift as the camera scrolls.
-# Not yet seen: a battle, a save point and loading a save (the route out of the academy was not found by remote control).
-status	wip
+# Later on 2026-12-09: a new game as Therion, his prologue in Bolderfall at night, free walking through the town, the main menu, a save at a save point (slot 1,
+# "Save successful"), the app closed and started again, Continue, the save and an autosave listed, the save loaded back to the same spot. Frame captures while
+# walking through the town at night (60 frames): no block goes black for a frame; the dark blue night sky and the dark cliff faces are the scene's lighting.
+# Battle (2026-12-09, new game as H'aanit, Provoke on a fledgling hunter in S'warkii): the battle transition, Summon Beast,
+# BREAK, hit effects and smoke drew correctly; 300 captured frames had no one-frame black blocks. The black frames at the
+# start are the game's own transition (the field breaks into pieces and goes to black), not a bug.
+status	playable
 tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.t010057d006492000
 orientation	landscape

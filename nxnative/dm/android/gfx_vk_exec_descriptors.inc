@@ -569,7 +569,17 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
             else if (b->kind == RK_SBUF_UBO) { a = (uint64_t)ubo_word(st, b->reg, b->off) | (uint64_t)ubo_word(st, b->reg, b->off + 4) << 32; }
             uint64_t guest_a = a, physical = 0; vkpool_t *p = a ? vk_pool_of(a, 1) : NULL;
             if (!p && a && n && nvn_sparse_address_translate(a, n, &physical)) { p = vk_pool_of(physical, n); if (p) a = physical; }
-            if (p) { uint64_t orig_n = n; buf = p->buf; off = a - p->lo; if (n && off + n > p->hi - p->lo && p->hi < p->end) vk_cross(1, a, n, p); if (!n || off + n > p->hi - p->lo) n = p->hi - p->lo - off;
+            // across its chunk's end into the pool's next chunk, and the shader only reads memory: bound from a bridge buffer (vk_cross_buf, a GPU copy of the whole range,
+            // as vertex and index ranges are). MH Rise binds an 18 MB storage buffer across the 256 MB mark of its sparse heap's window (gfx_vk_core.c "Sparse pools");
+            // bound cut at the chunk's end the GPU read past it and was lost on the title screen
+            if (p && n && a - p->lo + n > p->hi - p->lo && p->hi < p->end && st != 5 && !shader_wmem(s)) {
+                const VkDeviceSize al = SB_ALIGN; VkBuffer xb; VkDeviceSize xo;
+                if (vk_cross_buf(a - a % al, n + a % al, &xb, &xo) && !(xo % V.props.limits.minStorageBufferOffsetAlignment)) {
+                    static uint64_t nb; nb++; if (!(nb & (nb - 1))) VKLOG("%llu read-only storage buffer ranges across a memory pool chunk's end bound from a bridge (this one %#llx +%#llx)", (unsigned long long)nb, (unsigned long long)a, (unsigned long long)n);
+                    bi[nw] = (VkDescriptorBufferInfo){xb, xo, n + a % al}; break;
+                }
+            }
+            if (p) { uint64_t orig_n = n; buf = p->buf; off = a - p->lo; if (n && off + n > p->hi - p->lo && p->hi < p->end) { vk_cross(1, a, n, p); { static int said; if (said++ < 4) VKLOG("[RED] storage buffer across a chunk's end not bridged: stage %d, shader %016llx writes memory %d", st, (unsigned long long)s->key, shader_wmem(s)); } } if (!n || off + n > p->hi - p->lo) n = p->hi - p->lo - off;
                 // bound from the 256-byte boundary below it, the boundary the translator offsets every access from (shader_vk.py SB_ALIGN; a multiple of any device's minimum alignment)
                 const VkDeviceSize al = SB_ALIGN; if (V.props.limits.minStorageBufferOffsetAlignment > al) VKRED_ONCE(41, "storage buffer alignment %llu above %llu", (unsigned long long)V.props.limits.minStorageBufferOffsetAlignment, (unsigned long long)al);
                 bi[nw] = (VkDescriptorBufferInfo){buf, p->boff + off - off % al, n + off % al};

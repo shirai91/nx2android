@@ -1,0 +1,39 @@
+# Piczle Cross Adventure (01000EE010B40000): Unreal Engine 4 on NVN, SDK 8, update 1.0.1 (v65536). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01000EE010B40000
+program_id	01000EE010B40000
+
+# ---- App ----
+name	Piczle Cross Adventure
+ipa	PiczleCrossAdventure.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.0.1	main=5aee81365802c302096178ae00db1f31	subsdk0=42a21ee41b7247abb26a863cc9a6f73d	sdk=e064f7b5c9d79ad0cfa35a2ddd7041be
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	PiczleCrossAdvntr_p/Content/Paks/PiczleCrossAdvntr_p-Switch.pak
+zip_store	.mp4:.pak:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Piczle Cross Adventure shaders
+# Textures: the CPU fills them after creating them (as in Piczle Colors)
+tex_flush_upload	on
+tex_dirty_upload	on

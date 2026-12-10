@@ -61,6 +61,7 @@ class Options:
     device: str = ''                   # adb serial
     replace_signer: bool = False       # uninstall an app of the same package signed with another key
     debug: bool = False                # a development build: debug information, debuggable, DM_CTL
+    program: int = 0                   # --program N: program N of a multi-program application, its own app (title ID + N; inputs)
     experimental: bool = False         # a game not ported to Android yet: a provisional profile from upstream's survey (or a copy of its iOS profile), status experimental
     package: str = ''                  # the app's package instead of the profile's (a test install beside another build of the game)
     fps60: bool = False                # 60 fps: the profile's own frame-rate cap, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
@@ -362,6 +363,12 @@ class Port:
         o = self.o
         say(f'game folder: {o.folder}')
         self.app, self.fam = nsp.scan_nsps(o.folder, dumps.EXTS, o.keys, only=getattr(o, 'dump', None))
+        # --program N: program N of a multi-program application (Piczle Lines DX Bundle: its launcher, program 0, starts games 1 and 2 with oe::ExecuteProgram, and the host runs one
+        # program), ported as an app of its own: the profile, work folder and package are title ID + N's, and nx_extract takes that program's NCA
+        nsp.PROGRAM = getattr(o, 'program', 0) or 0
+        if nsp.PROGRAM:
+            if not 0 < nsp.PROGRAM < 16: raise BuildError(f'--program {nsp.PROGRAM}: a program index is 1 to 15')
+            self.app += nsp.PROGRAM; say(f'program {nsp.PROGRAM} of the application: title ID {self.app:016X}')
         tid = f'{self.app:016X}'
         self.work = o.folder / f'{tid}_build'
         g, ap = profiles.by_title(self.app)
@@ -846,15 +853,19 @@ class Port:
         import struct
         todo = [(v, rom, dst) for v, rom, dst in self.uel_roots() if not self.uel_stamp_ok(rom, dst)]
         if not todo: return
-        PROG.add(1); PROG.stage('UE legacy decode', step='the LZ5 files of the paks')
+        PROG.add(1); PROG.stage('UE legacy decode', step='the files only the game decodes (LZ5, Oodle)')
         tmp = self.work / 'tmp/uel'; kept_all = files_all = 0
         for v, rom, dst in todo:
             out = dst.with_name(dst.name + '.partial'); nsp.rmtree(out); out.mkdir(parents=True)
+            inline = uepak.inline_paks(str(rom))
             for pp in sorted(rom.rglob('*.pak')):
                 with open(pp, 'rb') as f: ver = uepak.pak_version(f)
-                if ver != 4: continue
-                pk = uepak.Pak(str(pp)); rel = pp.relative_to(rom).as_posix()
-                names = [n for n, e in pk.files.items() if e['method'] == 'LZ5']
+                if ver != 4 and str(pp) not in inline: continue
+                pk = uepak.Pak(str(pp), uepak.file_key(str(pp))); rel = pp.relative_to(rom).as_posix()   # file_key: encrypted files, open index (Security Breach)
+                # The files only the game decodes: LZ5 in DRAGON QUEST XI S's version 4 paks, Oodle in an inline version 11 pak (Five Nights at Freddy's: Security Breach, uepak
+                # _inline_candidate); for version 4 legacy_shader_entries is every file, for an inline version 11 pak the cooked packages and the global shader cache
+                ents = {n: e for n, e in pk.legacy_shader_entries() if e['method'] and e['method'] not in uepak.ZLIB}
+                names = sorted(ents)
                 if not names: pk.f.close(); continue
                 kept, df = 0, open(out / (rel.replace('/', '__') + '.dec'), 'wb')   # written as the files come back, the count last
                 df.write(b'DULD' + struct.pack('<QI', pp.stat().st_size, 0))
@@ -865,33 +876,33 @@ class Port:
                         with open(job, 'wb') as jf:
                             jf.write(b'DMOG' + struct.pack('<I', 0))
                             while i < len(names) and (not batch or size < self.UEL_JOB):
-                                e = pk.files[names[i]]; left = e['raw']
-                                if e['encrypted']: raise BuildError(f'{rel}: {names[i]} is encrypted in the pak')
+                                e = ents[names[i]]; left = e['raw']
+                                if e['encrypted'] and not pk.key: raise BuildError(f'{rel}: {names[i]} is encrypted in the pak')
                                 jf.write(struct.pack('<I', len(e['blocks'])))
                                 for s0, n in e['blocks']:
                                     k = min(left, e['block_size']); left -= k
-                                    jf.write(struct.pack('<II', n, k) + pk.read_at(e['off'] + s0, n, False)); size += n
+                                    jf.write(struct.pack('<II', n, k) + pk.read_at(e['off'] + s0, n, e['encrypted'])); size += n
                                 batch.append(names[i]); i += 1
                             jf.seek(4); jf.write(struct.pack('<I', len(batch)))
-                        PROG.set(step=f'{v}: {rel}: {i:,} of {len(names):,} LZ5 files on the device')
+                        PROG.set(step=f'{v}: {rel}: {i:,} of {len(names):,} files on the device')
                         self.device_oodle_job(job, jout)
                         with open(jout, 'rb') as r:
                             if r.read(4) != b'DMOR' or struct.unpack('<I', r.read(4))[0] != len(batch): raise BuildError("the game's LZ5 decoder on the device answered for other files than it was given")
                             for nm in batch:
                                 n = struct.unpack('<I', r.read(4))[0]
                                 if n == 0xffffffff: continue
-                                if n != pk.files[nm]['raw']: raise BuildError(f"the game's LZ5 decoder on the device failed on {rel}#{nm} (see {self.logs / 'android_oodle_job.log'})")
+                                if n != ents[nm]['raw']: raise BuildError(f"the game's LZ5 decoder on the device failed on {rel}#{nm} (see {self.logs / 'android_oodle_job.log'})")
                                 b = r.read(n)
                                 if len(b) != n: raise BuildError(f"the game's LZ5 decoder on the device returned a truncated result for {rel}#{nm}")
                                 e = nm.encode('utf-8'); df.write(struct.pack('<H', len(e)) + e + struct.pack('<I', n)); df.write(b); kept += 1
                         nsp.rmtree(jout)
                     df.seek(12); df.write(struct.pack('<I', kept))
-                say(f'{v}: {rel}: {len(names):,} LZ5 files decoded on the device, {kept:,} can hold shaders')
+                say(f'{v}: {rel}: {len(names):,} files decoded on the device, {kept:,} can hold shaders')
                 kept_all += kept; files_all += len(names)
             (out / 'stamp').write_text(self.uel_stamp(rom), encoding='utf-8')
             nsp.swap_in(out, dst)
         nsp.rmtree(tmp)
-        PROG.end(f'{files_all:,} LZ5 files decoded on the device, {kept_all:,} can hold shaders')
+        PROG.end(f'{files_all:,} files decoded on the device, {kept_all:,} can hold shaders')
 
     def device_oodle_job(self, job, out, bnsh=False):
         """One Oodle job file (hle_oodle.c: "DMOJ" records) decoded on the device into out ("DMOR"); the job file is removed. The host as an executable and the rewritten modules

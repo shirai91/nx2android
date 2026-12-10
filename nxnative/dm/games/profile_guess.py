@@ -26,6 +26,7 @@ MARKERS = [(b'nvnBootstrapLoader', 'NVN'), (b'vkCreateInstance', 'Vulkan'), (b'e
 GLSLC_MAGIC = b'\x91\x68\x86\x19'   # GLSLC compiler outputs (shader_split.py glslc_shaders)
 GL_SRC = rb'\0#version [0-9]'      # a GLSL source string as dm/gfx/tools/gl_shaders.py takes it from main (Balatro's main has none, only glslang's messages that start with '#version:')
 GL_FILES = ('.mvgl', '.vert', '.frag')   # the RomFS files gl_shaders.py reads GLSL from
+GLSL_FILES = ('.vert', '.frag', '.geom', '.comp', '.tesc', '.tese', '.glsl')   # loose GLSL sources a run-time GLSLC game reads from its RomFS (build_sources)
 APP_POOL = 0xCD500000               # the application memory pool of a 4 GB Switch (3285 MiB), what every profile but Engage's reports
 MiB = 1 << 20
 
@@ -217,6 +218,9 @@ def build_sources(exefs, romfs, modules):
             for n in names:
                 if n.lower().endswith('.nro'):
                     glsl_src += Path(d, n).read_bytes().count(b'#version ')
+                # ... or as loose GLSL source files that the engine reads and compiles (Puppy Cross: 101 .vert / .frag files in RomFS/shaders, glslcCompile in subsdk1)
+                elif n.lower().endswith(GLSL_FILES):
+                    with open(os.path.join(d, n), 'rb') as f: glsl_src += b'#version ' in f.read(4096)
     glslc_mods = [m for m in modules if m != 'main' and glsl_src and 'glslcCompile' in imports and (exefs / m).exists()
                   and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso(exefs / m)[0]))]
     spirv = 0

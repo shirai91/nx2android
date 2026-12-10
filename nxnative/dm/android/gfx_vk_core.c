@@ -553,7 +553,10 @@ static int zcf_put(AHardwareBuffer *ahb, VkBuffer buf, VkDeviceMemory mem, uint6
 static const uint32_t SLAB_PAGES[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64};
 enum { SLAB_NCLS = sizeof SLAB_PAGES / sizeof *SLAB_PAGES, SLAB_SLOTS = 512 };
 typedef struct slab_t { struct slab_t *next; AHardwareBuffer *ahb; int fd; uint8_t *map; VkBuffer buf; VkDeviceMemory mem; uint64_t slot_bytes; uint32_t nslot, nfree;
-                        uint64_t bits[SLAB_SLOTS / 64], fence[SLAB_SLOTS]; } slab_t;   // bits: 1 = slot free; fence: the submission the GPU must have passed before it is taken
+                        uint64_t bits[SLAB_SLOTS / 64], fence[SLAB_SLOTS];
+                        int sparse, refs; uint64_t vbase, vlo, *owner; } slab_t;   // bits: 1 = slot free; fence: the submission the GPU must have passed before it is taken;
+                        // sparse: a chunk of a sparse pool's window ("Sparse pools" below), not a slab: [vlo, vlo + slot_bytes) of the virtual pool at vbase, owner: the serial of
+                        // the pool entry homed on each 4 KB page (0: none), refs: the window's entry and each homed pool (under g_pool_mu)
 static slab_t *g_slab[SLAB_NCLS]; static pthread_mutex_t g_slab_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_slab_used, g_slab_bytes;   // pools placed in slabs so far, slab memory (under g_slab_mu: the pool line)
 static int slab_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_POOL_SLABS"); v = !(e && !atoi(e)); } return v; }
@@ -561,13 +564,11 @@ static uint64_t zc_cpu_usage(void) {   // (after vk_init: the quirks are known)
     return vk_quirk(VQ_ZC_UNCACHED) ? AHARDWAREBUFFER_USAGE_CPU_READ_RARELY | AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY
                                     : AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
 }
-static slab_t *slab_new(int c) {   // a slab of class c, allocated and imported (no lock held)
-    uint64_t sb = (uint64_t)SLAB_PAGES[c] << 12; uint32_t n = 64;
-    if (sb * n < (2u << 20)) n = (uint32_t)((2u << 20) / sb); if (sb * n > (8u << 20)) n = (uint32_t)((8u << 20) / sb); if (n > SLAB_SLOTS) n = SLAB_SLOTS;
-    uint64_t size = sb * n; slab_t *s = calloc(1, sizeof *s); if (!s) return NULL;
-    s->slot_bytes = sb; s->nslot = s->nfree = n; s->fd = -1;
+// A hardware buffer of size bytes for s: allocated, mapped for the CPU (s->map) and imported as one VkBuffer. 0 on success; on failure nothing is left
+static int slab_alloc(slab_t *s, uint64_t size) {
+    s->fd = -1;
     AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB, zc_cpu_usage() | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
-    if (AHardwareBuffer_allocate(&d, &s->ahb)) { free(s); return NULL; }
+    if (AHardwareBuffer_allocate(&d, &s->ahb)) return -1;
     s->fd = ahb_fd(s->ahb, NULL);
     s->map = s->fd >= 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0) : MAP_FAILED;
     VkAndroidHardwareBufferPropertiesANDROID ap = {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
@@ -582,9 +583,17 @@ static slab_t *slab_new(int c) {   // a slab of class c, allocated and imported 
         if (ok && vkBindBufferMemory(V.dev, s->buf, s->mem, 0)) { vkFreeMemory(V.dev, s->mem, NULL); ok = 0; }
         if (!ok) vkDestroyBuffer(V.dev, s->buf, NULL);
     }
-    if (!ok) {
+    if (!ok) { if (s->map != MAP_FAILED) munmap(s->map, size); if (s->fd >= 0) close(s->fd); AHardwareBuffer_release(s->ahb); s->map = NULL; s->fd = -1; return -1; }
+    return 0;
+}
+static slab_t *slab_new(int c) {   // a slab of class c, allocated and imported (no lock held)
+    uint64_t sb = (uint64_t)SLAB_PAGES[c] << 12; uint32_t n = 64;
+    if (sb * n < (2u << 20)) n = (uint32_t)((2u << 20) / sb); if (sb * n > (8u << 20)) n = (uint32_t)((8u << 20) / sb); if (n > SLAB_SLOTS) n = SLAB_SLOTS;
+    uint64_t size = sb * n; slab_t *s = calloc(1, sizeof *s); if (!s) return NULL;
+    s->slot_bytes = sb; s->nslot = s->nfree = n;
+    if (slab_alloc(s, size)) {
         static int said; if (!said++) VKLOG("[RED] memory pool slab of %llu KB could not be made: small pools get hardware buffers of their own", (unsigned long long)(size >> 10));
-        if (s->map != MAP_FAILED) munmap(s->map, size); if (s->fd >= 0) close(s->fd); AHardwareBuffer_release(s->ahb); free(s); return NULL;
+        free(s); return NULL;
     }
     for (uint32_t i = 0; i < n; i++) s->bits[i >> 6] |= 1ull << (i & 63);
     return s;
@@ -1043,6 +1052,8 @@ static int pool_back(vkpool_t *p, uint64_t serial) {
     return rc;
 }
 static void cross_drop_pool(uint64_t base);
+static void sparse_own(slab_t *c, uint64_t off, uint64_t n, uint64_t serial, int set);
+static void sparse_chunk_free(slab_t *c);
 void mtl_pool_del(const void *mem) {
     if (pool_log_on()) VKLOG("memory pool %p finalized (present %llu)", mem, (unsigned long long)mtl_last_fence());
     cross_drop_pool((uint64_t)(uintptr_t)mem);
@@ -1051,24 +1062,248 @@ void mtl_pool_del(const void *mem) {
         int i = 0; while (i < g_npool && g_pool[i].base != (uint64_t)(uintptr_t)mem) i++;
         if (i == g_npool) { pthread_rwlock_unlock(&g_pool_mu); pthread_mutex_unlock(&g_nest_mu); pthread_mutex_unlock(&g_lazy_mu); return; }
         vkpool_t p = g_pool[i]; g_pool[i] = g_pool[--g_npool]; pool_ord_remove(i); __atomic_fetch_add(&g_pool_gen, 1, __ATOMIC_RELEASE);
+        slab_t *sc = p.slab && ((slab_t *)p.slab)->sparse ? p.slab : NULL; int window = sc && sc->vbase == p.base, last = 0;   // a sparse chunk: its window's entry, or a pool homed on it
+        if (sc) { if (!window) sparse_own(sc, p.boff, p.hi - p.lo, p.serial, 0); last = !--sc->refs; }
         int inner = 0, inlazy = 0;   // its pages go back to the pool around it, as one step against that pool's remap, and against pool_back when that pool is lazy, still without its buffer
         for (int j = 0; j < g_npool && p.zero_copy; j++) { inner |= pool_within(&p, &g_pool[j]); inlazy |= pool_within(&p, &g_pool[j]) && __atomic_load_n(&g_pool[j].lazy, __ATOMIC_ACQUIRE) == 1; }
         pthread_rwlock_unlock(&g_pool_mu); if (!inlazy) pthread_mutex_unlock(&g_lazy_mu);
         if (!inner) pthread_mutex_unlock(&g_nest_mu);
         uint64_t t0 = pool_ns();
-        if (p.zero_copy) pool_copy_back(&p);
+        if (window) { }   // (the virtual range goes with its reservation: vpool_drop unmaps it)
+        else if (p.zero_copy) pool_copy_back(&p);
         else if (p.left) copy_back((uint8_t *)(uintptr_t)p.lo, p.left);   // a lazy pool's pages that a failed try left on a dropped buffer (zc_unplace)
         if (inner) pthread_mutex_unlock(&g_nest_mu);
         if (inlazy) pthread_mutex_unlock(&g_lazy_mu);
         free(p.baseline);
         { void vk_tbuf_drop_pool(uint64_t); vk_tbuf_drop_pool(p.serial); }   // the texel buffer views over its buffer (gfx_vk_tex.c), before the buffer itself goes or is kept
-        if (p.slab) slab_give(p.slab, p.slot, mtl_last_fence() + 1);   // the slot goes back to its slab (the GPU may still read it until that submission is done)
+        if (sc) { if (last) sparse_chunk_free(sc); }
+        else if (p.slab) slab_give(p.slab, p.slot, mtl_last_fence() + 1);   // the slot goes back to its slab (the GPU may still read it until that submission is done)
         else if (p.buf && !(p.zero_copy && p.ahb && zcf_put(p.ahb, p.buf, p.mem, p.hi - p.lo))) {   // (kept for the next pool of its size; a lazy pool may have no buffer)
             vk_defer_free_buffer(p.buf, p.mem);   // the AHardwareBuffer goes with the imported memory's last reference
             if (p.ahb) AHardwareBuffer_release(p.ahb);
         }
         pool_note(1, p.hi - p.lo, pool_ns() - t0);
     }
+}
+// Sparse pools. A game may make one huge virtual pool and map physical pools into it page by page (nvnMemoryPoolMapVirtual): Monster Hunter Rise's RE Engine keeps
+// its whole GPU heap in a 64 GB virtual pool built from 4 MB physical pools, and binds storage, uniform and vertex buffers of 10-116 MB across many of them (#424, #491).
+// On the Mac the physical pages are aliased into the virtual range (hle_nvn.c vpool_map: vm_remap); Android cannot alias private memory, so the mappings lived only in
+// the page table: textures read through it, but a buffer was found only when its whole range was one physical run (vk_buf_at), and the others were bound as a zero
+// buffer (the title screen's terrain, bodies and ground missing; big maps hung the GPU). Here the virtual pool, its window, is backed by chunks: hardware buffers of
+// sparse_chunk_size() bytes each at chunk-aligned offsets, made when a mapping first falls in them, each one pool entry over its virtual range. Chunks are made anywhere
+// in the pool (MH Rise maps its village ground 32 GB in), up to DM_VK_SPARSE_HOME_MB of them (2 GB; 0 turns it off): a chunk's memory is real whatever is homed on it.
+// A physical pool mapped whole into the window is homed there: its pages move onto the chunk at the mapping's offset (copied under the dirty-page tracker, as a lazy
+// pool is given its buffer), the same pages are mapped at the virtual address, and its own pool entry becomes that slice of the chunk. CPU writes through either address
+// and the GPU see one memory, and a buffer across physical pools is one range of one VkBuffer. A mapping across two chunks, past the chunk budget or the window's
+// SPW_CH chunks, or that cannot be cut out of its physical pool stays in the page table only, as before ([RED], counted)
+enum { SPW_CH = 1024 };   // chunk slots of a window: 256 GB in 256 MB chunks
+static struct { uint64_t vbase; int nch; slab_t *ch[SPW_CH]; } g_spw[8];   // the windows (under hle_nvn.c's g_vp_mu: vk_sparse_* are called only from there)
+// The window's chunk: zc_chunk() bytes (256 MB), each its own hardware buffer. A whole 1 GB window in one buffer would bind MH Rise's 18 MB storage buffer across the
+// 256 MB mark of its heap directly, but the Legion Y700's allocator service aborts on a BLOB that big ("ubsan: mul-overflow" in snapalloc, as on the Adreno 830 above) and
+// the whole Android UI restarted, so it is never probed: read-only ranges across a chunk's end are bridged (gfx_vk_exec_descriptors.inc), and DM_VK_SPARSE_CHUNK_MB sets a
+// bigger chunk by hand on a device known to take it
+static uint64_t sparse_chunk_size(uint64_t window) {
+    static uint64_t v; if (v) return v;
+    const char *e = getenv("DM_VK_SPARSE_CHUNK_MB"); uint64_t c = zc_chunk(), t = e && atol(e) > 0 ? (uint64_t)atol(e) << 20 : c;
+    if (t < c) t = c; if (t > window) t = window; t = t / c * c;
+    VKLOG("sparse pool windows: up to %llu MB of chunks of %llu MB each", (unsigned long long)(window >> 20), (unsigned long long)(t >> 20));
+    return v = t;
+}
+static uint64_t sparse_window(void) {
+    static uint64_t w = 1; if (w != 1) return w;
+    const char *e = getenv("DM_VK_SPARSE_HOME_MB"); uint64_t v = e && *e ? (uint64_t)atol(e) << 20 : 2ull << 30, c = zc_chunk();
+    if (v > SPW_CH * c) v = SPW_CH * c; v = v / c * c; if (v) sparse_chunk_size(v); return w = v;
+}
+static uint64_t sparse_chunk(void) { return sparse_window() ? sparse_chunk_size(sparse_window()) : zc_chunk(); }
+static void sparse_own(slab_t *c, uint64_t off, uint64_t n, uint64_t serial, int set) {   // the pages' owner set to serial, or cleared where it is serial (under g_pool_mu)
+    for (uint64_t o = off >> 12; o < (off + n) >> 12 && o < c->slot_bytes >> 12; o++) if (set) c->owner[o] = serial; else if (c->owner[o] == serial) c->owner[o] = 0;
+}
+static int sparse_homed(const slab_t *c, uint64_t off, uint64_t n) {   // every page of [off, off+n) has a pool homed on it (read without the lock: a hint)
+    for (uint64_t o = off >> 12; o <= (off + n - 1) >> 12 && o < c->slot_bytes >> 12; o++) if (!__atomic_load_n(&c->owner[o], __ATOMIC_RELAXED)) return 0;
+    return 1;
+}
+static int sparse_window_gap(const vkpool_t *p, uint64_t addr, uint64_t len) {   // 1: p is a sparse window's chunk and [addr, addr+len) has a page not homed on it
+    const slab_t *c = p->slab; return c && c->sparse && c->vbase == p->base && !sparse_homed(c, addr - p->lo, len);
+}
+static void sparse_chunk_free(slab_t *c) {   // no entry uses it any more
+    vk_defer_free_buffer(c->buf, c->mem); munmap(c->map, c->slot_bytes); close(c->fd); AHardwareBuffer_release(c->ahb); free(c->owner); free(c);
+}
+static slab_t *sparse_chunk_of(uint64_t vbase, uint64_t k) {   // chunk k of the window at vbase, made and entered as a pool entry when first needed
+    int w = -1; for (int i = 0; i < 8; i++) if (g_spw[i].vbase == vbase) { w = i; break; }
+    if (w < 0) for (int i = 0; i < 8; i++) if (!g_spw[i].vbase) { w = i; g_spw[i].vbase = vbase; break; }
+    if (w < 0) return NULL;
+    if (g_spw[w].ch[k]) return g_spw[w].ch[k];
+    uint64_t c = sparse_chunk(); if ((uint64_t)(g_spw[w].nch + 1) * c > sparse_window()) return NULL;   // (the budget is used up)
+    slab_t *s = calloc(1, sizeof *s); uint64_t *own = calloc(c >> 12, sizeof *own);
+    if (!s || !own || slab_alloc(s, c)) {
+        static int said; if (!said++) VKLOG("[RED] sparse pool window %#llx: a chunk of %llu MB could not be made: its mappings stay in the page table only", (unsigned long long)vbase, (unsigned long long)(c >> 20));
+        free(s); free(own); return NULL;
+    }
+    s->sparse = 1; s->refs = 1; s->vbase = vbase; s->vlo = vbase + k * c; s->slot_bytes = c; s->nslot = 1; s->owner = own;
+    vkpool_t q; memset(&q, 0, sizeof q);
+    q.lo = s->vlo; q.hi = s->vlo + c; q.base = vbase; q.end = vbase + SPW_CH * c; q.buf = s->buf; q.slab = s; q.zero_copy = 1;
+    pthread_rwlock_wrlock(&g_pool_mu);
+    if (g_npool == MAXPOOL) { pthread_rwlock_unlock(&g_pool_mu); die("[vk] too many memory pools"); }
+    { static uint64_t ser; q.serial = (1ull << 62) + ++ser; }   // (apart from pool_add_one's serials)
+    g_pool[g_npool] = q; pool_ord_insert(g_npool++); __atomic_fetch_add(&g_pool_gen, 1, __ATOMIC_RELEASE);
+    pthread_rwlock_unlock(&g_pool_mu);
+    VKLOG("sparse pool window %#llx: chunk %llu (%#llx +%#llx) made", (unsigned long long)vbase, (unsigned long long)k, (unsigned long long)s->vlo, (unsigned long long)c);
+    g_spw[w].nch++; return g_spw[w].ch[k] = s;
+}
+// The pool homed on [off, off+n) of chunk c given its own pages back: anonymous pages with its bytes, and its buffer made again when the GPU next uses it (lazy). 0: done
+static int sparse_unhome(slab_t *c, uint64_t serial) {
+    pthread_mutex_lock(&g_lazy_mu); pthread_mutex_lock(&g_nest_mu);
+    pthread_rwlock_rdlock(&g_pool_mu);
+    int i = 0; while (i < g_npool && g_pool[i].serial != serial) i++;
+    uint64_t lo = i < g_npool ? g_pool[i].lo : 0, n = i < g_npool ? g_pool[i].hi - g_pool[i].lo : 0;
+    pthread_rwlock_unlock(&g_pool_mu);
+    int rc = -1;
+    if (n) {
+        uint64_t left = zc_unplace((uint8_t *)(uintptr_t)lo, n, nvn_dirty_tracked((void *)(uintptr_t)lo, n), NULL);
+        pthread_rwlock_wrlock(&g_pool_mu);
+        i = 0; while (i < g_npool && g_pool[i].serial != serial) i++;
+        if (i < g_npool) {
+            vkpool_t *p = &g_pool[i]; sparse_own(c, p->boff, n, serial, 0); c->refs--;
+            p->buf = VK_NULL_HANDLE; p->mem = VK_NULL_HANDLE; p->ahb = NULL; p->boff = 0; p->slab = NULL; p->slot = 0; p->zero_copy = 0; p->left = left; p->lazy_n = 0; p->lazy_at = 0;
+            __atomic_store_n(&p->lazy, 1, __ATOMIC_RELEASE); __atomic_fetch_add(&g_pool_gen, 1, __ATOMIC_RELEASE); rc = 0;
+        }
+        pthread_rwlock_unlock(&g_pool_mu);
+        if (left) { static int said; if (said++ < 8) VKLOG("[RED] sparse pool: pool %#llx +%#llx left the window with %#llx bytes still on the chunk's pages (the host wrote into it lately)", (unsigned long long)lo, (unsigned long long)n, (unsigned long long)left); }
+        void vk_tbuf_drop_pool(uint64_t); vk_tbuf_drop_pool(serial);
+    }
+    pthread_mutex_unlock(&g_nest_mu); pthread_mutex_unlock(&g_lazy_mu);
+    return rc;
+}
+static void sparse_unhome_range(slab_t *c, uint64_t off, uint64_t n) {   // every pool homed on [off, off+n) of chunk c
+    for (uint64_t o = off >> 12; o < (off + n) >> 12; o++) { uint64_t sv; pthread_rwlock_rdlock(&g_pool_mu); sv = c->owner[o]; pthread_rwlock_unlock(&g_pool_mu); if (sv && sparse_unhome(c, sv)) break; }
+}
+// A mapping of part of a physical pool (RE Engine maps 64 KB - 3 MB pieces of bigger pools as well as whole 4 MB ones): the entry holding [phys, phys+n) is cut into
+// up to three entries of that pool (the same base and end, so mtl_pool_del still removes them all), the middle one [phys, phys+n). Its buffer, if it had one, goes
+// first (its pages back on anonymous memory under the tracker), and all three are lazy: the side pieces get buffers of their own when the GPU next uses them.
+// A range of the pool's own address across two of the pieces then has no buffer (pool_find's [RED] line); RE Engine addresses them through the virtual pool.
+// → 0 with *serial the middle entry's; -1: none (no such entry, a copied or nested pool, or the host wrote into it lately)
+static int sparse_split(uint64_t phys, uint64_t n, uint64_t *serial) {
+    // pages of it still homed at another virtual offset: the game maps them again without unmapping the old place first, so the newest mapping wins (the old place
+    // keeps them in the page table only)
+    for (int t = 0; t < 64; t++) {
+        slab_t *hc = NULL; uint64_t hs = 0;
+        pthread_rwlock_rdlock(&g_pool_mu);
+        for (int i = 0; i < g_npool; i++) { vkpool_t *q = &g_pool[i]; slab_t *qs = q->slab;
+            if (q->lo < phys + n && q->hi > phys && qs && qs->sparse && qs->vbase != q->base) { hc = qs; hs = q->serial; break; } }
+        pthread_rwlock_unlock(&g_pool_mu);
+        if (!hc) break;
+        if (sparse_unhome(hc, hs)) return -1;
+    }
+    enum { NE = 64 }; vkpool_t e[NE]; int ne = 0, ok = 1;
+    pthread_mutex_lock(&g_lazy_mu); pthread_mutex_lock(&g_nest_mu);
+    pthread_rwlock_rdlock(&g_pool_mu);
+    for (int i = 0; i < g_npool && ok; i++) if (g_pool[i].lo < phys + n && g_pool[i].hi > phys) { if (ne == NE) ok = 0; else e[ne++] = g_pool[i]; }
+    pthread_rwlock_unlock(&g_pool_mu);
+    for (int a = 1; a < ne; a++) for (int b = a; b > 0 && e[b].lo < e[b - 1].lo; b--) { vkpool_t t = e[b]; e[b] = e[b - 1]; e[b - 1] = t; }
+    ok = ok && ne && e[0].lo <= phys && e[ne - 1].hi >= phys + n;   // the pieces of one pool, end to end over the range
+    for (int k = 0; k < ne && ok; k++) ok = e[k].base == e[0].base && (!k || e[k].lo == e[k - 1].hi) && !e[k].has_inner && (e[k].zero_copy || e[k].lazy) && !(e[k].slab && ((slab_t *)e[k].slab)->sparse);
+    { static int nlog; if (!ok && nlog++ < 8) VKLOG("sparse pool: %#llx +%#llx cannot be cut out: %d pool entries over it%s", (unsigned long long)phys, (unsigned long long)n, ne, ne ? "" : " (not a pool)"); }
+    for (int k = 0; k < ne && ok; k++) if (!e[k].lazy) ok = !zc_unplace((uint8_t *)(uintptr_t)e[k].lo, e[k].hi - e[k].lo, nvn_dirty_tracked((void *)(uintptr_t)e[k].lo, e[k].hi - e[k].lo), NULL);   // (left on the buffer: try later)
+    int found = 0;
+    if (ok) {
+        pthread_rwlock_wrlock(&g_pool_mu);
+        int all = g_npool + 3 - ne <= MAXPOOL;
+        for (int k = 0; k < ne && all; k++) { int i = 0; while (i < g_npool && g_pool[i].serial != e[k].serial) i++; all = i < g_npool; }
+        if (all) {
+            found = 1;
+            for (int k = 0; k < ne; k++) { int i = 0; while (g_pool[i].serial != e[k].serial) i++; e[k] = g_pool[i]; g_pool[i] = g_pool[--g_npool]; pool_ord_remove(i); }
+            uint64_t cut[4] = {e[0].lo, phys, phys + n, e[ne - 1].hi}; static uint64_t ser;
+            for (int k = 0; k < 3; k++) if (cut[k + 1] > cut[k]) {
+                vkpool_t q = e[0]; q.lo = cut[k]; q.hi = cut[k + 1]; q.buf = VK_NULL_HANDLE; q.mem = VK_NULL_HANDLE; q.ahb = NULL; q.boff = 0; q.slab = NULL; q.slot = 0;
+                q.zero_copy = 0; q.left = 0; q.lazy = 1; q.lazy_n = 0; q.lazy_at = 0; q.used = 0; q.baseline = NULL; q.shadow = NULL; q.serial = (1ull << 61) + ++ser;
+                if (k == 1) *serial = q.serial;
+                g_pool[g_npool] = q; pool_ord_insert(g_npool++);
+            }
+            __atomic_fetch_add(&g_pool_gen, 1, __ATOMIC_RELEASE);
+        }
+        pthread_rwlock_unlock(&g_pool_mu);
+    }
+    pthread_mutex_unlock(&g_nest_mu); pthread_mutex_unlock(&g_lazy_mu);
+    if (!found) return -1;
+    for (int k = 0; k < ne; k++) {   // the old entries' buffers go, as when a pool is removed
+        void vk_tbuf_drop_pool(uint64_t); vk_tbuf_drop_pool(e[k].serial);
+        if (e[k].slab) slab_give(e[k].slab, e[k].slot, mtl_last_fence() + 1);
+        else if (e[k].buf && !(e[k].zero_copy && e[k].ahb && zcf_put(e[k].ahb, e[k].buf, e[k].mem, e[k].hi - e[k].lo))) { vk_defer_free_buffer(e[k].buf, e[k].mem); if (e[k].ahb) AHardwareBuffer_release(e[k].ahb); }
+        free(e[k].baseline);
+    }
+    cross_drop_pool(e[0].base);
+    static int nlog; if (nlog++ < 8) VKLOG("sparse pool: %d entries of pool %#llx (%#llx +%#llx) cut around the mapped part %#llx +%#llx", ne, (unsigned long long)e[0].base, (unsigned long long)e[0].lo, (unsigned long long)(e[ne - 1].hi - e[0].lo), (unsigned long long)phys, (unsigned long long)n);
+    return 0;
+}
+// hle_nvn.c vpool_map (with g_vp_mu held), Android: the virtual pool at vbase maps [voff, voff+n) to the physical pool memory at phys. 1: homed (the virtual address now
+// shows the pool's pages); 0: not (the page table alone serves it)
+int vk_sparse_home(uint64_t vbase, uint64_t voff, uint64_t phys, uint64_t n) {
+    static uint64_t refused[6]; int why = 0;
+    uint64_t c = sparse_chunk(), k = voff / c, off = voff - k * c;
+    if (!sparse_window() || k >= SPW_CH) why = 1;
+    else if ((voff + n - 1) / c != k) why = 2;
+    slab_t *ch = why ? NULL : sparse_chunk_of(vbase, k);
+    if (!why && !ch) why = 3;
+    uint64_t serial = 0; int st = 0;   // st: 1 the whole pool, not homed; 2 already homed here
+    if (!why) {
+        pthread_rwlock_rdlock(&g_pool_mu);
+        for (int i = 0; i < g_npool; i++) if (g_pool[i].lo == phys && g_pool[i].hi == phys + n) {
+            vkpool_t *p = &g_pool[i]; serial = p->serial;
+            if (p->slab == ch && p->boff == off) st = 2;
+            else if (!p->has_inner && (p->zero_copy || p->lazy) && !(p->slab && ((slab_t *)p->slab)->sparse)) st = 1;
+            break;
+        }
+        pthread_rwlock_unlock(&g_pool_mu);
+        if (st == 2) return 1;
+        if (!st && !sparse_split(phys, n, &serial)) st = 1;   // a part of a pool: that part made an entry of its own
+        if (!st) why = 4;
+    }
+    if (!why) sparse_unhome_range(ch, off, n);   // what an earlier mapping left there (the game maps over it without unmapping)
+    size_t done = 0; int rc = 0;
+    if (!why) {
+        pthread_mutex_lock(&g_lazy_mu); pthread_mutex_lock(&g_nest_mu);
+        zcfill_t f = {ch->fd, off, ch->map, 0, NULL};
+        int lazy = nvn_dirty_tracked((void *)(uintptr_t)phys, n);
+        rc = zc_place((void *)(uintptr_t)phys, n, &f, lazy, &done);
+        void *at = (void *)(uintptr_t)(vbase + voff);
+        if (!rc && mmap(at, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, ch->fd, (off_t)off) != at) rc = -7;   // the virtual address: the same pages
+        vkpool_t old; memset(&old, 0, sizeof old); int found = 0;
+        if (!rc) {
+            pthread_rwlock_wrlock(&g_pool_mu);
+            for (int i = 0; i < g_npool; i++) if (g_pool[i].serial == serial) {
+                vkpool_t *p = &g_pool[i]; old = *p; found = 1;
+                p->buf = ch->buf; p->mem = VK_NULL_HANDLE; p->ahb = NULL; p->boff = off; p->slab = ch; p->slot = 0; p->zero_copy = 1; p->left = 0; __atomic_store_n(&p->lazy, 0, __ATOMIC_RELEASE);
+                sparse_own(ch, off, n, serial, 1); ch->refs++; __atomic_fetch_add(&g_pool_gen, 1, __ATOMIC_RELEASE); break;
+            }
+            pthread_rwlock_unlock(&g_pool_mu);
+        }
+        pthread_mutex_unlock(&g_nest_mu); pthread_mutex_unlock(&g_lazy_mu);
+        if (found) {   // the pool's old buffer goes, as when a pool is removed (the GPU may still read it until the open submission is done)
+            void vk_tbuf_drop_pool(uint64_t); vk_tbuf_drop_pool(serial); cross_drop_pool(phys);
+            if (old.slab) slab_give(old.slab, old.slot, mtl_last_fence() + 1);
+            else if (old.buf && !(old.zero_copy && old.ahb && zcf_put(old.ahb, old.buf, old.mem, n))) { vk_defer_free_buffer(old.buf, old.mem); if (old.ahb) AHardwareBuffer_release(old.ahb); }
+        } else if (!rc) rc = -8;
+        if (rc) why = rc == 2 ? 5 : 3;
+        if (rc && rc != 2 && rc != 1) { static int said; if (said++ < 8) VKLOG("[RED] sparse pool %#llx: pool %#llx +%#llx could not be homed at %#llx (%d, errno %d)", (unsigned long long)vbase, (unsigned long long)phys, (unsigned long long)n, (unsigned long long)voff, rc, errno); }
+    }
+    if (why) {
+        uint64_t m = ++refused[why]; static const char *const what[] = {"", "beyond the window's chunk slots", "across two chunks", "no chunk (the DM_VK_SPARSE_HOME_MB budget used up?) or a failed move", "not one whole zero-copy pool, or a pool homed elsewhere", "written by the host lately"};
+        if (!(m & (m - 1))) VKLOG("[RED] sparse pool %#llx: a mapping %#llx +%#llx of %#llx is kept in the page table only: %s (%llu so far)", (unsigned long long)vbase, (unsigned long long)voff, (unsigned long long)n, (unsigned long long)phys, what[why], (unsigned long long)m);
+        return 0;
+    }
+    static uint64_t homed; homed += n; uint64_t h = homed;
+    if (!((h >> 20) & ((h >> 20) - 1)) && (h & ((1 << 20) - 1)) < n) VKLOG("sparse pool %#llx: %llu MB homed in its window so far", (unsigned long long)vbase, (unsigned long long)(h >> 20));
+    return 1;
+}
+// hle_nvn.c vpool_map, an unmap of [voff, voff+n): the pools homed there get their own pages back (the caller makes the virtual range inaccessible again)
+void vk_sparse_unmap(uint64_t vbase, uint64_t voff, uint64_t n) {
+    uint64_t c = sparse_chunk();
+    for (int w = 0; w < 8; w++) if (g_spw[w].vbase == vbase)
+        for (uint64_t a = voff; a < voff + n && a / c < SPW_CH; ) { uint64_t k = a / c, e = (k + 1) * c < voff + n ? (k + 1) * c : voff + n; if (g_spw[w].ch[k]) sparse_unhome_range(g_spw[w].ch[k], a - k * c, e - a); a = e; }
+}
+// hle_nvn.c vpool_drop: the window goes (its chunks stay while pools are homed on them, and go with the last of them)
+void vk_sparse_drop(uint64_t vbase) {
+    for (int w = 0; w < 8; w++) if (g_spw[w].vbase == vbase) { memset(&g_spw[w], 0, sizeof g_spw[w]); mtl_pool_del((void *)(uintptr_t)vbase); }
 }
 extern int g_pool_slots;   // gfx_vk_exec.c: DM_VK_POOL_SLOTS (live)
 // back: a lazy pool is given its buffer (vk_pool_of); 0: it is only found (mtl_addr: the CPU's address of shader code at SetShaders, which the GPU may never read)
@@ -1117,6 +1352,9 @@ int vk_buf_at(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     if (!len) len = 1;
     if (len > UINT64_MAX - addr) return 0;
     vkpool_t *p = vk_pool_of(addr, len);
+    // a sparse window's chunk holds only the pools homed on it: a range with a page not homed is looked up through the page table first (one physical run)
+    if (p && sparse_window_gap(p, addr, len)) {
+        uint64_t physical; vkpool_t *q; if (nvn_sparse_address_translate(addr, len, &physical) && (q = vk_pool_of(physical, len))) { p = q; addr = physical; } }
     if (!p) { uint64_t physical; if (nvn_sparse_address_translate(addr, len, &physical)) { p = vk_pool_of(physical, len); if (p) addr = physical; } }
     if (!p) return 0;
     *buf = p->buf; *off = addr - p->lo + p->boff; return 1;
@@ -1826,8 +2064,10 @@ int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) i
 // for static meshes; per-submission GPU refresh after repeated writes for streaming rings), GPU writes (vk_cross_invalidate), deferred inline updates
 // (vk_ubd_land), and pool finalization (cross_drop_pool).
 enum { CROSS_CAP = 16 };
-#define CROSS_MAX_ENTRY (64ull << 20)
-#define CROSS_MAX_TOTAL (128ull << 20)
+// Caps: one bridge up to 128 MiB, all of them up to 256 MiB. MH Rise binds a 111 MB read-only storage buffer across a 256 MB chunk of its sparse heap's window
+// when a field loads (Shrine Ruins): with a 64 MiB cap it was bound cut at the chunk's end and the GPU was lost (vkQueueSubmit -4)
+#define CROSS_MAX_ENTRY (128ull << 20)
+#define CROSS_MAX_TOTAL (256ull << 20)
 typedef struct {
     uint64_t addr, len, pool_base, pool_end, first_serial, last_serial;
     uint32_t pool_gen;

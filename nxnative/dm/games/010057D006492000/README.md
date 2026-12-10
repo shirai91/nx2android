@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **wip** |
+| Status | **playable** |
 | Title ID | `010057D006492000` |
 | Tested with nx2android | `v0.5.1` |
 | Tested build and device | v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) |
@@ -26,7 +26,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 1.0.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening story, walking through the first town, the menu, docked and handheld; battles and saving not checked yet |
+| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 1.0.5 (v327680) | `v0.5.1` | plays: the title, new games as Cyrus, Therion and H'aanit, the opening stories, walking through the first towns, the menu, a save at a save point and loading it after a restart, a battle (Provoke, Summon Beast, BREAK), docked and handheld |
 | Red Magic Astra (NP05J) | Adreno 830 | system | 1.0.5 (v327680) | earlier build | boots: the title, a new game, the traveler choice |
 
 ## Options
@@ -37,4 +37,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - On a yes/no question (for example "Begin your adventure as Cyrus?") no choice is highlighted at first, and A does nothing. Press up or down on the D-pad first, then A.
 - Black notches under the front edge of raised floors are normal: they are the dark space below the floor, as on the Switch.
-- Not checked yet: battles, save points and loading a save.
+- Saving works at the save points (the open books); there is no save in the main menu. The game also makes autosaves.
+- Before each battle the screen breaks into pieces and goes black for a moment. This is the game's own transition, also on the Switch.

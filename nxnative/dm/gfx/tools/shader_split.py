@@ -1413,13 +1413,14 @@ def ue_legacy_jobs(files, parts=64):
 _PAKS = {}
 def ue_legacy_shaders(path, rel, names, out):
     """Files of a legacy Unreal pak (ue_legacy_jobs), each decoded block by block with the game's own decoder (DRAGON QUEST XI S: LZ5; zlib blocks, OCTOPATH TRAVELER's, by uepak itself) and scanned for the shader records the engine keeps inline"""
-    pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path))
+    pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path, uepak.file_key(path)))   # file_key: a pak with encrypted files and an open index (Security Breach)
     dec = ue_legacy_decoded(path, rel)
     for name in names:
-        if dec is not None and pk.version in uepak.LEGACY and pk.files[name]['method'] == 'LZ5':
+        e = pk.entry(name)
+        if dec is not None and e['method'] and e['method'] not in uepak.ZLIB:   # LZ5 (version 4) or Oodle (an inline version 11 pak), decoded on the device
             if name not in dec[1]: continue   # decoded on the device and holds no shader record (hle_oodle.c ue_has_shader)
             o, n = dec[1][name]; dec[0].seek(o); d = dec[0].read(n)
-            if len(d) != n or n != pk.files[name]['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {pk.files[name]["raw"]} bytes)')
+            if len(d) != n or n != e['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {e["raw"]} bytes)')
         else: d = pk.read(name, decode=oodle)
         # The labels use forward slashes on every host. Version 4 labels once followed the host's separators: OCTOPATH TRAVELER's tables, written on Windows, held
         # "..\..\..\Engine\..." (the mount point not cut off), its shader_groups (#Engine/, #Kingship/) matched none of them, and a split on Linux or the Mac, which
@@ -1649,6 +1650,11 @@ def unity_compute(x, base, trees):
         return []
     return out
 
+# Unity's shader compiler platform of the Switch (ShaderCompilerPlatform: 4 is Direct3D 11, 18 Vulkan, 19 Switch). A Shader may hold programs for other platforms too: Picture Painting
+#   Puzzle 1000 (Unity 2017.4) ships its Windows bundles beside the Switch ones (Data/StreamingAssets/StandaloneWindows64 and .../Switch), whose shaders hold only Direct3D 11 programs
+#   that the NVN reader cannot read (2026-12-09). The game never loads them, so programs of every other platform are left out
+UNITY_SWITCH = 19
+
 def unity_shaders(d, label, out, trees):
     """Shaders and compute shaders in a UnityFS bundle or serialized file → out; raises NoTree when no type tree is available"""
     import unityfs
@@ -1658,11 +1664,13 @@ def unity_shaders(d, label, out, trees):
         if not unityfs.is_serialized(x): continue
         for cid, pid, o in unityfs.serialized_objects(x, COMMON, {unityfs.CLASS_SHADER}, trees):
             name = o['m_ParsedForm']['m_Name'] if 'm_ParsedForm' in o else o.get('m_Name', '?')
-            stages = unity_stages(o)
+            stages = unity_stages(o); other = set()
             for plat, k, sp in unityfs.shader_programs(o, unity_code_blobs(o)):
+                if plat != UNITY_SWITCH: other.add(plat); continue
                 where = f'{label}{":" + node if node else ""}#{name}#var{plat}.{k}'
                 code = unityfs.subprogram(sp)[4]
                 out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, stages.get(k)))
+            if other: print(f'{label}{":" + node if node else ""}#{name}: programs for Unity shader platform(s) {sorted(other)} left out (not Switch, {UNITY_SWITCH})', flush=True)
         out.extend(unity_compute(x, f'{label}{":" + node if node else ""}', trees))
         x = None   # let this node go before bundle_nodes unpacks the next
 

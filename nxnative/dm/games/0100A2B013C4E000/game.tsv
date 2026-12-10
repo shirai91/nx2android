@@ -1,0 +1,35 @@
+# Puppy Cross (0100A2B013C4E000): a native engine whose name is not known (spisettings.ini, its log names Construct 3 / c3), on NVN, SDK 14, update 1.0.2 (v131072). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100A2B013C4E000
+program_id	0100A2B013C4E000
+
+# ---- App ----
+name	Puppy Cross
+ipa	PuppyCross.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=a9fc57e7032a8741603892a8d32dd319	subsdk0=c781dd63daf0ddcdb9975da50a198f93	subsdk1=1da80b86dbec7b78d16ed8f10c688606	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	Game0/fonts/chinesesimplified.ttf
+zip_store	.ogg:.png:.ttf:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Game0/=game0 /shaders/=shaders /fonts_spiller/=fontsspiller
+shader_note	Puppy Cross shaders

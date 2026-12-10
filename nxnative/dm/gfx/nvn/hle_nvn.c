@@ -2369,8 +2369,16 @@ static uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL 
     if (o->vmode == 2) LOG("[nvn] virtual pool %p (%#llx bytes, flags %#x): sparse, own address range %p+%#llx, physical pages are remapped into it", (const void *)o, (unsigned long long)o->size, o->flags, a, (unsigned long long)len);
     return a;
 }
+#ifdef __ANDROID__   // android/gfx_vk_core.c "Sparse pools": physical pools homed in the low part of a big sparse pool (weak: a backend without it keeps the page table only)
+int vk_sparse_home(uint64_t vbase, uint64_t voff, uint64_t phys, uint64_t n) __attribute__((weak));
+void vk_sparse_unmap(uint64_t vbase, uint64_t voff, uint64_t n) __attribute__((weak));
+void vk_sparse_drop(uint64_t vbase) __attribute__((weak));
+#endif
 static void vpool_drop(pool_t *o) {   // caller holds the replay lock and g_vp_mu
     struct vpool *v = o->vp; if (!v) return;
+#ifdef __ANDROID__
+    if (vk_sparse_drop) vk_sparse_drop((uint64_t)(uintptr_t)v->base);
+#endif
     for (int k = 0; k < v->nrun; k++) mtl_pool_del(v->base + v->run[k].lo);
     munmap(v->base, v->len);
     for (uint64_t l = 0; l < (v->size + (2u << 20) - 1) >> 21; l++) free(v->pt[l]);
@@ -2420,6 +2428,9 @@ static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp
         return 1;
     }
     if (!r->phys) {   // unmap: inaccessible pages again
+#ifdef __ANDROID__
+        if (vk_sparse_unmap) vk_sparse_unmap((uint64_t)(uintptr_t)v->base, (uint64_t)r->voff, r->size);   // (the pools homed there get their own pages back first)
+#endif
         if (mmap((void *)to, r->size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) { LOG("[RED] virtual pool unmap %#lx+%#llx failed (errno %d)", (unsigned long)to, (unsigned long long)r->size, errno); return 0; }
         vrun_set(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size, 0); return 1;
     }
@@ -2427,6 +2438,13 @@ static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp
     vm_prot_t cur, max;
     kern_return_t kr = vm_remap(mach_task_self(), &to, r->size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)from, FALSE, &cur, &max, VM_INHERIT_NONE);
     if (kr == KERN_NOT_SUPPORTED) {   // Android: private memory cannot be aliased (darwin_compat.c vm_remap), so the page table alone, as for an unaligned request above
+#ifdef __ANDROID__
+        // but a whole physical pool mapped into the low part of a big pool (not OCTOPATH TRAVELER's per-texture pools) is homed there: its pages become the window's,
+        // seen at both addresses and by the GPU as one buffer (android/gfx_vk_core.c "Sparse pools")
+        if (vk_sparse_home && v->size > DM_GAME_APP_POOL && vk_sparse_home((uint64_t)(uintptr_t)v->base, (uint64_t)r->voff, (uint64_t)from, r->size)) {
+            uint64_t end = (uint64_t)r->voff + r->size; if (end > v->top) v->top = end; return 1;
+        }
+#endif
         static _Atomic uint64_t n; if (!atomic_fetch_add(&n, 1)) LOG("[nvn] virtual pool %p: the host cannot alias physical pages here: mappings are kept in the page table only (textures read it, the GPU cannot address the pool)", (const void *)v->pool);
         return 1;
     }
