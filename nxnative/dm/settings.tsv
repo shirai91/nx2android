@@ -175,6 +175,7 @@ DM_NVN_UB_LAZY	int		debug,ios	?	nvn_mtl.m	the most updates kept across a pass en
 DM_NVN_UB_N	bool		debug,ios	?	nvn_mtl.m	
 DM_NVN_UB_PARTIAL	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_UDC_AB	str		debug,ios	?	nvn_mtl.m	
+DM_NVN_UNFENCED_SIGNALLED	bool	0	profile	start	hle_nvn.c	a sync that was never fenced counts as already signaled instead of timing out: KTGL (ROTK XIV) parks its queue before the first frame on the system driver (issue #756; the treatment PR #436 documented for KTGL, kept out of the global build)
 DM_NVN_UNWRITTEN_DC	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_VBUF_CACHE	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_VCONV_CHECK	bool		debug,ios	?	nvn_mtl.m	
