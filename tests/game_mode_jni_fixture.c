@@ -25,6 +25,7 @@ static void dm_perf_game_mode(int m) { received=m; }
 static void go_foreground(void) { assert(received>=0); resumed++; }
 static void act_finish(ANativeActivity *a) { (void)a; assert(g_quit); }
 static void immersive(ANativeActivity *a) { (void)a; assert(!g_quit); }   // the system bars (its own JNI calls are not counted here)
+static void dm_lan_android_background(int bg) { assert(!bg && !g_quit && resumed); }   // lan_android.c: the Wi-Fi lock is taken again after the game is in front
 /* PRODUCTION */
 int main(void) {
     struct JNINativeInterface_ table={0}; table.PushLocalFrame=push; table.PopLocalFrame=pop;
