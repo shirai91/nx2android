@@ -5,11 +5,14 @@
 # Before that the title screen lost the GPU (a storage buffer bound across the 256 MB mark) and the draw after the first bridge crashed in vkCmdDrawIndexed.
 # On the Y700 (2026-12-10), docked, driven with DM_CTL and adb taps for the name keyboard: title, hunter / Palamute / Palico creation, the first save,
 # the opening film, Kamura village cutscenes and free play, then a restart that loads the save. 12 frames in the village: no black or flashing areas.
-# Village ground holes (sky through the ground, the same spots each time, worst in the merchant street) fixed with DM_VK_MDI=0: the terrain is drawn by
-# indexed multi-draws whose counts the game's GPU culling writes (compute eeeb02284c2a5054 after box tests against a 128x64 occluder depth); the counts the
-# draws read were too low. Ruled out: sparse homing (the counts are homed on their chunk, write and read use one buffer), untracked graphics storage writes,
-# DM_VK_OCCLUSION, one-lane subgroups, the Qualcomm driver (Turnip shows the same). Drawing every record costs nothing visible: 40 fps held, no streaks
-# or stray polygons in 10 village frames (2026-12-10). Hunts are not checked yet: status experimental until then.
+# Open: village ground holes (sky through the ground, the same spots each time, worst in the merchant street). The terrain is drawn by indexed multi-draws
+# whose counts the game's GPU culling writes (compute eeeb02284c2a5054 after box tests against a 128x64 occluder depth); the counts the draws read are too low.
+# DM_VK_MDI=0 (every record drawn) fills the holes but puts big flat stray polygons over the Shrine Ruins field, so the profile does not set it.
+# Ruled out: sparse homing (counts homed on their chunk, one buffer for the write and the read), untracked graphics storage writes, DM_VK_OCCLUSION,
+# one-lane subgroups, the Qualcomm driver (Turnip shows the same).
+# The first quest (Back to Basics, Shrine Ruins) lost the GPU while the field loaded: a 111 MB read-only storage buffer across a 256 MB chunk of the sparse
+# window was over the 64 MiB bridge cap (now 128 MiB, gfx_vk_core.c). After the fix the field loads and runs at 60 fps; walking, wall running and
+# attacks checked, no black or flashing areas (2026-12-10). A large-monster hunt is not checked yet: status experimental.
 # Frame rate: 40 fps in the village (adaptive limiter; 30 on the Switch), frame work p50 19 ms.
 status	experimental
 tested	v2228224 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
@@ -17,4 +20,3 @@ package	org.nx2a.mhrise
 orientation	landscape
 readme_image	docs/images/monster-hunter-rise.jpg
 readme_tag	v0.5.1
-env	DM_VK_MDI=0

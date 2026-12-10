@@ -2064,8 +2064,10 @@ int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) i
 // for static meshes; per-submission GPU refresh after repeated writes for streaming rings), GPU writes (vk_cross_invalidate), deferred inline updates
 // (vk_ubd_land), and pool finalization (cross_drop_pool).
 enum { CROSS_CAP = 16 };
-#define CROSS_MAX_ENTRY (64ull << 20)
-#define CROSS_MAX_TOTAL (128ull << 20)
+// Caps: one bridge up to 128 MiB, all of them up to 256 MiB. MH Rise binds a 111 MB read-only storage buffer across a 256 MB chunk of its sparse heap's window
+// when a field loads (Shrine Ruins): with a 64 MiB cap it was bound cut at the chunk's end and the GPU was lost (vkQueueSubmit -4)
+#define CROSS_MAX_ENTRY (128ull << 20)
+#define CROSS_MAX_TOTAL (256ull << 20)
 typedef struct {
     uint64_t addr, len, pool_base, pool_end, first_serial, last_serial;
     uint32_t pool_gen;
