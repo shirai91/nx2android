@@ -8,6 +8,11 @@
 # outputs, the last at 107.84 s), but the player never fetches the last picture for display and never stops the decoders. Moving Out (Unity, 0100C4C00E73E000) shows
 # the same end-of-movie wait. Next step: find what the player waits for at the end (the clip's frame count from the VideoClip asset in the Addressables bundle, the audio
 # clock, or a read past the movie's data). DM_FSLOG=<file> aborted this game at 9.7 s (nn::diag abort, sdk+0x12ff04), 2 runs of 2; without it the boot is normal.
+# 2026-12-10 (4 runs on the Y700, test switches not kept): every packet sent came back out (5057 AAC, 3232 H.264, matched by time), so nothing is lost. The player takes all
+# 4 video input slots (and 1 audio slot) at the end and sends none of them. Its display thread fetches pictures up to 107.81 s and never the last one (107.84 s). Not the fix:
+# a 30 ms tail wait (drains the AAC codec mid-stream, worse), 3 packets of silence after the last audio packet (audio to 107.95 s, same stop), the end-of-stream flag on
+# the last tail picture (same stop). Next step: find the clip's frame count (the VideoClip in a compressed Addressables bundle) and what the player's demuxer reads
+# after the last sample. The early abort at about 10 s (nn::diag, sdk+0x12ff04) also comes without DM_FSLOG: 3 launches of 7, a relaunch passes it.
 status	boots
 tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.libraryofruina
