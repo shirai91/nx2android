@@ -366,6 +366,15 @@ static int prepare_draw(int prim, int indexed) {
         uint64_t m0 = g_set_memo; int n0 = g_stn[st]; g_stn[st] = g_fbn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch; fb_note, which a memoized set restores itself); a memoized set keeps the last ones
         sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL); k.um[st] = g_num_um; k.im[st] = g_num_im;
         g_coll_st = -1; if (g_set_memo != m0) g_stn[st] = n0; }
+    // a set's storage buffer across a pool chunk's end was copied into a bridge (stage_set, vk_cross_buf), which ends the pass to record the copy: the pass begins again,
+    // as for the order-only barrier below (MH Rise drew with no pass and the driver crashed in vkCmdDrawIndexed)
+    if (!S.pass_open) {
+        static int said; if (said++ < 4) VKLOG("a storage buffer bridge ended the pass inside a draw's set building: the pass begins again");
+        if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
+        if (pruned_for_draw) prune_masked_color();
+        if (!pass_commit()) { g_vkst.skip_rt++; return 0; }
+        cb = vk_cmd();
+    }
     if (g_order_check) {   // the order-only barrier before this draw (see g_order_keep): kept, or the pass ends here with it
         g_order_check = 0; vkshader_t *fs = k.raster_discard ? NULL : S.sh[1];
         if (g_pass_wmem || shader_wmem(S.sh[0]) || shader_wmem(fs) || shader_wmem(S.sh[2]) || order_feedback(3)) {

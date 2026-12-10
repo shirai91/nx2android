@@ -378,6 +378,8 @@ DM_VK_SHOTS	bool		debug	live	gfx_vk_present.c	save each of the next N presented 
 DM_VK_SHOT_DIR	str		debug	?	gfx_vk_present.c	
 DM_VK_SKIP_OPS	str		debug	live	gfx_vk_exec.c	bisection aids: skip command kinds; 1 no draw calls, 2 no vertex buffers, 4 no descriptor sets
 DM_VK_SLOT0_FILL	bool		debug	?	gfx_vk_exec.c	
+DM_VK_SPARSE_CHUNK_MB	int		debug	start	gfx_vk_core.c	the size in MB of each hardware buffer that backs a big sparse pool's window (default: the zero-copy chunk, 256 MB). Set a bigger one only on a device known to take it: the Legion Y700's allocator service aborts on a 1 GB buffer and the Android UI restarts
+DM_VK_SPARSE_HOME_MB	int	2048	profile	start	gfx_vk_core.c	the most GPU memory in MB given to chunks (256 MB each, made where the game maps memory) of a sparse pool bigger than the game's application pool: the physical pools mapped into a chunk are moved onto it (homed), so a buffer across them is one range (MH Rise's 64 GB heap); 0 = off: those mappings stay in the page table only
 DM_VK_SPV_ALT	bool		debug	?	gfx_vk_exec.c	pipelines made while `ALT` is on use `<dir>/<key>.spv` in place of the bundle's code where the file exists (same bindings), so two compilations of a shader compare in one run (e.g. the translator's GLSL through `glslc`, or a patched module)
 DM_VK_SPV_DIR	str		debug	?	gfx_vk_shader.c	pipelines made while `ALT` is on use `<dir>/<key>.spv` in place of the bundle's code where the file exists (same bindings), so two compilations of a shader compare in one run (e.g. the translator's GLSL through `glslc`, or a patched module)
 DM_VK_SR	bool		debug	start	gfx_vk_present.c	the present pass's super resolution (settings.txt `sr=`, the pause menu's Game tab); 0/1 overrides it for a device run

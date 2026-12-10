@@ -62,6 +62,7 @@ void vk_shader_c1(vkshader_t *s, VkBuffer *b, VkDeviceSize *o, VkDeviceSize *n) 
 VkBuffer vk_support_buffer(void) { abort(); }
 VkBuffer vk_zero_buffer(void) { abort(); }
 static void vk_cross(int k, uint64_t a, uint64_t n, const vkpool_t *p) { abort(); }
+int vk_cross_buf(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) { abort(); }
 static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImageInfo *i, int storage) { abort(); }
 VkSampler vk_samp_by_id(int id) { abort(); }
 VkSampler vk_dummy_sampler(void) { abort(); }
@@ -142,6 +143,7 @@ const void *nvn_sparse_address_pool(uint64_t a, uint64_t n) { return NULL; }
 uint64_t nvn_sparse_gen(void) { return 0; }
 int nvn_sparse_address_translate(uint64_t a, uint64_t n, uint64_t *physical) { return 0; }
 uint64_t nvn_sparse_address_copy(uint64_t a, void *dst, uint64_t n) { return n; }
+static int sparse_window_gap(const vkpool_t *p, uint64_t addr, uint64_t len) { return 0; }
 /* CORE */
 /* REPLAY */
 static int shader_wmem(vkshader_t *s) { return 0; }
