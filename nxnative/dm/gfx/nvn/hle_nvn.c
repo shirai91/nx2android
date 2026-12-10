@@ -807,7 +807,15 @@ NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) {
     // Under asynchronous replay a sync is fenced while the replay thread records the command buffer the game just submitted, so an immediate
     // TIMEOUT for the not-yet-fenced object made Final Fantasy Resonance abort through nn::diag at start-up: wait for the queued jobs first.
     if (!o->fenced && nvn_async()) nvn_jobs_wait_queued(timeout);
-    if (!o->fenced) { SEQ("syncwait %p unfenced", (void *)s); return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; }
+    if (!o->fenced) {
+        // KTGL (ROTK XIV) parks its queue waiting on a sync nobody fences (issue #756): a profile may count a never-fenced
+        // sync as already signaled instead of timing out (the treatment PR #436 documented for KTGL, kept out of the global build)
+        static int unfenced_signaled = -1;
+        if (unfenced_signaled < 0) { const char *e = getenv("DM_NVN_UNFENCED_SIGNALLED"); unfenced_signaled = e && atoi(e) != 0; }
+        SEQ("syncwait %p unfenced%s", (void *)s, unfenced_signaled ? " -> signaled" : "");
+        if (unfenced_signaled) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+        return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+    }
     if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u already", (void *)s, o->fenced); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
     uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, timeout);
     SEQ("syncwait %p kind %u timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, (now_ns() - t0) / 1e6, r);
