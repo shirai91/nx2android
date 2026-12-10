@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**158 / 200 ported**
+**159 / 200 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -87,7 +87,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Mega Man Battle Network Legacy Collection Vol. 1 · `010038E016264000`
 - [x] Mega Man Battle Network Legacy Collection Vol. 2 · `0100734016266000`
 - [x] Metroid Dread · `010093801237C000`
-- [ ] Monster Hunter Rise · `0100B04011742000` · profile here · 60 fps with 16.0.2
+- [x] Monster Hunter Rise · `0100B04011742000`
 - [ ] Monster Train 2 · `010051701FB46000` · profile here · 60 fps with 1.1.1 · only the first Monster Train is on mobile
 - [x] Mortal Kombat 11 · `0100F2200C984000`
 - [x] Moving Out · `0100C4C00E73E000`

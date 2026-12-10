@@ -1,0 +1,16 @@
+# Monster Hunter Rise on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Capcom's RE Engine, base game v0 + update 16.0.2 (v2228224, Sunbreak included). The GPU heap is one 64 GB sparse virtual pool built from 4 MB physical pools.
+# Android cannot alias private pages (vm_remap), so the core homes each mapped physical pool on 256 MB hardware-buffer chunks made where the game maps
+# (gfx_vk_core.c "Sparse pools", DM_VK_SPARSE_HOME_MB, 2 GB by default: the village maps 32 GB in, chunk 128) and bridges read-only storage buffers across a chunk's end.
+# Before that the title screen lost the GPU (a storage buffer bound across the 256 MB mark) and the draw after the first bridge crashed in vkCmdDrawIndexed.
+# On the Y700 (2026-12-10), docked, driven with DM_CTL and adb taps for the name keyboard: title, hunter / Palamute / Palico creation, the first save,
+# the opening film, Kamura village cutscenes and free play, then a restart that loads the save. 12 frames in the village: no black or flashing areas.
+# Open: parts of the village ground are not drawn (the sky shows through, the same spots after a reload). They are already missing from the depth prepass
+# (pass 38 of the frame: indexed indirect draws, GPU-culled, whose arguments live in the sparse heap); the cause is not found yet. Status experimental until then.
+# Frame rate: 40 fps in the village (adaptive limiter; 30 on the Switch), frame work p50 19 ms.
+status	experimental
+tested	v2228224 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.mhrise
+orientation	landscape
+readme_image	docs/images/monster-hunter-rise.jpg
+readme_tag	v0.5.1
