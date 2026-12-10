@@ -259,7 +259,7 @@ static const dir_index *dir_index_get(const char *dir) {
     x->hash = h; x->n = n; x->pool = pool; x->fd = -1; x->next = *slot; *slot = x;
     return x;
 }
-// DM_FS_RO_DIRFD (off unless set to 1): on a read-only mount, the last path resolved through the name index above (host_path_ex, under PATH_LOCK) is kept as its directory's index entry
+// DM_FS_RO_DIRFD (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): on a read-only mount, the last path resolved through the name index above (host_path_ex, under PATH_LOCK) is kept as its directory's index entry
 // and its own entry. OpenFile (read-only) and OpenDirectory then open the name relative to that directory, kept open, instead of the whole host path; GetEntryType answers from the
 // entry's d_type without a stat; GetDirectoryEntryCount takes each entry's type from d_type, else fstatat relative to the directory. A host path walk looks up every component again:
 // on an SD card (FUSE over exFAT, MediaProvider) each of those lookups can wait on the FUSE daemon. Atelier Ryza from an SD card RomFS took about 95 s to its title, its two loader
@@ -1002,7 +1002,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) {
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
-    // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
+    // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
     // Atelier Ryza 2 asks for the count before every entry it reads (its Data/NX/Character walk at "Now Processing..."); each count is an opendir and a stat per entry, so a directory of
     // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Unset or 0, every call counts again as before
     static int once = -1; if (once < 0) { const char *e = getenv("DM_FS_RO_DIRCOUNT_ONCE"); once = e && atoi(e) > 0; }

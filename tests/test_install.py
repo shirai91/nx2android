@@ -148,6 +148,16 @@ class RomfsAt(unittest.TestCase):
         self.assertIsNone(install.device_romfs('DM_LANG=en-US\nDM_ROMFS=/sdcard/copy\n'))
         self.assertEqual(install.device_romfs(install.env_with_romfs(env, '/sdcard/b')), '/sdcard/b')   # the last one, as the app applies them
 
+    def test_card_env(self):   # --romfs-at sd's card folder turns the read-only lookup switches on, after DM_ROMFS (still read back); a value the pack sets is kept
+        card = '/storage/1234-ABCD/Android/data/org.nx2a.test/files/RomFS'
+        env = install.env_with_romfs('DM_LANG=en-US\n', card, card=True)
+        self.assertTrue(env.endswith('\nDM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n'))
+        self.assertEqual(install.device_romfs(env), card)
+        self.assertNotIn('DM_FS_RO_', install.env_with_romfs('DM_LANG=en-US\n', DUMP))   # another folder: as the pack has it
+        env = install.env_with_romfs('DM_FS_RO_DIRFD=0\n# DM_FS_RO_DIRCOUNT_ONCE=0\n', card, card=True)   # the profile's 0 stays; a comment is no value
+        self.assertEqual(env.count('DM_FS_RO_DIRFD='), 1); self.assertTrue(env.endswith('\nDM_FS_RO_DIRCOUNT_ONCE=1\n'))
+        self.assertTrue(install.env_with_romfs('DM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n', card, card=True).endswith(f'DM_ROMFS={card}\n'))   # nothing to add
+
     def test_mismatch(self):   # the first differences of each kind, with sizes; nothing for the same listing
         self.assertEqual(install.romfs_mismatch(DUMP, ROM, dict(ROM)), '')
         msg = install.romfs_mismatch(DUMP, ROM, {'Data/a.bin': 21, 'c.bin': 5, 'x.bin': 1, 'y.bin': 1}, n=1)
@@ -200,8 +210,10 @@ class RomfsAt(unittest.TestCase):
         self.assertEqual(dev.remote_sizes(sd), ROM); self.assertEqual(install.device_romfs(dev.text[f'{FILES}/env.txt']), sd)
         again = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'))   # a plain reinstall keeps the folder on the card
         self.assertEqual(again.remote_sizes(sd), ROM); self.assertEqual(install.device_romfs(again.text[f'{FILES}/env.txt']), sd)
+        for d in (dev, again): self.assertIn('\nDM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n', d.text[f'{FILES}/env.txt'])   # the card folder's lookup switches, kept by a plain reinstall
         back = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'), romfs_at='no-sd')
         self.assertEqual({k[len(FILES) + 7:] for k in back.fs if k.startswith(f'{FILES}/RomFS/')}, set(ROM)); self.assertFalse(back.remote_sizes(sd)); self.assertIsNone(install.device_romfs(back.text[f'{FILES}/env.txt']))
+        self.assertNotIn('DM_FS_RO_', back.text[f'{FILES}/env.txt'])   # back in internal storage: the pack's env.txt, without them
         env = {f'{FILES}/env.txt': install.env_with_romfs('DM_LANG=en-US\n', DUMP)}
         with self.assertRaisesRegex(BuildError, 'earlier install'): self.run_on(Device({f'{DUMP}/c.bin': 5}, text=env, access='allow'), romfs_at='no-sd')   # another folder: kept, checked as without --romfs-at
 
