@@ -38,6 +38,9 @@ int dm_lan_held(void) { return atomic_load(&g_lan_held); }
 // that they are offline, as in a game without local play
 int dm_lan_live(void) { return dm_lan_on() && atomic_load(&g_lan_used); }
 static int lan_open(void) { return dm_lan_on() && !atomic_load(&g_lan_held); }
+// Local Play on: nifm's local network, parental controls' free communication and play history follow it (hle_misc.c, hle_friends.c, hle_offline.c), so with Local Play
+// off the game sees the same offline answers as without DM_LAN on main
+int dm_lan_active(void) { return lan_open(); }
 
 // The device's own IPv4 address and subnet mask (network byte order) on the LAN: Wi-Fi (wlan*, Darwin en0) first, else the first other interface that is up, not loopback and
 // can broadcast. 0 when there is none
@@ -58,14 +61,14 @@ int dm_lan_addr(uint32_t *ip, uint32_t *mask) {
 // ---------- nifm: offline, or with the LAN on, a local network mode request is granted (the LAN is the local network) ----------
 // An internet request stays refused in both modes: online play is out of scope, and ldn needs only the local mode. IP queries give the device's LAN address with the LAN on
 static _Atomic int g_nifm_local, g_nifm_req;
-static int nifm_up(void) { return dm_lan_on() && g_nifm_local && g_nifm_req; }
+static int nifm_up(void) { return dm_lan_active() && g_nifm_local && g_nifm_req; }
 HLE_FORCE("_ZN2nn4nifm10InitializeEv", "connects to the nifm network management service; creates no session", Result, h_nifm_Initialize, void) { return RES_OK; }
 HLE_FORCE("_ZN2nn4nifm19SetLocalNetworkModeEb", "local network mode: remembered (granted with the LAN on)", void, h_nifm_LocalMode, unsigned on) {
-    g_nifm_local = on & 1; if (dm_lan_on()) LOG("[lan] nifm local network mode %s", g_nifm_local ? "on" : "off");
+    g_nifm_local = on & 1; if (dm_lan_active()) LOG("[lan] nifm local network mode %s", g_nifm_local ? "on" : "off");
 }
 HLE_FORCE("_ZN2nn4nifm20SubmitNetworkRequestEv", "network request: granted for the local network mode with the LAN on, else not submitted", void, h_nifm_Submit, void) { g_nifm_req = 1; }
 HLE_FORCE("_ZN2nn4nifm27SubmitNetworkRequestAndWaitEv", "network request: granted for the local network mode with the LAN on, else not submitted (returns at once)", void, h_nifm_SubmitWait, void) {
-    g_nifm_req = 1; if (dm_lan_on()) LOG("[lan] nifm request (%s): %s", g_nifm_local ? "local" : "internet", nifm_up() ? "granted" : "refused");
+    g_nifm_req = 1; if (dm_lan_active()) LOG("[lan] nifm request (%s): %s", g_nifm_local ? "local" : "internet", nifm_up() ? "granted" : "refused");
 }
 HLE_FORCE("_ZN2nn4nifm20CancelNetworkRequestEv", "network request cancelled", void, h_nifm_Cancel, void) { g_nifm_req = 0; }
 HLE_FORCE("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", "the request is never on hold", int, h_nifm_OnHold, void) { return 0; }
@@ -73,7 +76,7 @@ HLE_FORCE("_ZN2nn4nifm18IsNetworkAvailableEv", "network available: only a grante
 HLE_FORCE("_ZN2nn4nifm31HandleNetworkRequestErrorResultEv", "reports failure, shows no system network screen", Result, h_nifm_HandleErr, void) { return nifm_up() ? RES_OK : RES_FAIL; }
 static Result nifm_ipcfg(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d, uint32_t *e) {
     uint32_t *p[5] = {a, b, c, d, e}; for (int i = 0; i < 5; i++) if (p[i]) *p[i] = 0;
-    uint32_t ip, mask; if (!dm_lan_on() || !dm_lan_addr(&ip, &mask)) return RES_FAIL;
+    uint32_t ip, mask; if (!dm_lan_active() || !dm_lan_addr(&ip, &mask)) return RES_FAIL;
     LT("nifm IP configuration: %08x / %08x", ntohl(ip), ntohl(mask));
     if (a) *a = ip; if (b) *b = mask; if (c) *c = (ip & mask) | htonl(1);   // the gateway is not used by local play: the subnet's first address
     return RES_OK;
@@ -139,18 +142,33 @@ static ldn_info g_info;                                    // the network: the h
 // LDN_SCAN_KEEP_MS, so a network that went away drops out after that
 enum { LDN_SCAN_KEEP_MS = 2000 };
 static ldn_info g_scan[LDN_SCAN_MAX]; static int64_t g_scan_ms[LDN_SCAN_MAX]; static int g_nscan;
-// Devices that scanned or answered before (network byte order). Wi-Fi delivers broadcasts late (at the access point's DTIM beacon) or drops them, so a scan also goes to each of
-// these directly, and a host sends them its new advertise data as soon as the game sets it
-static uint32_t g_peer[LDN_SCAN_MAX]; static int g_npeer;
+static uint32_t g_ip, g_mask;                              // this device, network byte order
+// An address on this device's subnet (network byte order), not this device, the subnet's own address nor its broadcast address. Only those are scanned, sent advertise
+// data, connected to or given the game's broadcasts (dm_lan_peers): an answer from elsewhere, or a node list naming an address elsewhere, does not make this device send there
+static int lan_local(uint32_t a) { return a && g_mask && a != g_ip && (a & g_mask) == (g_ip & g_mask) && (a & ~g_mask) && (a | g_mask) != 0xffffffffu; }
+// Devices that scanned or answered lately (network byte order, on this subnet only). Wi-Fi delivers broadcasts late (at the access point's DTIM beacon) or drops them, so a scan
+// also goes to each of these directly, and a host sends them its new advertise data as soon as the game sets it. One not heard from in LDN_PEER_KEEP_MS drops out; with the list
+// full, a new one replaces the one heard from longest ago; Local Play off and ldn Finalize empty it
+enum { LDN_PEER_KEEP_MS = 10000 };
+static uint32_t g_peer[LDN_SCAN_MAX]; static int64_t g_peer_ms[LDN_SCAN_MAX]; static int g_npeer;
 static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
-static void peer_add(uint32_t ip) { int p = 0; while (p < g_npeer && g_peer[p] != ip) p++; if (p == g_npeer && p < LDN_SCAN_MAX) g_peer[g_npeer++] = ip; }
+static void peer_add(uint32_t ip) {
+    if (!lan_local(ip)) return;
+    int p = 0, old = 0; while (p < g_npeer && g_peer[p] != ip) { if (g_peer_ms[p] < g_peer_ms[old]) old = p; p++; }
+    if (p == g_npeer) { if (p < LDN_SCAN_MAX) g_npeer++; else p = old; }
+    g_peer[p] = ip; g_peer_ms[p] = now_ms();
+}
+static void peer_expire(int64_t now) {
+    int j = 0;
+    for (int i = 0; i < g_npeer; i++) if (now - g_peer_ms[i] <= LDN_PEER_KEEP_MS) { g_peer[j] = g_peer[i]; g_peer_ms[j] = g_peer_ms[i]; j++; }
+    g_npeer = j;
+}
 static void scan_expire(int64_t now) {
     int j = 0;
     for (int i = 0; i < g_nscan; i++) if (now - g_scan_ms[i] <= LDN_SCAN_KEEP_MS) { g_scan[j] = g_scan[i]; g_scan_ms[j] = g_scan_ms[i]; j++; }
     g_nscan = j;
 }
 static uint8_t g_last_conn[LDN_NODES];
-static uint32_t g_ip, g_mask;                              // this device, network byte order
 
 static _Atomic int g_lan_ver;                              // counts changes of the state and the nodes: the pause menu's Multiplayer tab draws again when it moves
 
@@ -237,6 +255,8 @@ static void node_changes(void) {   // the event fires when a node joined or left
 
 // The other connected nodes' addresses (network byte order, this device left out) and this device's broadcast address, for hle_socket.c's broadcast-to-unicast send.
 // Returns -1 when the lock is busy (the caller keeps what it had), else the count; 0 with no network up
+// A local play network is up: a room hosted here or joined (hle_socket.c's counts line)
+int dm_lan_net_up(void) { int s = g_state; return s == ST_AP_CREATED || s == ST_STA_CONNECTED; }
 int dm_lan_peers(uint32_t *out, int max, uint32_t *bcast) {
     if (pthread_mutex_trylock(&g_lmu)) return -1;
     int k = 0;
@@ -244,7 +264,7 @@ int dm_lan_peers(uint32_t *out, int max, uint32_t *bcast) {
     if (g_state == ST_AP_CREATED || g_state == ST_STA_CONNECTED)
         for (int i = 0; i < LDN_NODES && k < max; i++) {
             const ldn_node *n = &g_info.ldn.nodes[i]; uint32_t a = htonl(n->ipv4);
-            if (n->connected && a && a != g_ip) out[k++] = a;
+            if (n->connected && lan_local(a)) out[k++] = a;
         }
     pthread_mutex_unlock(&g_lmu);
     return k;
@@ -311,6 +331,7 @@ static void on_udp(lan_sock *s, int type, const uint8_t *b, int n, const struct 
     // The scan broadcast comes back to the sender: a device never answers its own scan nor lists its own network, as a Switch never finds itself
     // (Pokémon Sword dereferenced null a few seconds after its scans returned its own network)
     if (from->sin_addr.s_addr == g_ip) return;
+    if (!lan_local(from->sin_addr.s_addr)) return;   // a scan or an answer from outside this device's subnet is not taken (lan_local)
     if (type == PK_SCAN) {   // logged when the scanner or the outcome changes: a device that others do not find shows here whether their scans arrive and are answered
         static uint32_t s_from; static int s_out = -1;
         peer_add(from->sin_addr.s_addr);
@@ -392,18 +413,17 @@ static int lan_listen_on(int type) {   // a socket of this type bound to port 11
 
 #define LDN_WHY "local wireless: cut, or over the LAN as ldn_mitm with DM_LAN (hle_ldn.c)"
 #define LOCKED(x) do { pthread_mutex_lock(&g_lmu); Result r_ = (x); pthread_mutex_unlock(&g_lmu); return r_; } while (0)
+// With Local Play off, Initialize fails as on main without DM_LAN: the game takes its offline branch and nothing opens. A game that initialized while Local Play was on keeps
+// ldn initialized when it goes off (lan_end closes the port, lan_reopen opens it again)
 static Result ldn_init(void) {
-    if (!dm_lan_on()) return RES_FAIL;
+    if (!lan_open()) return RES_FAIL;
     if (g_inited) return RES_OK;
     if (!dm_lan_addr(&g_ip, &g_mask)) { LOG("[RED] [lan] ldn: the device has no LAN address (Wi-Fi off?): local play is unavailable"); return RES_FAIL; }
-    // While Local Play is off the port stays closed (lan_reopen opens it): a game that retries Initialize after its room closed does not open it again
-    int held = !lan_open();
-    g_udp.fd = held ? -1 : lan_listen_on(SOCK_DGRAM); if (!held && g_udp.fd < 0) return RES_FAIL;
-    memset(&g_info, 0, sizeof g_info); stations_reset(); g_reason = 0; g_nscan = 0;
+    g_udp.fd = lan_listen_on(SOCK_DGRAM); if (g_udp.fd < 0) return RES_FAIL;
+    memset(&g_info, 0, sizeof g_info); stations_reset(); g_reason = 0; g_nscan = 0; g_npeer = 0;
     g_lrun = 1; if (pthread_create(&g_lthr, NULL, lan_worker, NULL)) { g_lrun = 0; sock_close(&g_udp); return RES_FAIL; }
     g_inited = 1; struct in_addr a = {g_ip};
-    static int held_logged; if (!held || !held_logged) LOG("[lan] ldn initialized on %s, port %d%s", inet_ntoa(a), LDN_PORT, held ? " closed until Local Play is on" : "");
-    held_logged = held;
+    LOG("[lan] ldn initialized on %s, port %d", inet_ntoa(a), LDN_PORT);
     set_state(ST_INIT); return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn10InitializeEv", LDN_WHY, Result, h_ldn_Init, void) { LOCKED(ldn_init()); }
@@ -411,7 +431,7 @@ static void ldn_fini(void) {
     pthread_mutex_lock(&g_lmu); int run = g_inited; g_lrun = 0; pthread_mutex_unlock(&g_lmu);
     if (!run) return;
     pthread_join(g_lthr, NULL);
-    pthread_mutex_lock(&g_lmu); sock_close(&g_udp); sock_close(&g_tcp); stations_reset(); g_inited = 0; set_state(ST_NONE); pthread_mutex_unlock(&g_lmu);
+    pthread_mutex_lock(&g_lmu); sock_close(&g_udp); sock_close(&g_tcp); stations_reset(); g_nscan = g_npeer = 0; g_inited = 0; set_state(ST_NONE); pthread_mutex_unlock(&g_lmu);
 }
 HLE_FORCE("_ZN2nn3ldn8FinalizeEv", LDN_WHY, void, h_ldn_Fini, void) { ldn_fini(); }
 // Local Play turned off (dm_lan_hold): the network in progress ends as if the radio went away. A station leaves its room and a host closes its room, so each game sees
@@ -423,7 +443,7 @@ static void lan_end(void) {
         int st = g_state;
         if (st == ST_STA_CONNECTED) LOG("[lan] Local Play off: this station left the room");
         else if (st == ST_AP_CREATED) LOG("[lan] Local Play off: the room hosted here closed");
-        sock_close(&g_tcp); stations_reset(); sock_close(&g_udp); g_nscan = 0;
+        sock_close(&g_tcp); stations_reset(); sock_close(&g_udp); g_nscan = g_npeer = 0;
         if (st == ST_STA_CONNECTED) { g_reason = 6; set_state(ST_STA); }
         else if (st == ST_AP_CREATED) { g_reason = 6; set_state(ST_AP); }
     }
@@ -442,9 +462,9 @@ static void lan_reopen(void) {
 HLE_FORCE("_ZN2nn3ldn16InitializeSystemEv", LDN_WHY, Result, h_ldn_InitSys, void) { LOCKED(ldn_init()); }
 HLE_FORCE("_ZN2nn3ldn14FinalizeSystemEv", LDN_WHY, void, h_ldn_FiniSys, void) { ldn_fini(); }
 // Radio settings of the system service: nothing to set over a LAN, accepted (Super Smash Bros. Ultimate calls them right after Initialize)
-HLE_FORCE("_ZN2nn3ldn16SetOperationModeENS0_13OperationModeE", LDN_WHY, Result, h_ldn_OpMode, int m) { LT("ldn SetOperationMode(%d)", m); return dm_lan_on() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn16SetOperationModeENS0_13OperationModeE", LDN_WHY, Result, h_ldn_OpMode, int m) { LT("ldn SetOperationMode(%d)", m); return lan_open() ? RES_OK : RES_FAIL; }
 HLE_FORCE("_ZN2nn3ldn32SetWirelessControllerRestrictionENS0_29WirelessControllerRestrictionE", LDN_WHY, Result, h_ldn_WcRestrict, int m) {
-    LT("ldn SetWirelessControllerRestriction(%d)", m); return dm_lan_on() ? RES_OK : RES_FAIL;
+    LT("ldn SetWirelessControllerRestriction(%d)", m); return lan_open() ? RES_OK : RES_FAIL;
 }
 HLE_FORCE("_ZN2nn3ldn8GetStateEv", LDN_WHY, int, h_ldn_State, void) { static int last = -1; if (last != g_state) LT("ldn GetState -> %d", (int)g_state); last = g_state; return g_state; }
 HLE_FORCE("_ZN2nn3ldn22AttachStateChangeEventEPNS_2os15SystemEventTypeE", "local wireless state event: bound, fires on state and node changes with DM_LAN", void, h_ldn_Attach, void *ev) {
@@ -464,14 +484,20 @@ HLE_FORCE("_ZN2nn3ldn10DisconnectEv", LDN_WHY, Result, h_ldn_Disc, void) { LOCKE
 static Result ldn_destroy(void) { if (g_state != ST_AP && g_state != ST_AP_CREATED) return R_LDN_STATE; sock_close(&g_tcp); stations_reset(); set_state(ST_AP); return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn14DestroyNetworkEv", LDN_WHY, Result, h_ldn_Destroy, void) { LOCKED(ldn_destroy()); }
 
-// Scan: broadcast and ask each known device, then list the networks found, filtered as lan_discovery.cpp scan() does
+// Scan: broadcast and ask each known device, then list the networks found, filtered as lan_discovery.cpp scan() does. The scan packets go out at most once per
+// LDN_SCAN_SEND_MS: a game that scans in a loop (Pokémon Sword and Shield's Wild Area) gets the networks heard from lately in between, without new packets
+enum { LDN_SCAN_SEND_MS = 200 };
 static Result ldn_scan(ldn_info *out, int *count, int max, const ldn_filter *f) {
     if (count) *count = 0;
     if (g_state == ST_NONE) return R_LDN_STATE;
-    pthread_mutex_lock(&g_lmu); scan_expire(now_ms()); int cached = g_nscan;
-    struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = g_ip | ~g_mask};
-    int r = lan_send(&g_udp, PK_SCAN, NULL, 0, &b);
-    for (int i = 0; i < g_npeer; i++) { struct sockaddr_in u = b; u.sin_addr.s_addr = g_peer[i]; lan_send(&g_udp, PK_SCAN, NULL, 0, &u); }
+    static int64_t sent_ms = -LDN_SCAN_SEND_MS;
+    pthread_mutex_lock(&g_lmu); int64_t now = now_ms(); scan_expire(now); peer_expire(now); int cached = g_nscan, r = 0;
+    if (!cached || now - sent_ms >= LDN_SCAN_SEND_MS) {
+        sent_ms = now;
+        struct sockaddr_in b = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = g_ip | ~g_mask};
+        r = lan_send(&g_udp, PK_SCAN, NULL, 0, &b);
+        for (int i = 0; i < g_npeer; i++) { struct sockaddr_in u = b; u.sin_addr.s_addr = g_peer[i]; lan_send(&g_udp, PK_SCAN, NULL, 0, &u); }
+    }
     pthread_mutex_unlock(&g_lmu);
     if (r < 0) { LOG("[RED] [lan] scan broadcast failed: %s", strerror(errno)); return R_MITM(20); }
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -547,6 +573,7 @@ static Result ldn_connect(const ldn_info *ni, const ldn_userconf *uc, int ver) {
     if (g_state != ST_STA) { pthread_mutex_unlock(&g_lmu); return R_LDN_STATE; }
     if (!ni->ldn.node_count) { pthread_mutex_unlock(&g_lmu); return R_MITM(30); }
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = htonl(ni->ldn.nodes[0].ipv4)};
+    if (!lan_local(a.sin_addr.s_addr)) { pthread_mutex_unlock(&g_lmu); LOG("[RED] [lan] the host %s is not on this device's subnet: not connected", inet_ntoa(a.sin_addr)); return R_MITM(31); }
     sock_close(&g_tcp); g_reason = 0;
     pthread_mutex_unlock(&g_lmu);
     int fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return R_MITM(6);
@@ -584,7 +611,7 @@ HLE_FORCE_BIG("_ZN2nn3ldn14ConnectPrivateERKNS0_13NetworkConfigERKNS0_14Security
           Result, h_ldn_ConnectP5, const void *a, const void *b, const void *c, const void *d, int v) { return h_ldn_ConnectP(a, b, c, d, v, 0); }
 static Result ldn_netinfo(ldn_info *o) { if (g_state != ST_AP_CREATED && g_state != ST_STA_CONNECTED) return R_LDN_STATE; *o = g_info; return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE", LDN_WHY, Result, h_ldn_NetInfo, void *o) {
-    if (!dm_lan_on()) return RES_FAIL;
+    if (!lan_open()) return RES_FAIL;
     pthread_mutex_lock(&g_lmu); Result r = ldn_netinfo(o); pthread_mutex_unlock(&g_lmu); LT("ldn GetNetworkInfo -> %#x (state %d, %d nodes)", r, (int)g_state, g_info.ldn.node_count); return r;
 }
 // With the nodes' latest changes (NodeLatestUpdate, 16 bytes each): reported as none, the game reads the node list itself
@@ -599,13 +626,13 @@ HLE_FORCE("_ZN2nn3ldn18GetStateForMonitorEv", LDN_WHY, int, h_ldn_StateMon, void
 HLE_FORCE("_ZN2nn3ldn24GetNetworkInfoForMonitorEPNS0_11NetworkInfoE", LDN_WHY, Result, h_ldn_NetInfoMon, void *o) { return h_ldn_NetInfo(o); }
 HLE_FORCE("_ZN2nn3ldn14GetIpv4AddressEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE", "the device's LAN address and mask, host byte order (ldn_mitm's GetIpv4Address)", Result, h_ldn_Ip,
           uint32_t *a, uint32_t *m) {
-    uint32_t ip = 0, mask = 0; Result r = dm_lan_on() && dm_lan_addr(&ip, &mask) ? RES_OK : RES_FAIL;
+    uint32_t ip = 0, mask = 0; Result r = lan_open() && dm_lan_addr(&ip, &mask) ? RES_OK : RES_FAIL;
     if (a) *a = ntohl(ip); if (m) *m = ntohl(mask); LT("ldn GetIpv4Address -> %#x (%08x / %08x)", r, ntohl(ip), ntohl(mask)); return r;
 }
 HLE_FORCE("_ZN2nn3ldn24GetIpv4AddressForMonitorEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE", LDN_WHY, Result, h_ldn_IpMon, uint32_t *a, uint32_t *m) { return h_ldn_Ip(a, m); }
 static Result ldn_secprm(ldn_secparam *o) { if (g_state != ST_AP_CREATED && g_state != ST_STA_CONNECTED) return R_LDN_STATE; memcpy(o->random, g_info.ldn.random, 16); o->session = g_info.id.session; return RES_OK; }
 HLE_FORCE("_ZN2nn3ldn20GetSecurityParameterEPNS0_17SecurityParameterE", LDN_WHY, Result, h_ldn_SecPrm, void *o) {
-    if (!dm_lan_on()) return RES_FAIL;
+    if (!lan_open()) return RES_FAIL;
     pthread_mutex_lock(&g_lmu); Result r = ldn_secprm(o); pthread_mutex_unlock(&g_lmu); LT("ldn GetSecurityParameter -> %#x", r); return r;
 }
 static Result ldn_netcfg(ldn_netconf *o) {
@@ -614,7 +641,7 @@ static Result ldn_netcfg(ldn_netconf *o) {
     o->lc_version = (uint16_t)g_info.ldn.nodes[0].lc_version; return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn16GetNetworkConfigEPNS0_13NetworkConfigE", LDN_WHY, Result, h_ldn_NetCfg, void *o) {
-    if (!dm_lan_on()) return RES_FAIL;
+    if (!lan_open()) return RES_FAIL;
     pthread_mutex_lock(&g_lmu); Result r = ldn_netcfg(o); pthread_mutex_unlock(&g_lmu); LT("ldn GetNetworkConfig -> %#x", r); return r;
 }
 static Result ldn_adv(const void *d, uint64_t n) {
@@ -625,6 +652,7 @@ static Result ldn_adv(const void *d, uint64_t n) {
     if (g_state == ST_AP_CREATED) {
         host_sync();
         // pushed to the devices that scan for it as an unrequested scan answer: they show it at their next scan, not one scan later
+        peer_expire(now_ms());
         for (int i = 0; i < g_npeer; i++) {
             struct sockaddr_in u = {.sin_family = AF_INET, .sin_port = htons(LDN_PORT), .sin_addr.s_addr = g_peer[i]};
             lan_send(&g_udp, PK_SCAN_RESP, &g_info, sizeof g_info, &u);
@@ -633,13 +661,13 @@ static Result ldn_adv(const void *d, uint64_t n) {
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn16SetAdvertiseDataEPKvm", LDN_WHY, Result, h_ldn_Adv, const void *d, uint64_t n) {
-    if (!dm_lan_on()) return RES_FAIL;
+    if (!lan_open()) return RES_FAIL;
     pthread_mutex_lock(&g_lmu); Result r = ldn_adv(d, n); pthread_mutex_unlock(&g_lmu); LT("ldn SetAdvertiseData(%llu bytes) -> %#x", (unsigned long long)n, r); return r;
 }
 HLE_FORCE("_ZN2nn3ldn19GetDisconnectReasonEv", "why the last network ended (0 none)", int, h_ldn_DiscReason, void) { LT("ldn GetDisconnectReason -> %d", g_reason); return g_reason; }
 // Accept filters and policies are not carried by ldn_mitm's protocol: accepted and ignored, as it does
-HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryENS0_10MacAddressE", LDN_WHY, Result, h_ldn_Filter, uint64_t mac) { LT("ldn AddAcceptFilterEntry(%012llx)", (unsigned long long)(mac & 0xffffffffffffull)); return dm_lan_on() ? RES_OK : RES_FAIL; }
-HLE_FORCE("_ZN2nn3ldn22SetStationAcceptPolicyENS0_12AcceptPolicyE", LDN_WHY, Result, h_ldn_Policy, int p) { LT("ldn SetStationAcceptPolicy(%d)", p); return dm_lan_on() ? RES_OK : RES_FAIL; }
-HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryERKNS0_8NodeInfoE", LDN_WHY, Result, h_ldn_FilterN, const void *n) { (void)n; LT("ldn AddAcceptFilterEntry(node)"); return dm_lan_on() ? RES_OK : RES_FAIL; }
-HLE_FORCE("_ZN2nn3ldn17ClearAcceptFilterEv", LDN_WHY, Result, h_ldn_FilterClr, void) { LT("ldn ClearAcceptFilter"); return dm_lan_on() ? RES_OK : RES_FAIL; }
-HLE_FORCE("_ZN2nn3ldn6RejectENS0_11Ipv4AddressE", LDN_WHY, Result, h_ldn_Reject, uint32_t a) { LT("ldn Reject(%08x)", a); return dm_lan_on() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryENS0_10MacAddressE", LDN_WHY, Result, h_ldn_Filter, uint64_t mac) { LT("ldn AddAcceptFilterEntry(%012llx)", (unsigned long long)(mac & 0xffffffffffffull)); return lan_open() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn22SetStationAcceptPolicyENS0_12AcceptPolicyE", LDN_WHY, Result, h_ldn_Policy, int p) { LT("ldn SetStationAcceptPolicy(%d)", p); return lan_open() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn20AddAcceptFilterEntryERKNS0_8NodeInfoE", LDN_WHY, Result, h_ldn_FilterN, const void *n) { (void)n; LT("ldn AddAcceptFilterEntry(node)"); return lan_open() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn17ClearAcceptFilterEv", LDN_WHY, Result, h_ldn_FilterClr, void) { LT("ldn ClearAcceptFilter"); return lan_open() ? RES_OK : RES_FAIL; }
+HLE_FORCE("_ZN2nn3ldn6RejectENS0_11Ipv4AddressE", LDN_WHY, Result, h_ldn_Reject, uint32_t a) { LT("ldn Reject(%08x)", a); return lan_open() ? RES_OK : RES_FAIL; }
