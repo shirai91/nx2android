@@ -61,8 +61,18 @@ def device_romfs(env_text):   # the folder an earlier --romfs-at install wrote i
     return out
 
 
-def env_with_romfs(pack_env, folder):   # the pack's env.txt with the installer's row last: the app applies the rows in order (front_android.c env_file), so it wins
-    return pack_env.rstrip('\n') + f'\n{ROMFS_MARK}: the game\'s RomFS is read from this folder (later installs keep it; --romfs-at app moves it into the files folder)\nDM_ROMFS={folder}\n'
+CARD_ENV = ('DM_FS_RO_DIRFD=1', 'DM_FS_RO_DIRCOUNT_ONCE=1')   # turned on for a RomFS in the card folder (--romfs-at sd): there each path component is a FUSE lookup over exFAT (hle_fs.c)
+
+
+def env_with_romfs(pack_env, folder, card=False):
+    """The pack's env.txt with the installer's row last: the app applies the rows in order (front_android.c env_file), so it wins. card: folder is the card folder of
+    --romfs-at sd, so CARD_ENV's rows follow, each one only when the pack sets no value of its own (a profile's 0 stays 0)"""
+    out = pack_env.rstrip('\n') + f'\n{ROMFS_MARK}: the game\'s RomFS is read from this folder (later installs keep it; --romfs-at app moves it into the files folder)\nDM_ROMFS={folder}\n'
+    if card:
+        keys = {ln.split('=', 1)[0].strip() for ln in pack_env.splitlines() if '=' in ln and not ln.lstrip().startswith('#')}
+        if add := [row for row in CARD_ENV if row.split('=', 1)[0] not in keys]:
+            out += '# porter install --romfs-at sd: file lookups on the SD card are slow, so the RomFS is opened by directory and counted once\n' + '\n'.join(add) + '\n'
+    return out
 
 
 def romfs_diff(want, have):   # want, have: {path in the RomFS: size} → (missing, of another size, not the game's), each sorted
@@ -283,7 +293,7 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
             if bad := romfs_mismatch(target, rom, now, changed=romfs_changed(adb, data, target, rom, now) or []): raise BuildError(f'after the push, {bad}')
         if target:   # the pack's env.txt with the installer's row
             with tempfile.TemporaryDirectory(prefix='nx2a_env_') as t:
-                env = Path(t) / 'env.txt'; env.write_text(env_with_romfs((data / 'env.txt').read_text(encoding='utf-8'), target), encoding='utf-8', newline='\n')
+                env = Path(t) / 'env.txt'; env.write_text(env_with_romfs((data / 'env.txt').read_text(encoding='utf-8'), target, card=bool(own)), encoding='utf-8', newline='\n')
                 adb.push_file(env, f'{files}/env.txt')
         elif was and romfs_at == APP:
             if sd_dir: PROG.set(step='removing the RomFS from the SD card'); adb.shell(f'rm -rf {shlex.quote(was)}', timeout=1200); say(f'the app reads its RomFS from its files folder again; {was} (the earlier --romfs-at sd copy) is removed')

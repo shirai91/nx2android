@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <stdatomic.h>
@@ -224,8 +225,8 @@ static int guest_name(const char *parent, const char *physical, char *out, size_
 // so each directory's index is built once at its first lookup and stays valid. The entry-by-entry comparison below calls getxattr on every entry of the parent directory for each path component:
 // Engage's voice bank directories have 38,000 entries, and walking the whole RomFS at boot (9,680 directories) took about 17 s of black screen on the Mac and longer on the phone;
 // in play every audio file Wwise opened also took tens of milliseconds, all while holding the global path lock. Callers all hold PATH_LOCK (like host_path_ex), so the index takes no lock of its own.
-typedef struct { const char *guest, *phys; } name_ent;
-typedef struct dir_index { struct dir_index *next; uint64_t hash; char *path; size_t n; name_ent *e; char *pool; } dir_index;
+typedef struct { const char *guest, *phys; unsigned char dt; } name_ent;   // dt: readdir's d_type (DT_UNKNOWN when the host file system does not give one)
+typedef struct dir_index { struct dir_index *next; uint64_t hash; char *path; size_t n; name_ent *e; char *pool; int fd; } dir_index;   // fd: the directory opened for DM_FS_RO_DIRFD (-1 = not yet, -2 = not available)
 #define DIR_INDEX_SLOTS 8192
 static dir_index *g_dir_index[DIR_INDEX_SLOTS];
 static uint64_t fnv1a(const char *s) { uint64_t h = 1469598103934665603ull; while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ull; } return h; }
@@ -236,7 +237,7 @@ static const dir_index *dir_index_get(const char *dir) {
     for (dir_index *x = *slot; x; x = x->next) if (x->hash == h && !strcmp(x->path, dir)) return x;
     DIR *d = opendir(dir); if (!d) return NULL;
     // First gather the names into one pool (a physical name is stored separately only when it differs from the guest name), with offsets in off[]; they become pointers once the pool stops growing
-    size_t n = 0, cap = 64, plen = 0, pcap = 4096; size_t (*off)[2] = malloc(cap * sizeof *off); char *pool = malloc(pcap);
+    size_t n = 0, cap = 64, plen = 0, pcap = 4096; size_t (*off)[3] = malloc(cap * sizeof *off); char *pool = malloc(pcap);
     if (!off || !pool) die("directory index allocation failed");
     struct dirent *e; char guest[0x301]; int ok = 1;
     while ((e = readdir(d))) {
@@ -247,15 +248,41 @@ static const dir_index *dir_index_get(const char *dir) {
         while (plen + gl + pl > pcap) if (!(pool = realloc(pool, pcap *= 2))) die("directory index allocation failed");
         off[n][0] = plen; memcpy(pool + plen, guest, gl); plen += gl;
         off[n][1] = same ? off[n][0] : plen; if (!same) { memcpy(pool + plen, e->d_name, pl); plen += pl; }
+        off[n][2] = e->d_type;
         n++;
     }
     closedir(d);
     if (!ok) { free(off); free(pool); return NULL; }
     dir_index *x = calloc(1, sizeof *x); if (!x || !(x->path = strdup(dir)) || !(x->e = malloc((n ? n : 1) * sizeof *x->e))) die("directory index allocation failed");
-    for (size_t i = 0; i < n; i++) { x->e[i].guest = pool + off[i][0]; x->e[i].phys = pool + off[i][1]; }
+    for (size_t i = 0; i < n; i++) { x->e[i].guest = pool + off[i][0]; x->e[i].phys = pool + off[i][1]; x->e[i].dt = (unsigned char)off[i][2]; }
     free(off); qsort(x->e, n, sizeof *x->e, name_ent_cmp);
-    x->hash = h; x->n = n; x->pool = pool; x->next = *slot; *slot = x;
+    x->hash = h; x->n = n; x->pool = pool; x->fd = -1; x->next = *slot; *slot = x;
     return x;
+}
+// DM_FS_RO_DIRFD (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): on a read-only mount, the last path resolved through the name index above (host_path_ex, under PATH_LOCK) is kept as its directory's index entry
+// and its own entry. OpenFile (read-only) and OpenDirectory then open the name relative to that directory, kept open, instead of the whole host path; GetEntryType answers from the
+// entry's d_type without a stat; GetDirectoryEntryCount takes each entry's type from d_type, else fstatat relative to the directory. A host path walk looks up every component again:
+// on an SD card (FUSE over exFAT, MediaProvider) each of those lookups can wait on the FUSE daemon. Atelier Ryza from an SD card RomFS took about 95 s to its title, its two loader
+// threads blocked in FUSE lookups (fuse_dentry_revalidate, request_wait_answer) about half of the time, while reads ran at 25 MiB/s.
+// The directories kept open each hold a descriptor, so game file fds can go above 4096, where DM_FSLOG (g_fdpath) keeps no path and logs "?" (debug only).
+static dir_index *g_hit_dir; static const name_ent *g_hit;
+static int ro_dirfd_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_FS_RO_DIRFD"); on = e && atoi(e) > 0; if (on) LOG("fs: read-only mounts open names relative to their directory (DM_FS_RO_DIRFD)"); } return on; }
+static int hit_dirfd(void) {   // the directory of the last resolved read-only name, opened once; -1 if none (caller holds PATH_LOCK)
+    dir_index *x = g_hit_dir; if (!x || !g_hit) return -1;
+    if (x->fd == -1) { static int nfd, cap = -1;   // directories kept open: capped, as each holds a descriptor for the whole run
+        if (cap < 0) {   // a quarter of the soft open file limit, at most 4096: main.c raises the limit only to 4096 on macOS and iOS, and Android 10+ apps usually get 32768
+            struct rlimit rl = {0}; cap = 4096;
+            if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur / 4 < (rlim_t)cap) cap = (int)(rl.rlim_cur / 4);
+            LOG("fs: DM_FS_RO_DIRFD keeps at most %d directories open (open file limit %lld)", cap, rl.rlim_cur == RLIM_INFINITY ? -1LL : (long long)rl.rlim_cur); }
+        if (nfd >= cap) x->fd = -2;
+        else {
+#ifdef O_PATH
+            x->fd = open(x->path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+#else
+            x->fd = open(x->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#endif
+            if (x->fd >= 0) nfd++; else x->fd = -2; } }
+    return x->fd >= 0 ? x->fd : -1;
 }
 static int path_component(char *parent, size_t n, const char *name, int create, int ro) {
     if (ro && !create) {
@@ -263,6 +290,7 @@ static int path_component(char *parent, size_t n, const char *name, int create, 
         if (x) {
             name_ent key = {name, NULL}; const name_ent *hit = bsearch(&key, x->e, x->n, sizeof *x->e, name_ent_cmp);
             if (!hit) { errno = ENOENT; return 0; }
+            g_hit_dir = (dir_index *)x; g_hit = hit;
             size_t len = strlen(parent), k = strlen(hit->phys);
             if (len + k + 2 > n) { errno = ENAMETOOLONG; return 0; }
             parent[len] = '/'; memcpy(parent + len + 1, hit->phys, k + 1); return 1;
@@ -358,13 +386,13 @@ static int norm_rest(const char *rest, char *out, size_t n) {
 static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create) {
     const char *c = strchr(p, ':');
     if (!c) { errno = ENOENT; return 0; }
-    size_t ln = c - p;
+    size_t ln = c - p; g_hit_dir = NULL; g_hit = NULL;
     for (int i = 0; i < g_nmnt; i++) {
         if (strlen(g_mnt[i].name) != ln || strncmp(g_mnt[i].name, p, ln)) continue;
         if (ro) *ro = g_mnt[i].ro;
         char normed[1024]; const char *rest = c + 1;
         if (strstr(rest, "/.")) { if (!norm_rest(rest, normed, sizeof normed)) return 0; rest = normed; }   // only paths with "." components are normalized; the rest walk component by component as before
-        if (g_mnt[i].overlay[0] && !create) return rom_overlay_path(&g_mnt[i], rest, out, n);
+        if (g_mnt[i].overlay[0] && !create) { int r = rom_overlay_path(&g_mnt[i], rest, out, n); g_hit_dir = NULL; g_hit = NULL; return r; }   // the overlay tries several roots: no single directory entry
         strlcpy(out, g_mnt[i].dir, n);
         while (*rest) {
             while (*rest == '/') rest++;
@@ -375,6 +403,7 @@ static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create)
             memcpy(part, rest, k); part[k] = 0;
             if (!strcmp(part, "..")) { errno = ENOENT; return 0; }
             const char *next = end; while (*next == '/') next++;
+            g_hit_dir = NULL; g_hit = NULL;   // set again only by a read-only name index hit for this component
             if (strcmp(part, ".") && !path_component(out, n, part, create && !*next, g_mnt[i].ro)) return 0;
             rest = end;
         }
@@ -695,7 +724,9 @@ HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; the mount table is permanent, unmou
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
     HP(path);
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
-    int fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
+    int fd, dfd = ro && !(mode & (MODE_WRITE | MODE_APPEND)) && ro_dirfd_on() ? hit_dirfd() : -1;
+    if (dfd >= 0) fd = openat(dfd, g_hit->phys, O_RDONLY | O_CLOEXEC);   // DM_FS_RO_DIRFD: only the last component is looked up
+    else fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
     if (fd < 0) return err_res("open", hp);
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
@@ -880,12 +911,13 @@ HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { return rename_entry(from, to); }
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) {
     HP(path); struct stat st;
+    if (ro && g_hit && (g_hit->dt == DT_DIR || g_hit->dt == DT_REG) && ro_dirfd_on()) { *out = g_hit->dt == DT_DIR ? ENT_DIR : ENT_FILE; return RES_OK; }   // DM_FS_RO_DIRFD: the name index's d_type
     if (stat(hp, &st)) return err_res("stat", hp);
     *out = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; return RES_OK;
 }
 
 // ---------- Directories ----------
-typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; } dirh_t;   // ro: on a read-only mount (packed files only there)
+typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; } dirh_t;   // ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     char *roots = strdup(m->overlay);
     char (*names)[0x301] = calloc(2048, sizeof *names);
@@ -920,9 +952,11 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     free(resolved); free(rel); free(guest); free(parent); free(all); free(names); free(roots);
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
-    HP(path); DIR *d = opendir(hp);
+    HP(path); DIR *d = NULL; int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
+    if (pdfd >= 0) { int fd = openat(pdfd, g_hit->phys, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0 && !(d = fdopendir(fd))) { int err = errno; close(fd); errno = err; } }   // DM_FS_RO_DIRFD
+    else d = opendir(hp);
     if (!d) return err_res("opendir", hp);
-    dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode;
+    dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1;
     const char *c = strchr(path, ':');
     if (c) for (int i = 0; i < g_nmnt; i++) if (strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, (size_t)(c - path))) {
         h->ro = g_mnt[i].ro;
@@ -968,15 +1002,24 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) {
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
+    // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
+    // Atelier Ryza 2 asks for the count before every entry it reads (its Data/NX/Character walk at "Now Processing..."); each count is an opendir and a stat per entry, so a directory of
+    // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Unset or 0, every call counts again as before
+    static int once = -1; if (once < 0) { const char *e = getenv("DM_FS_RO_DIRCOUNT_ONCE"); once = e && atoi(e) > 0; }
+    if (once && h->ro && h->count >= 0) { *out = h->count; return RES_OK; }
     DIR *d = opendir(h->path); if (!d) return err_res("opendir", h->path);
-    struct dirent *e;
+    struct dirent *e; int rel = h->ro && ro_dirfd_on();   // DM_FS_RO_DIRFD: d_type, else fstatat relative to the directory
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char c[1280]; snprintf(c, sizeof c, "%s/%s", h->path, e->d_name);
-        struct stat st; if (stat(c, &st)) continue;
-        if (h->mode & (S_ISDIR(st.st_mode) ? DIRMODE_DIR : DIRMODE_FILE)) n++;
+        int isdir;
+        if (rel && (e->d_type == DT_DIR || e->d_type == DT_REG)) isdir = e->d_type == DT_DIR;
+        else { struct stat st;
+            if (rel) { if (fstatat(dirfd(d), e->d_name, &st, 0)) continue; }
+            else { char c[1280]; snprintf(c, sizeof c, "%s/%s", h->path, e->d_name); if (stat(c, &st)) continue; }
+            isdir = S_ISDIR(st.st_mode); }
+        if (h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE)) n++;
     }
-    closedir(d); *out = n; return RES_OK;
+    closedir(d); *out = n; if (once && h->ro) h->count = n; return RES_OK;
 }
 // Whether save data exists: the host's save directory is created at mount time, so from the game's point of view it always exists (EnsureSaveData always succeeds too)
 HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", "fsp-srv; save data always exists (returns bool)", unsigned, h_fs_SaveExists, const void *uid) { (void)uid; return 1; }
