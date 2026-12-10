@@ -11,6 +11,12 @@
 | Tested build and device | v2228224 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) |
 | App package | `org.nx2a.mhrise` |
 
+The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
+
+| Row | What it does |
+|---|---|
+| `DM_VK_MDI=0` | indirect multi-draws with a GPU count (nvnCommandBufferMultiDrawElementsIndirectCount): 1 = only the records below the count the game's GPU culling wrote are … |
+
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
 
@@ -26,7 +32,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 16.0.2 | `v0.5.1` | runs: the title, character creation, saving, the opening, Kamura village, loading the save; parts of the village ground are missing |
+| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 16.0.2 | `v0.5.1` | runs: the title, character creation, saving, the opening, Kamura village, loading the save; hunts not checked yet |
 
 ## Options
 
@@ -35,5 +41,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- Parts of the ground in Kamura village are not drawn: the sky shows through. The places are the same each time. You can still walk over them. The cause is not found yet, so the game stays experimental.
+- Hunts are not tested yet, so the game stays experimental.
+- The profile draws every terrain record that the game's GPU culling lists (`DM_VK_MDI=0`). Without it, parts of the ground in Kamura village were not drawn and the sky showed through.
 - The game needs much memory: the GPU heap gives up to 2 GB to the game's mapped memory (`DM_VK_SPARSE_HOME_MB`).
