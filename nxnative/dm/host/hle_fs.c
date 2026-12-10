@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <stdatomic.h>
@@ -263,12 +264,17 @@ static const dir_index *dir_index_get(const char *dir) {
 // entry's d_type without a stat; GetDirectoryEntryCount takes each entry's type from d_type, else fstatat relative to the directory. A host path walk looks up every component again:
 // on an SD card (FUSE over exFAT, MediaProvider) each of those lookups can wait on the FUSE daemon. Atelier Ryza from an SD card RomFS took about 95 s to its title, its two loader
 // threads blocked in FUSE lookups (fuse_dentry_revalidate, request_wait_answer) about half of the time, while reads ran at 25 MiB/s.
+// The directories kept open each hold a descriptor, so game file fds can go above 4096, where DM_FSLOG (g_fdpath) keeps no path and logs "?" (debug only).
 static dir_index *g_hit_dir; static const name_ent *g_hit;
-static int ro_dirfd_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_FS_RO_DIRFD"); on = !e || !*e || atoi(e) > 0; if (on) LOG("fs: read-only mounts open names relative to their directory (DM_FS_RO_DIRFD)"); } return on; }
+static int ro_dirfd_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_FS_RO_DIRFD"); on = e && atoi(e) > 0; if (on) LOG("fs: read-only mounts open names relative to their directory (DM_FS_RO_DIRFD)"); } return on; }
 static int hit_dirfd(void) {   // the directory of the last resolved read-only name, opened once; -1 if none (caller holds PATH_LOCK)
     dir_index *x = g_hit_dir; if (!x || !g_hit) return -1;
-    if (x->fd == -1) { static int nfd;   // directories kept open: capped, as each holds a descriptor for the whole run
-        if (nfd >= 4096) x->fd = -2;
+    if (x->fd == -1) { static int nfd, cap = -1;   // directories kept open: capped, as each holds a descriptor for the whole run
+        if (cap < 0) {   // a quarter of the soft open file limit, at most 4096: main.c raises the limit only to 4096 on macOS and iOS, and Android 10+ apps usually get 32768
+            struct rlimit rl = {0}; cap = 4096;
+            if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur / 4 < (rlim_t)cap) cap = (int)(rl.rlim_cur / 4);
+            LOG("fs: DM_FS_RO_DIRFD keeps at most %d directories open (open file limit %lld)", cap, rl.rlim_cur == RLIM_INFINITY ? -1LL : (long long)rl.rlim_cur); }
+        if (nfd >= cap) x->fd = -2;
         else {
 #ifdef O_PATH
             x->fd = open(x->path, O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -947,7 +953,7 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
     HP(path); DIR *d = NULL; int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
-    if (pdfd >= 0) { int fd = openat(pdfd, g_hit->phys, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0 && !(d = fdopendir(fd))) close(fd); }   // DM_FS_RO_DIRFD
+    if (pdfd >= 0) { int fd = openat(pdfd, g_hit->phys, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0 && !(d = fdopendir(fd))) { int err = errno; close(fd); errno = err; } }   // DM_FS_RO_DIRFD
     else d = opendir(hp);
     if (!d) return err_res("opendir", hp);
     dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1;
@@ -996,10 +1002,10 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) {
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
-    // DM_FS_RO_DIRCOUNT_ONCE (on unless set to 0): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
+    // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
     // Atelier Ryza 2 asks for the count before every entry it reads (its Data/NX/Character walk at "Now Processing..."); each count is an opendir and a stat per entry, so a directory of
-    // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Set to 0, every call counts again as before
-    static int once = -1; if (once < 0) { const char *e = getenv("DM_FS_RO_DIRCOUNT_ONCE"); once = !e || !*e || atoi(e) > 0; }
+    // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Unset or 0, every call counts again as before
+    static int once = -1; if (once < 0) { const char *e = getenv("DM_FS_RO_DIRCOUNT_ONCE"); once = e && atoi(e) > 0; }
     if (once && h->ro && h->count >= 0) { *out = h->count; return RES_OK; }
     DIR *d = opendir(h->path); if (!d) return err_res("opendir", h->path);
     struct dirent *e; int rel = h->ro && ro_dirfd_on();   // DM_FS_RO_DIRFD: d_type, else fstatat relative to the directory
