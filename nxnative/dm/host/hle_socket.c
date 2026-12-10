@@ -308,12 +308,18 @@ static int lan_shutdown(int s, int how) { int r = lan_shutdown_(s, how); TR(r, "
 static int lan_setsockopt(int s, int lv, int op, const void *v, unsigned n) { int r = lan_setsockopt_(s, lv, op, v, n); TR(r, "SetSockOpt(%d, %#x, %#x, %u bytes: %d)", s, lv, op, n, v && n >= 4 ? *(const int *)v : -1); return r; }
 static int lan_getsockopt(int s, int lv, int op, void *v, unsigned *n) { int r = lan_getsockopt_(s, lv, op, v, n); TR(r, "GetSockOpt(%d, %#x, %#x)", s, lv, op); return r; }
 static int lan_fcntl(int s, int cmd, int arg) { int r = lan_fcntl_(s, cmd, arg); TR(r, "Fcntl(%d, %d, %#x)", s, cmd, arg); return r; }
-// Every 5 s with traffic, one line of counts: how often the game sends, receives and waits, and the longest call of each. Cheaper than DM_LAN_TRACE (a line per call), so it
-// stays on: it shows whether a game in a local match sends a packet per frame and whether a receive or a wait holds its thread
+// Every 5 s with traffic, one line of counts: how often the game sends, receives and waits, and the longest call of each. Cheaper than DM_LAN_TRACE (a line per call): it
+// shows whether a game in a local match sends a packet per frame and whether a receive or a wait holds its thread. Counted only while a local play network is up (a room
+// hosted or joined, dm_lan_net_up) or with DM_LAN_TRACE=1: a game on sock_loopback, or one with Local Play on but no room, logs nothing
+int dm_lan_net_up(void);   // hle_ldn.c
 enum { ST_SEND, ST_RECV, ST_AGAIN, ST_POLL, ST_N };
 static _Atomic uint64_t g_st[ST_N], g_st_max[ST_N], g_st_wait, g_st_bytes_in, g_st_bytes_out, g_st_t0;
 static uint64_t st_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static void st_add(int k, uint64_t t0) {
+    if (!dm_lan_net_up() && !lan_trace()) {   // (the counts start again from 0 when a network is up again)
+        if (atomic_exchange(&g_st_t0, 0)) { for (int i = 0; i < ST_N; i++) { atomic_store(&g_st[i], 0); atomic_store(&g_st_max[i], 0); } atomic_store(&g_st_wait, 0); atomic_store(&g_st_bytes_in, 0); atomic_store(&g_st_bytes_out, 0); }
+        return;
+    }
     uint64_t now = st_now(), d = now - t0, m = atomic_load(&g_st_max[k]);
     atomic_fetch_add(&g_st[k], 1); if (k == ST_POLL) atomic_fetch_add(&g_st_wait, d);
     while (d > m && !atomic_compare_exchange_weak(&g_st_max[k], &m, d)) {}

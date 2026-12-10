@@ -2,7 +2,8 @@
 // holds a WifiManager.MulticastLock: without it the device never sees the scans of the other players (ldn_mitm broadcasts them to UDP 11452), nor the game's own broadcasts.
 // The locks are made when Local Play is first turned on (front_android.c), through JNI on a thread of its own, with the Wi-Fi lock that turns power save off. Both are
 // held only while Local Play is on: turning it off releases them (dm_lan_android_hold), and the Multiplayer tab's Wi-Fi power save switch releases the Wi-Fi lock and
-// takes it again while the game runs (dm_lan_android_power_save). The system drops them when the process ends.
+// takes it again while the game runs (dm_lan_android_power_save). The Wi-Fi lock is also released while the app is in the background and taken again when it returns
+// (dm_lan_android_background): Android 9 and older keep a high-performance lock held in the background. The system drops them when the process ends.
 #include "dm.h"
 #include <jni.h>
 #include <android/native_activity.h>
@@ -13,7 +14,7 @@
 static JavaVM *g_vm; static jobject g_actobj;
 static pthread_mutex_t g_wl_mu = PTHREAD_MUTEX_INITIALIZER;   // the locks and their calls
 static jobject g_wl, g_ml; static jmethodID g_wl_acq, g_wl_rel, g_ml_acq, g_ml_rel; static int g_wl_on, g_ml_on;   // the Wi-Fi and multicast locks, and whether each is held
-static _Atomic int g_ps, g_ps_ready, g_lp;   // g_ps: the switch (1: power save on, the Wi-Fi lock released); g_lp: Local Play on
+static _Atomic int g_ps, g_ps_ready, g_lp, g_bg;   // g_ps: the switch (1: power save on, the Wi-Fi lock released); g_lp: Local Play on; g_bg: the app in the background
 static void lock_set(JNIEnv *E, jobject l, jmethodID acq, jmethodID rel, int *on, int want, const char *what) {
     if (!l || !rel || *on == want) return;
     (*E)->CallVoidMethod(E, l, want ? acq : rel);
@@ -23,9 +24,9 @@ static void lock_set(JNIEnv *E, jobject l, jmethodID acq, jmethodID rel, int *on
 // Takes or releases each lock as Local Play and the switch are (locks that are not counted: a second acquire or release does nothing). The caller is attached to the VM
 static void locks_apply(JNIEnv *E) {
     pthread_mutex_lock(&g_wl_mu);
-    int lp = atomic_load(&g_lp), ps = atomic_load(&g_ps);
+    int lp = atomic_load(&g_lp), ps = atomic_load(&g_ps), bg = atomic_load(&g_bg);
     lock_set(E, g_ml, g_ml_acq, g_ml_rel, &g_ml_on, lp, "Wi-Fi multicast");
-    lock_set(E, g_wl, g_wl_acq, g_wl_rel, &g_wl_on, lp && !ps, "Wi-Fi power save");
+    lock_set(E, g_wl, g_wl_acq, g_wl_rel, &g_wl_on, lp && !ps && !bg, "Wi-Fi power save");
     pthread_mutex_unlock(&g_wl_mu);
 }
 static void *lan_thread(void *a) {
@@ -100,5 +101,11 @@ void dm_lan_android_power_save(int on) {
 void dm_lan_android_hold(int held) {
     atomic_store(&g_lp, !held);
     if (!atomic_load(&g_ps_ready)) return;
+    pthread_t t; if (!pthread_create(&t, NULL, ps_thread, NULL)) pthread_detach(t);
+}
+// The app went to the background (onPause) or came back (onResume), front_android.c: the Wi-Fi lock is released in the background and taken again in front (with Local Play
+// on and power save off). The multicast lock stays as Local Play is
+void dm_lan_android_background(int bg) {
+    if (atomic_exchange(&g_bg, bg != 0) == (bg != 0) || !atomic_load(&g_ps_ready)) return;
     pthread_t t; if (!pthread_create(&t, NULL, ps_thread, NULL)) pthread_detach(t);
 }
