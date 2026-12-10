@@ -2,7 +2,7 @@
 // Not cut: the getters of Friend / Profile / FriendPresence and the constructors of Friend / Profile / UserPresence (they only read and write the game's own objects and do not go through the service).
 // Return convention: Result returns RES_FAIL; bool returns false; event pointers get a SystemEvent that is bound to a kernel event and never fires.
 #include "hle.h"
-int dm_lan_on(void);   // hle_ldn.c: local play over the LAN (DM_LAN)
+int dm_lan_active(void);   // hle_ldn.c: Local Play on (DM_LAN, and on in the pause menu)
 
 // Notification event that never fires (GetSystemEvent-style calls return a pointer; bound on the guest thread on first use)
 static _Alignas(16) uint8_t g_ev_notify[0x100], g_ev_invite[0x100];
@@ -34,7 +34,7 @@ HLE_FORCE("_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileERKNS
 HLE_FORCE("_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3_23NetworkServiceAccountIdEi", "friend info update fails (cut)",
           Result, h_fr_UpdateFriendInfo, void *f, const void *uid, const void *ids, int n) { (void)f; (void)uid; (void)ids; (void)n; return RES_FAIL; }
 HLE_FORCE("_ZN2nn7friends14AddPlayHistoryERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameES6_", "play history is not registered (cut)",
-          Result, h_fr_AddPlayHistory, const void *k, const void *a, const void *b) { (void)k; (void)a; (void)b; return dm_lan_on() ? RES_OK : RES_FAIL; }
+          Result, h_fr_AddPlayHistory, const void *k, const void *a, const void *b) { (void)k; (void)a; (void)b; return dm_lan_active() ? RES_OK : RES_FAIL; }
 // The play history key: on a Switch made locally, without the network, and a game in local play asks for it to exchange with the others (Animal Crossing:
 // New Horizons ended its local-play session with "A communication error has occurred" when it failed). It is made always, as on the Switch, where the call
 // needs no network: BlazBlue Centralfiction asks for it first thing in nnMain and quits through nn::err::ShowError (main+0x33864) when it fails. It is made as

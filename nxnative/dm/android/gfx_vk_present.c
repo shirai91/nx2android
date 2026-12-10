@@ -110,6 +110,8 @@ __attribute__((weak)) int dm_menu_btn_autohide(void) { return 0; }
 __attribute__((weak)) float dm_menu_btn_fade(int64_t now) { (void)now; return 1.0f; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)
 __attribute__((weak)) int dm_menu_external_size_available(void) { return 0; }
+__attribute__((weak)) int dm_menu_lan_available(void) { return 0; }   // front_android.c: the Multiplayer tab (overlay_layout.h OVM_LAN_*)
+__attribute__((weak)) int dm_menu_lan_text(int item, char *out, int cap) { (void)item; if (cap > 0) out[0] = 0; return 0; }
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
 __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c: the pause menu's Super resolution (settings.txt sr=)
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
@@ -463,6 +465,12 @@ static const char *ovm_label(int it) {
     case OVM_COLOUR: return TR("Colour", "颜色");
     case OVM_OUTLINE: return TR("Outline", "描边");
     case OVM_SIZE: return TR("Size", "大小");
+    case OVM_LAN_ON: return TR("Local Play", "本地联机");
+    case OVM_LAN_PS: return TR("Wi-Fi power save", "Wi-Fi 省电");
+    case OVM_LAN_IP: return TR("Your IP", "你的 IP");
+    case OVM_LAN_NAME: return TR("User Name", "用户名");
+    case OVM_LAN_ROOM: return TR("Room", "房间");   // (drawn from dm_menu_lan_text: it names the host once joined)
+    case OVM_LAN_LIST: return TR("Players in Room", "房间内玩家");
     case OVM_RESUME: return TR("Resume", "继续游戏");
     default: return "";
     }
@@ -493,16 +501,19 @@ static int ov_val_cur(int it, int o) { return it == OVM_POS ? fpso_pos(o) : it =
 static float ov_val_w(int it, int is) {   // the widest value's width
     float w = 0; for (int v = 0; v < ov_val_n(it); v++) w = fmaxf(w, cv_text_w(ov_val_name(it, v), is)); return w;
 }
+static int ovm_info(int it) { return it == OVM_LAN_IP; }   // a row that only shows a value (dm_menu_lan_text)
+static int ovm_lan_text_row(int it) { return it > OVM_LAN_ON && it <= OVM_LAN_P7; }   // the Multiplayer tab's rows but its switch: their widths depend on the network
 static int ovm_bit(int it) { return it == OVM_OVERLAY ? 0 : it == OVM_RUMBLE ? 1 : it == OVM_SR ? 23 : 3; }   // the switch's bit in dm_menu_state (overlay_layout.h)
 static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
     float p[4] = {0, 0, (float)cv->w, (float)cv->h}, r[4]; ov_menu_rowrect(p, 0, r);
     float rh = r[3], rw = r[2], gap = rh * 0.35f, sh = rh * 0.40f, sw = sh * 1.85f;
-    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1, sel = (st >> 4 & 15) - 1, op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, 13..15: the sharpness step)
+    int tab = (st >> 8 & 1) | (st >> 19 & 1) << 1 | (st >> 27 & 1) << 2, sel = ov_menu_state_hi(st), op = OV_OPACITY_MIN + 5 * (st >> 9 & 15), fo = dm_fps_opts();   // (bits 9..12: the opacity step, or the sharpness step on the Game tab)
     float offset = fmaxf(0, fminf(ov_menu_scroll_rows(position), ov_menu_scroll_limit(tab)));
     int is = (int)fmaxf(1, roundf(rh * 0.30f / PF_CAP));
     for (; is > 1; is--) {   // the widest row: its label, a gap and its control
         float need = 0;
         for (int i = 0; i < OVM_RESUME; i++) {
+            if (ovm_info(i) || ovm_lan_text_row(i)) continue;   // (their values are made smaller to fit, as the export's name)
             float lw = cv_text_w(ovm_label(i), is); const char *btn = ovm_button(i);
             float cw = ov_val_n(i) ? ov_val_w(i, is) + 2 * sh
                      : ovm_segs(i) ? ovm_segs(i) * (ovm_seg_w(i, is) + sh)
@@ -527,21 +538,44 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
         if (it < 0) continue;
         if (row == sel) cv_rrect(target, r[0], r[1] + rh * 0.08f, r[0] + rw, r[1] + rh * 0.92f, rh * 0.14f, C_HI);
         if (it == OVM_TAB) {   // the tabs: a segmented bar, the open one filled
-            float th = rh * 0.62f, tw = rw / OVM_TABS;
+            int nt = ov_menu_tabs(); float th = rh * 0.62f, tw = rw / nt;
             cv_rrect(target, r[0], cy - th / 2, r[0] + rw, cy + th / 2, th / 2, C_OFF);
             cv_rrect(target, r[0] + tab * tw, cy - th / 2, r[0] + (tab + 1) * tw, cy + th / 2, th / 2, C_ACCENT);
             int ts = is;
-            for (int k = 0; k < OVM_TABS; k++)
+            for (int k = 0; k < nt; k++)
                 while (ts > 1 && cv_text_w(OVM_TAB_NAMES[k], ts) > tw - sh) ts--;
-            for (int k = 0; k < OVM_TABS; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_DIM);
+            for (int k = 0; k < nt; k++) cv_text(target, r[0] + k * tw + (tw - cv_text_w(OVM_TAB_NAMES[k], ts)) / 2, cy, OVM_TAB_NAMES[k], ts, k == tab ? C_WHITE : C_DIM);
             cv_rrect(target, r[0], r[1] + rh - 1, r[0] + rw, r[1] + rh, 0.5f, C_LINE);
             continue;
         }
         if (it == OVM_RESUME) { const char *w = ovm_label(OVM_RESUME); cv_rrect(target, r[0], r[1], r[0] + rw, r[1] + 1, 0.5f, C_LINE); cv_text(target, r[0] + (rw - cv_text_w(w, is)) / 2, cy, w, is, C_ACCENT); continue; }
         const char *lbl = ovm_label(it), *btn = ovm_button(it);
+        if (it == OVM_LAN_ROOM || (it >= OVM_LAN_LIST && it <= OVM_LAN_P7)) {   // the room and its players: a box with a row per player, a Kick button by each for the host
+            int lan = dm_menu_lan_available(), last = OVM_LAN_LIST; char v[80]; int vs = is;
+            for (int k = 0; k < 8; k++) if (lan >> (4 + k) & 1) last = OVM_LAN_P0 + k;
+            if (it == OVM_LAN_ROOM || it == OVM_LAN_LIST) {
+                if (it == OVM_LAN_ROOM) dm_menu_lan_text(it, v, sizeof v); else snprintf(v, sizeof v, "%s", lbl);
+                while (vs > 1 && cv_text_w(v, vs) > rw - rh * 0.3f) vs--;
+                cv_text(target, r[0] + rh * 0.15f, cy, v, vs, row == sel ? C_WHITE : C_DIM);
+                if (it == OVM_LAN_ROOM) continue;
+            }
+            float bx0 = r[0] + rh * 0.08f, bx1 = r[0] + rw - rh * 0.08f, ln = 1;
+            if (it == OVM_LAN_LIST) cv_rrect(target, bx0, r[1] + rh - ln, bx1, r[1] + rh, 0.5f, C_LINE);   // the box's top, under its title
+            else {
+                cv_rrect(target, bx0, r[1], bx0 + ln, r[1] + rh, 0.5f, C_LINE); cv_rrect(target, bx1 - ln, r[1], bx1, r[1] + rh, 0.5f, C_LINE);
+                if (it == last) cv_rrect(target, bx0, r[1] + rh - ln, bx1, r[1] + rh, 0.5f, C_LINE);
+                float k[4] = {0, 0, 0, 0}; int kick = lan >> 2 & 1 && it > OVM_LAN_P0;
+                if (kick) { float rr[4] = {r[0], r[1], rw, rh}; ov_menu_kick_rect(rr, k); cv_button(target, k, TR("Kick", "踢出"), 0, 0); }
+                dm_menu_lan_text(it, v, sizeof v);
+                float room = (kick ? k[0] : bx1) - (r[0] + rh * 0.35f) - rh * 0.15f;
+                while (vs > 1 && cv_text_w(v, vs) > room) vs--;
+                cv_text(target, r[0] + rh * 0.35f, cy, v, vs, row == sel ? C_WHITE : C_DIM);
+            }
+            continue;
+        }
         cv_text(target, r[0] + rh * 0.15f, cy, lbl, is, row == sel ? C_WHITE : C_DIM);
         if (it == OVM_OPACITY || it == OVM_SHARP) {   // a slider: its track, filled to the value, the knob and the percent
-            int val = it == OVM_OPACITY ? op : (st >> 13 & 7) * 25;
+            int val = it == OVM_OPACITY ? op : (st >> 9 & 7) * 25;
             float span = it == OVM_OPACITY ? (float)(OV_OPACITY_MAX - OV_OPACITY_MIN) : 100.0f, lvl = it == OVM_OPACITY ? (float)(op - OV_OPACITY_MIN) : (float)val;
             float t[3]; ov_menu_track(paint_p, slot, t); float f = lvl / span, th = fmaxf(2, rh * 0.08f), kr = rh * 0.20f;
             f = f < 0 ? 0 : f > 1 ? 1 : f;
@@ -554,6 +588,18 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             snprintf(v, sizeof v, "%s", x == OVX_BUSY ? TR("Exporting...", "导出中...") : x == OVX_DONE ? nm : x == OVX_NOSAVE ? TR("No save yet", "还没有存档") : TR("Failed", "失败"));
             while (vs > 1 && cv_text_w(v, vs) > rw - cv_text_w(lbl, is) - gap - rh * 0.3f) vs--;
             cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, x == OVX_FAILED ? C_ACCENT : C_WHITE);
+        } else if (it == OVM_LAN_NAME) {   // the User Name: a field with the name; a tap opens the text entry
+            char v[40]; int vs = is; dm_menu_lan_text(it, v, sizeof v);
+            float room = rw - cv_text_w(lbl, is) - gap - rh * 0.3f - 2 * sh, hh = rh * 0.52f;
+            while (vs > 1 && cv_text_w(v, vs) > room) vs--;
+            float fw = fmaxf(cv_text_w(v, vs), cv_text_w("MMMMMMMM", vs)) + 2 * sh; if (fw > room + 2 * sh) fw = room + 2 * sh;
+            cv_rrect(target, x1 - fw, cy - hh / 2, x1, cy + hh / 2, hh * 0.25f, C_LINE);
+            cv_rrect(target, x1 - fw + 1, cy - hh / 2 + 1, x1 - 1, cy + hh / 2 - 1, hh * 0.25f, C_OFF);
+            cv_text(target, x1 - fw + sh, cy, v, vs, C_WHITE);
+        } else if (ovm_info(it)) {   // the Multiplayer tab's values: this phone's address
+            char v[80]; int vs = is; dm_menu_lan_text(it, v, sizeof v);
+            while (vs > 1 && cv_text_w(v, vs) > rw - cv_text_w(lbl, is) - gap - rh * 0.3f) vs--;
+            cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, C_WHITE);
         } else if (ov_val_n(it)) {   // the counter's corner, colour, outline and size: the value in a pill
             int cur = ov_val_cur(it, fo); const char *nm = ov_val_name(it, cur); float pw = ov_val_w(it, is) + 2 * sh, hh = rh * 0.46f;
             cv_rrect(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
@@ -568,7 +614,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_ACCENT);
             for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_WHITE : C_DIM);
         } else {   // a switch
-            int on = it == OVM_TOUCH ? dm_touch_passthrough() : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
+            int on = it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
             cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_ACCENT : C_OFF);
             cv_disc(target, on ? x1 - sh / 2 : sx0 + sh / 2, cy, sh / 2 - fmaxf(2, sh * 0.1f), on ? C_WHITE : C_KNOB_OFF);
             const char *word = on ? TR("ON", "开") : TR("OFF", "关"); cv_text(target, sx0 - gap - cv_text_w(word, is), cy, word, is, on ? C_WHITE : C_DIM);
