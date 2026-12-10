@@ -21,12 +21,17 @@ static int ldn_trace(void) { static int t = -1; if (t < 0) { const char *e = get
 
 // Local play over the LAN is there for every game unless DM_LAN=0; the pause menu's Local Play toggle turns it on (it starts held; front_android.c turns it on at start when settings.txt has lan=1 from an earlier run)
 int dm_lan_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_LAN"); on = !(e && *e == '0'); LOG("[lan] local play over the LAN is %s", on ? "available (Local Play in the pause menu)" : "off (DM_LAN=0)"); } return on; }
-// The pause menu's Multiplayer tab holds local play while Local Play is off (front_android.c): no new scan, network or connection, while a joined one goes on until the game leaves it
+// The pause menu's Multiplayer tab holds local play while Local Play is off (front_android.c): no new scan, network or connection, and turning it off ends the one in
+// progress (lan_end, below): a station leaves its room, a host closes its room, and port 11452 is closed until Local Play is on again
 static _Atomic int g_lan_held = 1;
 static _Atomic int g_lan_used;   // Local Play was on at some time in this run
+static void lan_end(void), lan_reopen(void);
 void dm_lan_hold(int held) {
     if (!held && dm_lan_on()) atomic_store(&g_lan_used, 1);
-    if (dm_lan_on() && atomic_exchange(&g_lan_held, held != 0) != (held != 0)) LOG("[lan] local play %s from the pause menu", held ? "held" : "resumed");
+    if (dm_lan_on() && atomic_exchange(&g_lan_held, held != 0) != (held != 0)) {
+        LOG("[lan] local play %s from the pause menu", held ? "held" : "resumed");
+        if (held) lan_end(); else lan_reopen();
+    }
 }
 int dm_lan_held(void) { return atomic_load(&g_lan_held); }
 // The game's sockets are the host's once Local Play was turned on in this run, and stay so (a socket the game holds is not cut when Local Play goes off); before
@@ -391,10 +396,14 @@ static Result ldn_init(void) {
     if (!dm_lan_on()) return RES_FAIL;
     if (g_inited) return RES_OK;
     if (!dm_lan_addr(&g_ip, &g_mask)) { LOG("[RED] [lan] ldn: the device has no LAN address (Wi-Fi off?): local play is unavailable"); return RES_FAIL; }
-    g_udp.fd = lan_listen_on(SOCK_DGRAM); if (g_udp.fd < 0) return RES_FAIL;
+    // While Local Play is off the port stays closed (lan_reopen opens it): a game that retries Initialize after its room closed does not open it again
+    int held = !lan_open();
+    g_udp.fd = held ? -1 : lan_listen_on(SOCK_DGRAM); if (!held && g_udp.fd < 0) return RES_FAIL;
     memset(&g_info, 0, sizeof g_info); stations_reset(); g_reason = 0; g_nscan = 0;
     g_lrun = 1; if (pthread_create(&g_lthr, NULL, lan_worker, NULL)) { g_lrun = 0; sock_close(&g_udp); return RES_FAIL; }
-    g_inited = 1; struct in_addr a = {g_ip}; LOG("[lan] ldn initialized on %s, port %d", inet_ntoa(a), LDN_PORT);
+    g_inited = 1; struct in_addr a = {g_ip};
+    static int held_logged; if (!held || !held_logged) LOG("[lan] ldn initialized on %s, port %d%s", inet_ntoa(a), LDN_PORT, held ? " closed until Local Play is on" : "");
+    held_logged = held;
     set_state(ST_INIT); return RES_OK;
 }
 HLE_FORCE("_ZN2nn3ldn10InitializeEv", LDN_WHY, Result, h_ldn_Init, void) { LOCKED(ldn_init()); }
@@ -405,6 +414,30 @@ static void ldn_fini(void) {
     pthread_mutex_lock(&g_lmu); sock_close(&g_udp); sock_close(&g_tcp); stations_reset(); g_inited = 0; set_state(ST_NONE); pthread_mutex_unlock(&g_lmu);
 }
 HLE_FORCE("_ZN2nn3ldn8FinalizeEv", LDN_WHY, void, h_ldn_Fini, void) { ldn_fini(); }
+// Local Play turned off (dm_lan_hold): the network in progress ends as if the radio went away. A station leaves its room and a host closes its room, so each game sees
+// its network lost (SignalLost, as when the host leaves) and the other players see this one leave; the UDP socket closes too, so port 11452 is free and no scan is
+// answered. ldn stays initialized for the game: its own calls fail while Local Play is off, and lan_reopen binds the UDP socket again when it goes on
+static void lan_end(void) {
+    pthread_mutex_lock(&g_lmu);
+    if (g_inited) {
+        int st = g_state;
+        if (st == ST_STA_CONNECTED) LOG("[lan] Local Play off: this station left the room");
+        else if (st == ST_AP_CREATED) LOG("[lan] Local Play off: the room hosted here closed");
+        sock_close(&g_tcp); stations_reset(); sock_close(&g_udp); g_nscan = 0;
+        if (st == ST_STA_CONNECTED) { g_reason = 6; set_state(ST_STA); }
+        else if (st == ST_AP_CREATED) { g_reason = 6; set_state(ST_AP); }
+    }
+    pthread_mutex_unlock(&g_lmu);
+}
+static void lan_reopen(void) {
+    pthread_mutex_lock(&g_lmu);
+    if (g_inited && g_udp.fd < 0) {
+        dm_lan_addr(&g_ip, &g_mask);   // (the Wi-Fi network may have changed while Local Play was off)
+        g_udp.fd = lan_listen_on(SOCK_DGRAM);
+        if (g_udp.fd >= 0) LOG("[lan] Local Play on: port %d open again", LDN_PORT);
+    }
+    pthread_mutex_unlock(&g_lmu);
+}
 // The system-side entry points (ldn:s) some games use in place of Initialize and Finalize (Super Smash Bros. Ultimate); the SDK's own call through an unopened service reads a null pointer
 HLE_FORCE("_ZN2nn3ldn16InitializeSystemEv", LDN_WHY, Result, h_ldn_InitSys, void) { LOCKED(ldn_init()); }
 HLE_FORCE("_ZN2nn3ldn14FinalizeSystemEv", LDN_WHY, void, h_ldn_FiniSys, void) { ldn_fini(); }

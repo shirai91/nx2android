@@ -1,8 +1,8 @@
 // Android port: local play over the LAN (the pause menu's Local Play, hle_ldn.c / hle_socket.c). Many Wi-Fi drivers drop broadcast and multicast frames to save power unless an app
 // holds a WifiManager.MulticastLock: without it the device never sees the scans of the other players (ldn_mitm broadcasts them to UDP 11452), nor the game's own broadcasts.
-// The lock is taken once, when Local Play is first turned on (front_android.c), through JNI on a thread of its own, and kept while the app runs (the system drops it
-// when the process ends). The Wi-Fi lock that turns power save off is taken with it and kept, but the Multiplayer tab's Wi-Fi power save switch releases it and
-// takes it again while the game runs (dm_lan_android_power_save).
+// The locks are made when Local Play is first turned on (front_android.c), through JNI on a thread of its own, with the Wi-Fi lock that turns power save off. Both are
+// held only while Local Play is on: turning it off releases them (dm_lan_android_hold), and the Multiplayer tab's Wi-Fi power save switch releases the Wi-Fi lock and
+// takes it again while the game runs (dm_lan_android_power_save). The system drops them when the process ends.
 #include "dm.h"
 #include <jni.h>
 #include <android/native_activity.h>
@@ -11,16 +11,21 @@
 #include <stdlib.h>
 
 static JavaVM *g_vm; static jobject g_actobj;
-static pthread_mutex_t g_wl_mu = PTHREAD_MUTEX_INITIALIZER;   // the Wi-Fi lock and its calls
-static jobject g_wl; static jmethodID g_wl_acq, g_wl_rel; static _Atomic int g_ps, g_ps_ready;   // g_ps: the switch (1: power save on, the lock released)
-// Takes or releases the Wi-Fi lock as the switch is (a lock that is not counted: a second acquire or release does nothing). The caller is attached to the VM
-static void wl_apply(JNIEnv *E) {
+static pthread_mutex_t g_wl_mu = PTHREAD_MUTEX_INITIALIZER;   // the locks and their calls
+static jobject g_wl, g_ml; static jmethodID g_wl_acq, g_wl_rel, g_ml_acq, g_ml_rel; static int g_wl_on, g_ml_on;   // the Wi-Fi and multicast locks, and whether each is held
+static _Atomic int g_ps, g_ps_ready, g_lp;   // g_ps: the switch (1: power save on, the Wi-Fi lock released); g_lp: Local Play on
+static void lock_set(JNIEnv *E, jobject l, jmethodID acq, jmethodID rel, int *on, int want, const char *what) {
+    if (!l || !rel || *on == want) return;
+    (*E)->CallVoidMethod(E, l, want ? acq : rel);
+    if ((*E)->ExceptionCheck(E)) { (*E)->ExceptionClear(E); LOG("[RED] [lan] the %s lock could not be %s", what, want ? "taken" : "released"); return; }
+    *on = want; LOG("[lan] the %s lock %s", what, want ? "held" : "released");
+}
+// Takes or releases each lock as Local Play and the switch are (locks that are not counted: a second acquire or release does nothing). The caller is attached to the VM
+static void locks_apply(JNIEnv *E) {
     pthread_mutex_lock(&g_wl_mu);
-    if (g_wl) {
-        int ps = atomic_load(&g_ps); (*E)->CallVoidMethod(E, g_wl, ps ? g_wl_rel : g_wl_acq);
-        if ((*E)->ExceptionCheck(E)) { (*E)->ExceptionClear(E); LOG("[RED] [lan] the Wi-Fi lock could not be %s", ps ? "released" : "taken"); }
-        else LOG("[lan] Wi-Fi power save %s", ps ? "on: the Wi-Fi lock released" : "off: the Wi-Fi lock held");
-    }
+    int lp = atomic_load(&g_lp), ps = atomic_load(&g_ps);
+    lock_set(E, g_ml, g_ml_acq, g_ml_rel, &g_ml_on, lp, "Wi-Fi multicast");
+    lock_set(E, g_wl, g_wl_acq, g_wl_rel, &g_wl_on, lp && !ps, "Wi-Fi power save");
     pthread_mutex_unlock(&g_wl_mu);
 }
 static void *lan_thread(void *a) {
@@ -33,6 +38,7 @@ static void *lan_thread(void *a) {
     jmethodID mSvc = (*E)->GetMethodID(E, cCtx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
     jmethodID mMake = (*E)->GetMethodID(E, cWifi, "createMulticastLock", "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;");
     jmethodID mRef = (*E)->GetMethodID(E, cLock, "setReferenceCounted", "(Z)V"), mAcq = (*E)->GetMethodID(E, cLock, "acquire", "()V");
+    jmethodID mRel = (*E)->GetMethodID(E, cLock, "release", "()V");
     if ((*E)->ExceptionCheck(E)) { (*E)->ExceptionClear(E); LOG("[RED] [lan] WifiManager methods missing"); goto out; }
     jobject app = (*E)->CallObjectMethod(E, g_actobj, mApp);
     jstring name = (*E)->NewStringUTF(E, "wifi");
@@ -42,8 +48,9 @@ static void *lan_thread(void *a) {
     jobject lock = (*E)->CallObjectMethod(E, wifi, mMake, tag);
     if (!(*E)->ExceptionCheck(E) && lock) { (*E)->CallVoidMethod(E, lock, mRef, JNI_FALSE); (*E)->CallVoidMethod(E, lock, mAcq); }
     if ((*E)->ExceptionCheck(E) || !lock) { (*E)->ExceptionClear(E); LOG("[RED] [lan] the multicast lock was refused: broadcasts from other players may not arrive"); goto out; }
-    (*E)->NewGlobalRef(E, lock);   // kept for the life of the process
+    jobject mkeep = (*E)->NewGlobalRef(E, lock);   // kept for the life of the process
     LOG("[lan] Wi-Fi multicast lock held: broadcasts from other players arrive");
+    pthread_mutex_lock(&g_wl_mu); g_ml = mkeep; g_ml_acq = mAcq; g_ml_rel = mRel; g_ml_on = 1; pthread_mutex_unlock(&g_wl_mu);
     // Wi-Fi power save holds incoming frames until the next beacon wake-up, so a packet from the other player can wait 100 ms or more and the game stops on it (short freezes
     // while moving in a fight, Super Smash Bros. Ultimate). A low-latency Wi-Fi lock (Android 10+, mode 4) turns power save off while the app is in front; older systems take
     // the high-performance lock (mode 3). Needs WAKE_LOCK (a normal permission, mkapk.py)
@@ -59,33 +66,39 @@ static void *lan_thread(void *a) {
         if ((*E)->ExceptionCheck(E) || !mWlRel) { (*E)->ExceptionClear(E); mWlRel = NULL; }
         jobject keep = (*E)->NewGlobalRef(E, wl);   // kept for the life of the process
         LOG("[lan] Wi-Fi %s lock held: power save off while playing", mode == 4 ? "low-latency" : "high-performance");
-        if (keep && mWlRel) {   // the switch may have turned power save on before the lock was there
-            pthread_mutex_lock(&g_wl_mu); g_wl = keep; g_wl_acq = mWlAcq; g_wl_rel = mWlRel; pthread_mutex_unlock(&g_wl_mu);
-            if (atomic_load(&g_ps)) wl_apply(E);
-        } else LOG("[RED] [lan] WifiLock.release missing: the Wi-Fi power save switch does nothing");
+        if (keep && mWlRel) { pthread_mutex_lock(&g_wl_mu); g_wl = keep; g_wl_acq = mWlAcq; g_wl_rel = mWlRel; g_wl_on = 1; pthread_mutex_unlock(&g_wl_mu); }
+        else LOG("[RED] [lan] WifiLock.release missing: the Wi-Fi power save switch does nothing");
         goto out;
     }
     LOG("[RED] [lan] the Wi-Fi lock was refused: Wi-Fi power save stays on, packets from other players may arrive late");
 out:
+    locks_apply(E);   // the switch or Local Play may have changed before the locks were there
     (*g_vm)->DetachCurrentThread(g_vm);
     return NULL;
 }
 void dm_lan_android_start(ANativeActivity *act) {
     static _Atomic int started; int dm_lan_on(void);   // hle_ldn.c: DM_LAN=0 turns local play off
     if (!act || !dm_lan_on() || atomic_exchange(&started, 1)) return;
-    g_vm = act->vm; g_actobj = act->clazz; atomic_store(&g_ps_ready, 1);
+    g_vm = act->vm; g_actobj = act->clazz; atomic_store(&g_lp, 1); atomic_store(&g_ps_ready, 1);
     pthread_t t; if (!pthread_create(&t, NULL, lan_thread, NULL)) pthread_detach(t);
 }
 static void *ps_thread(void *a) {
     (void)a; JNIEnv *E;
     if ((*g_vm)->AttachCurrentThread(g_vm, &E, NULL) != JNI_OK) { LOG("[RED] [lan] cannot attach to the Java VM"); return NULL; }
-    wl_apply(E); (*g_vm)->DetachCurrentThread(g_vm);
+    locks_apply(E); (*g_vm)->DetachCurrentThread(g_vm);
     return NULL;
 }
 // The Multiplayer tab's Wi-Fi power save switch (front_android.c, settings.txt lan_ps=), at any time: before Local Play first goes on it only sets what the Wi-Fi
 // lock does once taken; after, a thread of its own releases the lock (power save on) or takes it again (off)
 void dm_lan_android_power_save(int on) {
     atomic_store(&g_ps, on != 0);
+    if (!atomic_load(&g_ps_ready)) return;
+    pthread_t t; if (!pthread_create(&t, NULL, ps_thread, NULL)) pthread_detach(t);
+}
+// Local Play turned on or off (front_android.c), after dm_lan_android_start made the locks: off releases both locks, so the Wi-Fi radio saves power again; on takes
+// them again (the Wi-Fi lock only with power save off)
+void dm_lan_android_hold(int held) {
+    atomic_store(&g_lp, !held);
     if (!atomic_load(&g_ps_ready)) return;
     pthread_t t; if (!pthread_create(&t, NULL, ps_thread, NULL)) pthread_detach(t);
 }

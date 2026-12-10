@@ -72,6 +72,7 @@ static _Atomic int g_set_lan, g_set_lan_ps;
 static void *g_act;
 static void dm_lan_android_start(void *act) { (void)act; }   // lan_android.c: the Wi-Fi locks
 static void dm_lan_android_power_save(int on) { (void)on; }   // lan_android.c: the Wi-Fi lock follows the power save switch
+static void dm_lan_android_hold(int held) { (void)held; }   // lan_android.c: the Wi-Fi locks follow Local Play
 static void hold_sync(void) {}
 static void *lan_name_entry(void *arg) { return arg; }   // the user name's text entry (no thread is started here)
 #define pthread_t int

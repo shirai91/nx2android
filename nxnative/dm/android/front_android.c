@@ -247,6 +247,7 @@ static void settings_save(void) {
 }
 void dm_lan_android_start(ANativeActivity *act);   // lan_android.c: the Wi-Fi multicast lock for local play over the LAN (taken when Local Play is first turned on)
 void dm_lan_android_power_save(int on);   // lan_android.c: on, the Wi-Fi lock is released (Android's Wi-Fi power save); off, it is held again
+void dm_lan_android_hold(int held);   // lan_android.c: Local Play off releases the Wi-Fi locks, on takes them again
 void dm_haptics_android_start(ANativeActivity *act, int on); void dm_haptics_android_tap(void); void dm_haptics_android_device(int id); void dm_haptics_android_set(int on);
 void dm_haptics_suspend(unsigned reason, int suspended);
 __attribute__((weak)) void dm_overlay_redraw(void) {}   // the backend presents the last frame again (the pause menu changed while the game is held)
@@ -904,7 +905,8 @@ static void menu_do(int item) {
     else if (item == OVM_EXTERNAL_SIZE) { menu_java(g_external_size_menu_method, "external resolution"); }
     else if (item == OVM_LAN_ON) {   // saved (settings.txt lan=): the next run starts with Local Play as the player left it. On, the game finds a room or creates one (a game that hosts when none is found)
         int on = dm_lan_held(); if (on) dm_lan_android_start(g_act);
-        dm_lan_hold(!on); atomic_store(&g_set_lan, on); settings_save(); lan_refresh(); hold_sync();   // (the open menu holds the game only with Local Play off)
+        dm_lan_hold(!on); dm_lan_android_hold(!on);   // (off ends the network in progress and releases the Wi-Fi locks)
+        atomic_store(&g_set_lan, on); settings_save(); lan_refresh(); hold_sync();   // (the open menu holds the game only with Local Play off)
     } else if (item == OVM_LAN_PS) {   // saved (settings.txt lan_ps=); takes effect at once, also during a game
         int on = !atomic_load(&g_set_lan_ps); atomic_store(&g_set_lan_ps, on); dm_lan_android_power_save(on); settings_save(); lan_refresh();
     } else if (item == OVM_LAN_NAME) { pthread_t t; if (!pthread_create(&t, NULL, lan_name_entry, NULL)) pthread_detach(t); }
