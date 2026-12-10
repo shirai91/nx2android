@@ -20,6 +20,10 @@ pacing	fixed30
 # six render passes in a row on the same targets (passes 4-9), each loading and storing them. A/B/A/B in Kurken Island's town square,
 # 30 fps, 30 s samples, discharging: default 1555-1564 mA / GPU 77.3-78.1 %, sysmem 1488-1516 mA / GPU 75.0-76.0 % (about 4 % less).
 env	TU_DEBUG=sysmem
+# Before the title the game walks Data/NX/Character and asks GetDirectoryEntryCount again and again on the same handle (510 of the first 512 calls).
+# From a RomFS on the SD card each count is an opendir and a stat per entry: without DM_FS_RO_DIRCOUNT_ONCE=1 the opening movie had not started after 120 s,
+# with it the movie started at 26.7 s (2026-12-10, AYN Odin 2).
+env	DM_FS_RO_DIRCOUNT_ONCE=1
 # From a RomFS on the SD card every host path walk looks up each component through FUSE (MediaProvider over exFAT); Atelier Ryza took about 95 s to its title, its
 # loader threads blocked in those lookups. DM_FS_RO_DIRFD=1 opens RomFS names relative to their directory and answers entry types from the name index.
 env	DM_FS_RO_DIRFD=1
