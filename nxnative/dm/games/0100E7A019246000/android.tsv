@@ -13,6 +13,10 @@
 # a 30 ms tail wait (drains the AAC codec mid-stream, worse), 3 packets of silence after the last audio packet (audio to 107.95 s, same stop), the end-of-stream flag on
 # the last tail picture (same stop). Next step: find the clip's frame count (the VideoClip in a compressed Addressables bundle) and what the player's demuxer reads
 # after the last sample. The early abort at about 10 s (nn::diag, sdk+0x12ff04) also comes without DM_FSLOG: 3 launches of 7, a relaunch passes it.
+# Later the same day: the movie is the .resource of the defaultlocalgroup bundle (MP4: 3232 H.264 samples at 1001/30000 with an edit list of one frame, 5057 AAC;
+# the movie lasts 107.88 s). Its VideoClip says 3233 frames at 29.97 fps, one more than the MP4 has. Also not the fix: an empty end-of-stream output after the last
+# picture and after the last PCM, and an extra copy of the last picture one frame later: the display thread still stops at the picture of 107.81 s, whatever the
+# decoder holds, so the player's own clock stops there. The cause is in Unity's VideoPlayer timing (its clock or its end test), not in the decoder's outputs.
 status	boots
 tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.libraryofruina
