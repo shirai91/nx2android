@@ -75,7 +75,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Kirby and the Forgotten Land · `01004D300C5AE000`
 - [x] Kirby's Return to Dream Land Deluxe · `01006B601380E000` · needs the console's firmware for its fonts
 - [x] Kubits Gallery · `0100D5701E874000`
-- [x] Library of Ruina · `0100E7A019246000` · profile here · boots; stays on the opening movie's last picture
+- [x] Library of Ruina · `0100E7A019246000`
 - [x] Logic Pic · `0100ADE018E72000`
 - [x] Lonely Mountains: Downhill · `0100A0C00E0DE000` · Retroid Pocket 6 / PurpleVK; brief visual glitches
 - [x] Luigi's Mansion 3 · `0100DCA0064A6000` · profile here · 60 fps with 1.4.0
