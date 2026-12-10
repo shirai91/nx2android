@@ -18,3 +18,10 @@ orientation	landscape
 readme_image	docs/images/atelier-ryza-2-dx.jpg
 readme_tag	v0.5.0
 pacing	fixed30
+# Before the title the game walks Data/NX/Character (683 directories, up to 577 entries each) and asks GetDirectoryEntryCount before every entry it reads. Each count
+# was an opendir and a stat per entry; from a RomFS on the SD card (--romfs-at sd: FUSE over exFAT) that made "Now Processing..." last for hours. DM_FS_RO_DIRCOUNT_ONCE=1
+# counts each RomFS directory handle once (2026-12-09, AYN Odin 2).
+env	DM_FS_RO_DIRCOUNT_ONCE=1
+# From a RomFS on the SD card every host path walk looks up each component through FUSE (MediaProvider over exFAT); Atelier Ryza took about 95 s to its title, its
+# loader threads blocked in those lookups. DM_FS_RO_DIRFD=1 opens RomFS names relative to their directory and answers entry types from the name index.
+env	DM_FS_RO_DIRFD=1
