@@ -14,6 +14,14 @@
 # window was over the 64 MiB bridge cap (now 128 MiB, gfx_vk_core.c). After the fix the field loads and runs at 60 fps; walking, wall running and
 # attacks checked, no black or flashing areas (2026-12-10). A large-monster hunt is not checked yet: status experimental.
 # Frame rate: 40 fps in the village (adaptive limiter; 30 on the Switch), frame work p50 19 ms.
+# Later 2026-12-10 (merchant street after the bridge, live A/B switches, not kept): the holes are in the multi-record terrain draws (max 2-11, counts in the
+# sparse heap at 0x55131b87xx): ignoring the count only for single-record draws leaves the holes, ignoring every count fills them, so valid terrain records lie
+# past the count the culling writes. The single-record chunk draws read flags in a zero-copy pool (0 culled, 65535 from box-test FS 0b0f78027439e386 / OBB
+# 8b7b9782d5629817, 1 from FS 1e82710e1f88d66a). Also ruled out: the "one-lane" test above was a no-op (compute has subgroups); one lane forced on 3015, eeeb
+# and 56a58c938067b4ea leaves the holes; face culling of the boxes (DM_VK_NOCULL=1); the occluder (skipping VS 3c4991e3750cc1d0 leaves the holes); storage
+# bindings cut to the game's size (bound to the chunk's end: same); conservative raster (the game sets it off). The box-test stores land (skipping those FS
+# hides most objects). Next: read the terrain count and its records on the GPU (copy to a host buffer after the frame) and 3015's packed header (low 16 bits
+# instances, high 16 records) against the count eeeb writes.
 status	experimental
 tested	v2228224 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.mhrise
