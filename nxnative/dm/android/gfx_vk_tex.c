@@ -414,6 +414,24 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
     if (!im->pkg_sparse && track_writes && nvn_dirty_now() != s0 && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, s0)) __atomic_fetch_add(&g_pkg_raced, 1, __ATOMIC_RELAXED);
     return part ? took : t->L.size;
 }
+// A stand-in's image of a BC format the device lacks holds texels, so the game's blocks are only in guest memory: each level and layer deswizzled from there into
+// the stand-in (its levels are the image's in blocks: bc_standin_ok), so that a pass that covers part of a level leaves the rest as the game made it.
+// Sparse and linear storage are not read here: such a stand-in starts as zeros
+int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d) {
+    const tex_t *t = d->bc_tex; const vkimg_t *p = d->bc_of; const vkfmt_t *f = t ? vk_fmt(t->d.format) : NULL;
+    if (!t || !p || !f || !f->bpb || !t->mem || sparse_tex(t) || (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) return 0;
+    int is3d = p->vtype == VK_IMAGE_VIEW_TYPE_3D;
+    for (uint32_t lv = 0; lv < p->levels && lv < d->levels; lv++) {
+        uint32_t bx = d->w >> lv ? d->w >> lv : 1, by = d->h >> lv ? d->h >> lv : 1, z = is3d && p->d >> lv ? p->d >> lv : 1; size_t pitch = (size_t)bx * f->bpb, slab = pitch * by * z;
+        for (uint32_t ly = 0; ly < p->layers; ly++) {
+            VkBuffer sb; VkDeviceSize so; uint8_t *dst = vk_scratch(slab, 16, &sb, &so);
+            if (!dst || nvn_deswizzle(&t->d, lv, ly, t->mem, dst, pitch)) { VKRED_ONCE(197, "stand-in of a BC texture the device lacks (format %#x): its blocks could not be read from guest memory", t->d.format); return 0; }
+            VkBufferImageCopy r = {so, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, lv, ly, 1}, {0, 0, 0}, {bx, by, z}};
+            vkCmdCopyBufferToImage(cb, sb, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+        }
+    }
+    return 1;
+}
 static int packaged_tex(const tex_t *t);
 enum { TEX_CONTENT_NONE, TEX_CONTENT_TRACKED, TEX_CONTENT_INITIAL };
 static int cpu_content_tex(const tex_t *t, const vkfmt_t *f);
@@ -448,7 +466,7 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 // last EVICT_KEEP presents go (their memory now holds another texture; one drawn again is made and filled again). Called with g_img_mu held
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
-static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d->bc_tex); free(d); }
     if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
@@ -763,9 +781,11 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
 }
 // Whether a block-compressed image drawn into through a view of format vf (one texel a block) takes a stand-in (vk_tex_view_as, DM_VK_BC_DRAW = mode), and the
 // stand-in's size in blocks. Only where every level is whole in blocks of the stand-in's own chain, and its levels fit that chain: a 32x32x16 BC4 image of 6 levels
-// is an 8x8x16 stand-in of 5 at most (Vulkan's mipLevels limit, max(width, height, depth)), so it keeps the direct path
+// is an 8x8x16 stand-in of 5 at most (Vulkan's mipLevels limit, max(width, height, depth)), so it keeps the direct path. The image's format is BC the device
+// samples, or BC it lacks that bcdec.comp decodes (BC1-BC5). A format both compressed and decoded on the host (vkfmt_t.dec on a compressed format: a BC format the
+// host converts into another compressed one) holds neither the game's blocks nor texels the decode writes, so it keeps the direct path too
 static int bc_standin_ok(const vkimg_t *im, const vkfmt_t *cf, const vkfmt_t *vf, int mode, uint32_t *bw_out, uint32_t *bh_out) {
-    if (!mode || !(mode > 1 || im->vtype == VK_IMAGE_VIEW_TYPE_3D) || !cf || !vf || !cf->compressed || cf->dec || vf->compressed || !cf->bw || !cf->bh || cf->bpb != vf->bpb || im->samples > 1) return 0;
+    if (!mode || !(mode > 1 || im->vtype == VK_IMAGE_VIEW_TYPE_3D) || !cf || !vf || !(cf->compressed ? !cf->dec : vk_bc_gpu_decodes(cf)) || vf->compressed || !cf->bw || !cf->bh || cf->bpb != vf->bpb || im->samples > 1) return 0;
     uint32_t bw = (im->w + cf->bw - 1) / cf->bw, bh = (im->h + cf->bh - 1) / cf->bh;
     for (uint32_t l = 0; l < im->levels; l++) { uint32_t w = im->w >> l ? im->w >> l : 1, h = im->h >> l ? im->h >> l : 1;
         if ((w + cf->bw - 1) / cf->bw != (bw >> l ? bw >> l : 1) || (h + cf->bh - 1) / cf->bh != (bh >> l ? bh >> l : 1)) return 0; }
@@ -796,7 +816,9 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     // image's size in blocks (bc_standin_ok): gfx_vk_exec.c bc_fill copies the level and layers it draws from the image into it before the pass, and bc_draw_back
     // copies them back as blocks after it, each through a buffer. DM_VK_BC_DRAW (start-up): 0 (default) draws into the image itself as before, 1 stands in for
     // 3D images, 2 for every block-compressed image. The same encoder is in other games (Super Mario 3D World + Bowser's Fury, Animal Crossing: New Horizons,
-    // Captain Toad), so a profile turns it on where it was seen to help (Breath of the Wild's android.tsv); a player can try it on another with an env.txt line
+    // Captain Toad), so a profile turns it on where it was seen to help (Breath of the Wild's android.tsv); a player can try it on another with an env.txt line.
+    // Where the device lacks BC the image holds texels decoded on the CPU (vkfmt_t.dec): the stand-in is seeded from guest memory (vk_bc_seed), and bc_draw_back
+    // decodes its blocks into the image on the GPU (bc_decode_back)
     { static int mode = -1; if (mode < 0) { const char *e = getenv("DM_VK_BC_DRAW"); mode = e ? atoi(e) : 0; }
       const vkfmt_t *cf = vk_fmt(im->nvn_format); uint32_t bw = 0, bh = 0;
       if (as_attachment && vw && vw->set_format && bc_standin_ok(im, cf, f, mode, &bw, &bh)) {
@@ -804,7 +826,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
               im->bc_tried = 1;
               tex_t ct = *t; ct.d.format = vw->format; ct.d.width = (int)bw; ct.d.height = (int)bh;
               vkimg_t *d = img_new(&ct, f);
-              if (d) { d->bc_of = im; im->bc_draw = d; }
+              if (d) { d->bc_of = im; im->bc_draw = d; if (cf->dec && (d->bc_tex = malloc(sizeof *t))) *d->bc_tex = *t; }
               static int n; if (n++ < 8) VKLOG("block-compressed image %ux%ux%u, %u levels (nvn format %#x), drawn into through views of format %#x: %s", im->w, im->h, im->d, im->levels, im->nvn_format, vw->format,
                                                d ? "its passes draw into a stand-in in blocks, filled from it before each and copied into it after (DM_VK_BC_DRAW)" : "the stand-in could not be made: drawn into itself"); }
           if (im->bc_draw) { im = im->bc_draw; im->bc_lv = lv0; im->bc_ly = ly0; im->bc_nly = nly; im->gpu_w = 1; if (img_out) *img_out = im; } } }
