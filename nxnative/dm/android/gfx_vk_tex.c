@@ -1142,6 +1142,19 @@ void vk_tbuf_drop_pool(uint64_t serial) {
     vk_tbuf_gpu_forget(serial);   // (its GPU-copied tables)
 }
 unsigned g_tbuf_copies;   // views over a per-bind copy in scratch memory (gfx_vk_exec.c stage_set: such a stage is not kept for later draws, rmemo)
+// DM_VK_X_TBUF_COPY=1 (start-up): the storage buffer textures the dispatch being recorded binds through scratch (vk_tbuf_view below): scratch and pool buffer, both
+// offsets and the byte count, for vk_tbuf_copyback (gfx_vk_exec_xfb.inc dispatch) once the compute shader has written
+static struct { VkBuffer sb, db; VkDeviceSize so, off, n; } g_tbuf_stage[16]; static int g_tbuf_staged;
+void vk_tbuf_copyback(VkCommandBuffer cb) {
+    if (!g_tbuf_staged) return;
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    for (int i = 0; i < g_tbuf_staged; i++) { VkBufferCopy cp = {g_tbuf_stage[i].so, g_tbuf_stage[i].off, g_tbuf_stage[i].n}; vkCmdCopyBuffer(cb, g_tbuf_stage[i].sb, g_tbuf_stage[i].db, 1, &cp); }
+    mb = (VkMemoryBarrier){VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    g_tbuf_staged = 0;
+}
+void vk_tbuf_stage_reset(void) { g_tbuf_staged = 0; }   // no dispatch is recorded with what was staged (its pipeline could not be made): the pool keeps its bytes
 VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
     // keyed by the pool too: a pool finalized and another made at the same address has a new VkBuffer, and the old one's memory is freed once the GPU is past it. Keyed by address
     // alone, the view over the old buffer was handed out again and shaders read and wrote freed memory, which the kernel gives to newer buffers (Xenoblade Chronicles 3: the
@@ -1209,7 +1222,32 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
             if (vkCreateBufferView(V.dev, &ci, NULL, &v)) v = VK_NULL_HANDLE; else { vk_defer_free_bview(v); g_tbuf_copies++; }
             static unsigned nc; if (nc++ < 4) VKLOG("buffer texture at a misaligned offset (%llu, not a multiple of %llu; format %#x, %u elements): read from a copy", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);
             pthread_mutex_unlock(&g_tbuf_mu); return v;   // (not cached: a copy of this bind's bytes)
-        } else if (!v && in) VKRED_ONCE(16, "storage buffer texture at a misaligned offset: %llu, not a multiple of %llu (format %#x, %u elements): zeros", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);
+        } else if (!v && in) {
+            // DM_VK_X_TBUF_COPY=1 (start-up): a storage buffer texture at an offset this driver's texel buffer alignment refuses (Adreno 740: 64 bytes for a
+            // storage view, no single-texel form) goes through an aligned scratch copy instead of the dummy. Outside a render pass the pool's bytes are copied
+            // into scratch on the GPU now and the view is scratch's; the dispatch that binds it copies scratch back once its compute shader has written
+            // (vk_tbuf_copyback, gfx_vk_exec_xfb.inc). Mario + Rabbids Kingdom Battle's eye adaptation writes its 52 R32F exposure values into one (pool offset
+            // 194912): bound as zeros, the 208 bytes the game then copied on were stale pool bytes, and the exposure flickered between white and right
+            static int x_tbuf_copy, x_tbuf_done; if (!x_tbuf_done) { x_tbuf_done = 1; const char *e = getenv("DM_VK_X_TBUF_COPY"); x_tbuf_copy = e ? atoi(e) : 0; }
+            if (x_tbuf_copy && !vk_pass_open_now() && f && f->bpb) {
+                VkDeviceSize n = (VkDeviceSize)t->d.width * f->bpb, so; VkBuffer sb;
+                if (vk_scratch(n, sa, &sb, &so)) {   // lives until this submission completes, as the view over it
+                    VkCommandBuffer cb = vk_cmd();
+                    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+                    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+                    VkBufferCopy cp = {off, so, n}; vkCmdCopyBuffer(cb, b, sb, 1, &cp);
+                    mb = (VkMemoryBarrier){VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+                    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+                    VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, sb, f->vk, so, n};
+                    if (!vkCreateBufferView(V.dev, &ci, NULL, &v)) {
+                        vk_defer_free_bview(v); g_tbuf_copies++;
+                        if (g_tbuf_staged < 16) g_tbuf_stage[g_tbuf_staged++] = (typeof(g_tbuf_stage[0])){sb, b, so, off, n};
+                        static unsigned nt; if (nt++ < 4) VKLOG("storage buffer texture at a misaligned offset (%llu, not a multiple of %llu; format %#x, %u elements): staged through scratch, copied back after the dispatch", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);
+                    }
+                }
+            }
+            if (!v) VKRED_ONCE(16, "storage buffer texture at a misaligned offset: %llu, not a multiple of %llu (format %#x, %u elements): zeros", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);
+        }
         else if (!in) VKRED_ONCE(16, "buffer texture not in a pool (format %#x, %u elements)", t->d.format, t->d.width);
     }
     pthread_mutex_unlock(&g_tbuf_mu);
