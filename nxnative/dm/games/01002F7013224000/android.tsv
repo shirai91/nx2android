@@ -1,6 +1,7 @@
 # Rune Factory 5 1.0.2 (update v131072): Unity 2019.4.17f1 IL2CPP, FMOD, SDK 10.4.1, NVN. Brought up on an AYN Odin 2 (Adreno 740), 2026-11-23.
 # The experimental build aborted when a new game started (nn::os::CreateThread found no room for an 8 MB thread stack): game.tsv's mem_stack.
-status	experimental
+# Playable (2026-12-13): 5 hours on the AYN Odin 2 up to the Misasagi rescue mission, then every place that can be explored; no graphical glitches seen.
+status	playable
 tested	v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.runefactory5
 orientation	landscape
