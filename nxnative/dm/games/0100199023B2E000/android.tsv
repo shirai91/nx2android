@@ -20,3 +20,6 @@ pacing	fixed30
 # six render passes in a row on the same targets (passes 4-9), each loading and storing them. A/B/A/B in Kurken Island's town square,
 # 30 fps, 30 s samples, discharging: default 1555-1564 mA / GPU 77.3-78.1 %, sysmem 1488-1516 mA / GPU 75.0-76.0 % (about 4 % less).
 env	TU_DEBUG=sysmem
+# Atelier Ryza 2 (same engine) drew stretched models and missing faces where vertex and index ranges ran past a 256 MB memory pool chunk's end;
+# DM_VK_CROSS_BRIDGE=1 fixed it there, so it is set here too. It does nothing until a range crosses a chunk's end.
+env	DM_VK_CROSS_BRIDGE=1

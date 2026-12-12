@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `0100E000191B4000` |
 | Tested with nx2android | `v0.5.0` |
-| Tested build and device | - |
+| Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.runefactory3special` |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
@@ -34,7 +34,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (rooted) | Adreno 740 | Turnip (`vulkan.ad07xx.so`) | 1.0.4 | `v0.5.0` | plays: title, a new save, name entry, the first town |
+| AYN Odin 2 (rooted) | Adreno 740 | Turnip (`vulkan.ad07xx.so`) | 1.0.4 | `v0.5.0` | plays: 4 hours, 10 in-game days; no glitches |
 
 ## Options
 
@@ -45,4 +45,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - The name entry rejected every name ("This name cannot be used") until the profile set `DM_NGC_CONTENT_VERSION=1`. The host has no word list, so the filter's version read 0 and the game treated every name as blocked. Reading 1 fixes it. The row is a profile-scope switch, so no other game is affected.
 - The game ran out of address space at boot with the default memory layout; `game.tsv` now sets an 8 GB alias region and a 2 GB pool.
-- No graphical glitches seen. A 30 minute soak was not run.
+- None seen in 4 hours of play (10 in-game days).

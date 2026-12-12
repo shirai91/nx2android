@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `01002F7013224000` |
 | Tested with nx2android | `v0.5.0` |
 | Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
@@ -33,7 +33,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 | Adreno 740 | system | 1.0.2 | `v0.4.0` | plays: the title, a loaded save, the town outdoors |
+| AYN Odin 2 | Adreno 740 | system | 1.0.2 | `v0.5.0` | plays: 5 hours, up to the Misasagi rescue mission, then every place that can be explored; no graphical glitches |
 
 ## Options
 
@@ -41,6 +41,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- Experimental: tested only up to a loaded save and the town; longer play is unchecked.
+- No graphical glitches seen in 5 hours of play (up to the Misasagi rescue mission) and a visit to every place that can be explored.
 - The first run after install hitches (frames up to about 200 ms) while it builds its pipelines; this stops once the cache is warm.
 - Grass and ground textures can look soft; not yet compared with the Switch.

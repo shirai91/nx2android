@@ -11,10 +11,15 @@
 # too). GPU work is 24-26 ms a frame in the field, so 60 fps is out of reach. TU_DEBUG=sysmem did not help here (about 1395 mA with it against 1240 mA without) and
 # is not set. Dynamic resolution was not added: DM_DYN_SCALE's clock steering changes nothing (no target changes size), and forcing the engine's own console
 # 3D levels (1920x1080, 1600x900, 1440x810; bytes at main+0x1840241/2) through a patch gave no GPU gain (gpu busy 71% at full level against 73% at the lowest).
-status	experimental
+# Playable (2026-12-13): 9 hours on the AYN Odin 2 in all, up to the completion of the second ruins, the last 4 with DM_VK_CROSS_BRIDGE=1 (below); no graphical glitches seen in those 4 hours.
+status	playable
 tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
 package	org.nx2a.atelierryza2dx
 orientation	landscape
 readme_image	docs/images/atelier-ryza-2-dx.jpg
 readme_tag	v0.5.0
 pacing	fixed30
+# After a cutscene a long stretched model streaked through a room, and in another scene a character's face was missing until a restart. The log showed
+# vertex and index ranges that run past the end of a 256 MB memory pool chunk (the GPU reads zeros past it; "[RED] index ranges across a memory pool chunk's end").
+# DM_VK_CROSS_BRIDGE=1 bridges them; with it, 4 more hours of play (9 hours in all) showed neither glitch again.
+env	DM_VK_CROSS_BRIDGE=1
