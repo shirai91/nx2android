@@ -27,3 +27,6 @@ env	DM_FS_RO_DIRCOUNT_ONCE=1
 # From a RomFS on the SD card every host path walk looks up each component through FUSE (MediaProvider over exFAT); Atelier Ryza took about 95 s to its title, its
 # loader threads blocked in those lookups. DM_FS_RO_DIRFD=1 opens RomFS names relative to their directory and answers entry types from the name index.
 env	DM_FS_RO_DIRFD=1
+# Atelier Ryza 2 (same engine) drew stretched models and missing faces where vertex and index ranges ran past a 256 MB memory pool chunk's end;
+# DM_VK_CROSS_BRIDGE=1 fixed it there, so it is set here too. It does nothing until a range crosses a chunk's end.
+env	DM_VK_CROSS_BRIDGE=1
