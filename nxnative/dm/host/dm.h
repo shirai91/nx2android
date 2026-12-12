@@ -138,6 +138,10 @@ void hle_bind_system_event(void *g, int autoclear);   // On a guest thread, bind
 void hle_rebind_system_event(void *g, int autoclear);   // the same, dropping a binding this address had (a struct reused without being destroyed)
 void hle_clear_system_event(void *g);    // hle_thread.c: clear a bound service-layer SystemEvent (any thread)
 int hle_signal_bound_system_event(void *g);   // hle_thread.c: signal a service-layer SystemEvent only if it is bound (any thread); 0 when it is not
+// Virtual amiibo (hle_sdk16.c): put a raw NTAG215 dump (.bin) on the host's virtual NFC reader, or take it off (DM_AMIIBO and DM_CTL "amiibo <file>" / "amiibo-remove" call these)
+int dm_amiibo_scan(const char *path);            // 1 when loaded onto the reader, 0 when the file is not a raw amiibo dump, -1 when another amiibo is currently active
+void dm_amiibo_remove(void);                     // take the amiibo off the reader (signals the deactivate event if it was found / mounted)
+int dm_amiibo_name(char *out, size_t cap);       // copy the amiibo on the reader's display name into out; 1 when one is on the reader, 0 when none
 // Page fault hook / hook before the host writes guest memory (crash.c; used for write-protect dirty page tracking)
 void dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc));
 void dm_guest_write_prep_register(void (*fn)(void *addr, size_t len));
