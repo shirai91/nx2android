@@ -1,0 +1,18 @@
+# Mario + Rabbids Kingdom Battle 1.9.589692 (v589824): the Android keys beside game.tsv.
+# 2026-12-03: Honor Magic Vs3 (FLC-AN00, folded, the outer display, 2376x1060), Adreno 740, Android 16, the device's Vulkan driver. 26-30 fps of the game's 30.
+# From a saved File 1: A at the title, A at Main Story, A at the file, then the left stick moves the party.
+status	wip
+tested	1.9.589692 Honor Magic Vs3 (Adreno 740, Android 16)
+package	org.nx2a.t010067300059a000
+orientation	landscape
+# The eye adaptation writes its 52 R32F exposure values into a storage buffer texture at a pool offset the driver's texel buffer alignment
+# refuses: bound as zeros, the exposure flickered between white and right (gfx_vk_tex.c, DM_VK_X_TBUF_COPY).
+env	DM_VK_X_TBUF_COPY=1
+# The depth of field's small R16F storage image does not fill its big sibling on this driver (Adreno 740): without the fill-up the whole
+# scene is blurred from the empty sibling (gfx_vk_exec_xfb.inc, DM_VK_FILLUP).
+env	DM_VK_FILLUP=f192225f9ed11fdf
+# The environment probes' six face colours: the game downsamples the sky cube into a 32x32 RGBA16F LINEAR texture in CPU-visible
+# memory, averages it on the CPU and hands the result to the probe scatter kernel (157e980caf6ee032) as its constant buffer. Without the
+# copy-back the CPU read the pool's stale bytes (another structure's positions): the shadows were black, the grass over-exposed yellow,
+# and the two command buffers' different stale content alternated every frame (a yellow flicker). gfx_vk_exec_copies.inc t2t_lin_back.
+env	DM_VK_LIN_COPY_BACK=1

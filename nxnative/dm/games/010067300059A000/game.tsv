@@ -1,0 +1,54 @@
+# Mario + Rabbids Kingdom Battle 1.9.589692 (v589824), Snowdrop on NVN, SDK 4.4.0.
+# See README.md for the measured allocator layout and build-gated platform cuts.
+
+# ---- Identity ----
+title_id	010067300059A000
+program_id	010067300059A000
+
+# ---- App ----
+name	Mario + Rabbids Kingdom Battle
+ipa	MarioRabbidsKingdomBattle.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v589824	1.9.589692	main=3b39e0c06b8841f1baf0ea4d54286bfe	subsdk0=3758eb95355911f578cd54846e006a5a	sdk=9de92bad67c4150268943ab4843ace65
+package	v589824
+shader_versions	v589824
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	moria/sdf/nx/data/sdf-B-1052.sdfdata
+zip_store	.sdfdata:.sdftoc:.metallib
+
+# ---- Memory ----
+# porter (Android, 2026-12-05): Snowdrop's own 12 GB address region (three 4 GB ranges), the 64 MB SDK node area and the 100 MB C-library heap need
+# a 13 GB guest block; the alias region is 0x318000000 (12.375 GB), 8 GB more than the tested build's (0x118000000), and the region ends at +12.09 GB.
+mem_reserve	0x340000000
+mem_alias	0x318000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# Snowdrop's large, 512 KB and 64 KB page ranges. "original" keeps the game's own 4 GB each: the installed modules are the tested 3 GB build
+# (2048 / 512 / 512, made by the Snowdrop rewriter's cuts) with those six cuts reverted (scripts/revert_cuts.py in the project's gitee repository).
+# The compact layout crashed in the first battle: a pool that outgrows its range asks the SDK for 4 GB more and places them past the end of its old
+# range, where the SDK, which aligns each new region, has not mapped them. This tree's rewriter has no snowdrop_pools.py and reads no row here.
+snowdrop_pools	original
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/moria/=moria
+shader_note	Mario + Rabbids Kingdom Battle shaders
+
+# The game sets NVN depth mode near=0 before loading its shaders.
+depth_mode	zero
+# Movement and camera use both sticks.
+pad_layout	full
+
+# ---- Textures ----
+# Snowdrop streams textures (its 2048x1024 ASTC sky LUTs among them) into CPU-cached pools and publishes them with nvnMemoryPoolFlushMappedRange:
+# without tex_flush_upload they stayed GPU-only images of zeros once their first use had come before the data.
+# tex_dirty_upload must stay off here: the Vulkan backend's mtl_tex_gpu_owned is 0 for every texture, so the page poll re-uploads textures the GPU
+# renders into (their pages are stamped as written by the sweep) from their stale CPU bytes: the title screen washed out cyan (the "blue flashes").
+tex_flush_upload	on
+tex_dirty_upload	off
