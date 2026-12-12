@@ -1,0 +1,9 @@
+# Sea of Stars 3.0.60151a (update v983040): Unity, NVN, SDK 16. Brought up on an HONOR AAK-AN00 (Adreno 830), 2026-12-11.
+# The first experimental build crashed 0.6 s after start (AllocateAddressRegion 0x1803, 4.38 GB alias region full): game.tsv's mem_alias.
+# 2026-12-11, branch build d96da4c (2 GB mem_stack): the fishing mini-games were played after entering new areas, under 5 minutes, with no error; the area-change crash is not yet confirmed fixed.
+status	experimental
+tested	v983040 HONOR AAK-AN00 (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.t01008c0016544000
+orientation	landscape
+readme_image	docs/images/sea-of-stars.jpg
+readme_tag	v0.5.1
