@@ -945,10 +945,10 @@ def build_mismatch(d, name, g):   # the modules of an extraction whose build ID 
     return [f'{m} {build_id(d / "ExeFS" / m)} (registered {bid})' for m, bid in want.items() if m != 'display' and build_id(d / 'ExeFS' / m) != bid]
 
 
-def patch_files(repo, exe_dir, mods):
+def patch_files(repo, exe_dir, mods, nros=()):
     """The patch files that name one of the modules' builds (dm/tools/sdk_patches.py, dm/games/*/patches.py): patch_nso.py loads them all but applies only those of a module's
-    build ID, so another game's patches do not change this game's rewrite"""
-    ids = {build_id(exe_dir / m) for m in mods}
+    build ID, so another game's patches do not change this game's rewrite. nros: the NROs the game registers (paths), whose build IDs count too (an NRO's is at +0x40 as well)"""
+    ids = {build_id(exe_dir / m) for m in mods} | {build_id(p) for p in nros}
     return [p for p in [repo / 'dm/tools/sdk_patches.py'] + sorted((repo / 'dm/games').glob('*/patches.py')) if any(i in p.read_text(errors='replace') for i in ids)]
 
 
@@ -993,7 +993,7 @@ def rewrite(py, repo, exe_dir, out, env, logs, g):
     if local_patches.is_file() and local_patches.resolve() not in {p.resolve() for p in extra + list((repo / 'dm/games').glob('*/patches.py'))}:
         PROG.say(f'[RED] {local_patches} is not loaded automatically from an external profile. Register these build-specific patches in a dm/games profile before rebuilding. '
                  'This rewrite does not apply that file.')
-    key = fingerprint(('files', [repo / 'dm/tools' / f for f in ('patch_nso.py', 'nso_code.py', 'nso_asm.py')] + patch_files(repo, exe_dir, mods) + extra + list(src.values()) + ([manifest] if manifest.is_file() else [])), names, capstone.__version__,
+    key = fingerprint(('files', [repo / 'dm/tools' / f for f in ('patch_nso.py', 'nso_code.py', 'nso_asm.py')] + patch_files(repo, exe_dir, mods, nros.values()) + extra + list(src.values()) + ([manifest] if manifest.is_file() else [])), names, capstone.__version__,
                       {k: env.get(k) for k in ('DM_PATCH_FRONT',)})
     if all((out / f'{m}.patched.bin').is_file() for m in names) and reused(kf, key) is not None:
         PROG.end(f'{", ".join(mods)}{f" and {len(nros)} NROs" if nros else ""}, reused (inputs unchanged)'); return
