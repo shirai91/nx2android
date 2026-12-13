@@ -7,6 +7,7 @@
 #include "nvn_hmap.h"
 #include "zstd.h"
 #include "vk_spv_vertex.h"
+#include "spv_div_guard.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <fcntl.h>
 #include <string.h>
@@ -450,6 +451,12 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           else if (op == 12 && n >= 5 && glsl && w[i + 3] == glsl) { uint32_t *x = &w[i + 4];   // OpExtInst: FMin 37 → NMin 79, FMax 40 → NMax 80, FClamp 43 → NClamp 81
               if (*x == 37) *x = 79; else if (*x == 40) *x = 80; else if (*x == 43) *x = 81; }
           i += n; } }
+    // Guard integer-gated normalized reciprocal blocks (if (count > 0) { inv = 1.0f / weight; ... }) when |weight| <= FLT_MIN (0, subnormal, or NaN).
+    // Empty raymarch rays enter with count > 0, weight == 0.0f, producing +Inf * 0.0f = NaN into lighting / bloom. Opt-in via DM_VK_DIV_GUARD=1 (start-up, profile switch).
+    { static int on = -1; if (on < 0) { const char *e = getenv("DM_VK_DIV_GUARD"); on = e && atoi(e) > 0; }
+      if (on) { uint32_t n2 = 0, *w2 = spv_div_guard(w, nw, &n2);
+          if (w2) { free(w); w = w2; nw = n2; static _Atomic int nl;
+              if (atomic_fetch_add(&nl, 1) < 8) VKLOG("shader %016llx (stage %d): guarded normalized reciprocal against <=FLT_MIN divisor (DM_VK_DIV_GUARD=1)", (unsigned long long)key, stage); } } }
     if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
         if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
