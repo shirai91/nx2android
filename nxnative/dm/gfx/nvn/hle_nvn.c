@@ -225,9 +225,10 @@ NVN(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBu
 }
 static void fl_add(const uint8_t *a, uint64_t n); static void fl_drop(const uint8_t *a, uint64_t n);   // flushed ranges, see nvn_flushed
 static void ft_drop(const uint8_t *a, uint64_t n);   // first-touch textures over a pool that goes, see ft_add
+static void dpool_drop_mem_all(const void *mem);   // a freed NVNmemoryPool takes the descriptor pools made over it
 // Under asynchronous replay the submissions queued before it are replayed first: they may still read the pool (Unicorn Overlord's skipped scenes freed theirs
 // right after submitting, and the replay then found its index buffers outside every pool and the command memory overwritten: a black screen, the sound going on)
-NVN(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) { nvn_drain(); if (((pool_t *)p)->flags & 0x200 && ((pool_t *)p)->vp) vpool_release((pool_t *)p);
+NVN(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) { nvn_drain(); dpool_drop_mem_all(p); if (((pool_t *)p)->flags & 0x200 && ((pool_t *)p)->vp) vpool_release((pool_t *)p);
     if (((pool_t *)p)->mem && !(((pool_t *)p)->flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
  nvn_dirty_remove_range(((pool_t *)p)->mem); replay_lock(); mtl_pool_del(((pool_t *)p)->mem); replay_unlock(); fl_drop(((pool_t *)p)->mem, ((pool_t *)p)->size); ft_drop(((pool_t *)p)->mem, ((pool_t *)p)->size); }
     replay_lock(); mtl_alias_drop_pool(p); replay_unlock(); ((pool_t *)p)->magic = 0; }
@@ -247,45 +248,79 @@ NVN(nvnMemoryPoolGetBufferAddress, NVNbufferAddress, const NVNmemoryPool *p) { r
 // Fire Emblem: Three Houses: a 12,544-entry texture pool and a 3,856-entry sampler pool for the scene, and 4,096-entry ones its 2D UI command buffer binds. Both fill IDs from 256 up; the scene's
 // default 8×8 white texture overwrote the UI's textures, and the title menu's labels, the name entry and other menus drew as plain bars or not at all. The scene also registers each draw's
 // textures into fresh IDs of a ring in its large pool (8,729 and up a few seconds in); with the table's capacity taken from the last pool alone, those all read as empty slots and the screen was black
-enum { NDPOOL = 16 };
-static struct dpool_base { const void *pool; int base; } g_tpb[NDPOOL], g_spb[NDPOOL];
+enum { NDPOOL = 1024, DPOOL_DEAD_SUBMITS = 8 };
+// A finalized pool keeps its slot and base range for a while (dpool_del), and a pool whose NVNmemoryPool goes takes its descriptor pools with it (dpool_drop_mem_all);
+// the slot is then reused for the next pool no larger, after DPOOL_DEAD_SUBMITS submissions: under asynchronous replay a submission queued before finalize may still resolve
+// the pool's base after it. Rabi-Ribi (SDK 7) makes two or three texture and sampler pools a frame and finalizes them; the 16-slot table that never forgot a pool filled, so
+// its loading, save-select and map scenes read other pools' IDs ("pools exceed 16", colour blocks / scrambled textures). No live pool is evicted.
+static struct dpool_base { const void *pool; const void *mem; int base; int n; uint64_t dead; } g_tpb[NDPOOL], g_spb[NDPOOL];
 static int g_ntpb, g_nspb, g_tnext, g_snext;
+static _Atomic uint64_t g_dpool_submits;   // submissions so far; a dead slot keeps submission + 1 (0 = live) until DPOOL_DEAD_SUBMITS have passed
 static pthread_mutex_t g_dpool_mu = PTHREAD_MUTEX_INITIALIZER;
-static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, int n, const char *kind) {   // → the pool's base (assigned at its first Initialize)
+static void dpool_put(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind) {
+    int need = (n + 255) & ~255; uint64_t sub = atomic_load(&g_dpool_submits);
+    for (int i = 0; i < *nt; i++)
+        if (t[i].dead && t[i].n >= need && sub >= (t[i].dead - 1) + DPOOL_DEAD_SUBMITS) { t[i].pool = pool; t[i].mem = mem; t[i].dead = 0; return; }
+    if (*nt < NDPOOL) {
+        t[*nt] = (struct dpool_base){pool, mem, *next, need, 0};
+        if (*nt) LOG("[nvn] pool #%d (%s, %d entries): numbered from %d in the host table, separate from the earlier pools", *nt + 1, kind, n, *next);
+        *next += need; (*nt)++; return;
+    }
+    LOG("[RED] %s pools exceed %d: later ones share the first pool's numbering", kind, NDPOOL);
+}
+static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind) {   // → the pool's base (assigned at its first Initialize)
     pthread_mutex_lock(&g_dpool_mu);
-    int i = 0; while (i < *nt && t[i].pool != pool) i++;
+    int i = 0; while (i < *nt && (t[i].pool != pool || t[i].dead)) i++;
     if (i == *nt) {
-        if (*nt == NDPOOL) { pthread_mutex_unlock(&g_dpool_mu); LOG("[RED] %s pools exceed %d: later ones share the first pool's numbering", kind, NDPOOL); return 0; }
-        t[i] = (struct dpool_base){pool, *next}; (*nt)++; *next += (n + 255) & ~255;
-        if (i) LOG("[nvn] pool #%d (%s, %d entries): numbered from %d in the host table, separate from the earlier pools", i + 1, kind, n, t[i].base);
+        for (i = 0; i < *nt; i++) if (t[i].pool == pool) { t[i].pool = NULL; break; }   // object address reused: old queued jobs cannot be distinguished by pointer
+        dpool_put(t, nt, next, pool, mem, n, kind);
+        for (i = 0; i < *nt && (t[i].pool != pool || t[i].dead); i++) ;
+        if (i == *nt) { pthread_mutex_unlock(&g_dpool_mu); return 0; }
     }
     int b = t[i].base; pthread_mutex_unlock(&g_dpool_mu); return b;
 }
-static int dpool_base(const struct dpool_base *t, int nt, const void *pool) { for (int i = 0; i < nt; i++) if (t[i].pool == pool) return t[i].base; return 0; }
-int nvn_dpool_base(const void *pool, int tex) { return tex ? dpool_base(g_tpb, g_ntpb, pool) : dpool_base(g_spb, g_nspb, pool); }   // the replay's bound pools (nvn_mtl.m state_op)
+static void dpool_del(struct dpool_base *t, const int *nt, const void *pool) {
+    pthread_mutex_lock(&g_dpool_mu);
+    uint64_t sub = atomic_load(&g_dpool_submits);
+    for (int i = 0; i < *nt; i++) if (t[i].pool == pool && !t[i].dead) { t[i].dead = sub + 1; break; }
+    pthread_mutex_unlock(&g_dpool_mu);
+}
+static void dpool_drop_mem_all(const void *mem) {
+    pthread_mutex_lock(&g_dpool_mu);
+    uint64_t sub = atomic_load(&g_dpool_submits);
+    for (int i = 0; i < g_ntpb; i++) if (g_tpb[i].mem == mem && !g_tpb[i].dead) g_tpb[i].dead = sub + 1;
+    for (int i = 0; i < g_nspb; i++) if (g_spb[i].mem == mem && !g_spb[i].dead) g_spb[i].dead = sub + 1;
+    pthread_mutex_unlock(&g_dpool_mu);
+}
+static int dpool_base(const struct dpool_base *t, const int *nt, const void *pool) {
+    pthread_mutex_lock(&g_dpool_mu);
+    int b = 0; for (int i = 0; i < *nt; i++) if (t[i].pool == pool) { b = t[i].base; break; }
+    pthread_mutex_unlock(&g_dpool_mu); return b;
+}
+int nvn_dpool_base(const void *pool, int tex) { return tex ? dpool_base(g_tpb, &g_ntpb, pool) : dpool_base(g_spb, &g_nspb, pool); }   // the replay's bound pools (nvn_mtl.m state_op)
 // The pools each command buffer last bound are kept in its own host state (cmd_t tex_base / samp_base). They used to be a 64-entry list of command buffers that was never cleared:
 // Dark Souls Remastered binds one of 12 sampler pools in more than 64 command buffers, and every later one read its samplers through the first pool's numbering
 NVN(nvnTexturePoolInitialize, NVNboolean, NVNtexturePool *tp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
     *(dpool_t *)tp = (dpool_t){(const pool_t *)p, off, n}; OLOG("TexturePool n=%d", n);
-    dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, n, "texture"); mtl_set_tex_pool_n(g_tnext);
+    dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, p, n, "texture"); mtl_set_tex_pool_n(g_tnext);
     return 1;
 }
-NVN(nvnTexturePoolFinalize, void, NVNtexturePool *tp) { (void)tp; }
+NVN(nvnTexturePoolFinalize, void, NVNtexturePool *tp) { dpool_del(g_tpb, &g_ntpb, tp); }
 NVN(nvnTexturePoolRegisterTexture, void, const NVNtexturePool *tp, int id, const NVNtexture *t, const NVNtextureView *v) {
-    mtl_reg_tex(dpool_base(g_tpb, g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
+    mtl_reg_tex(dpool_base(g_tpb, &g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
 }
 // Image descriptors live in the same pool index space as texture descriptors, and image handles are pool indices (nvnDeviceGetImageHandle; BindImages below), so an image
 // registers into the same table. Hyrule Warriors: Age of Calamity registers the images its compute shaders write in the first battle (earlier games registered only textures)
 NVN(nvnTexturePoolRegisterImage, void, const NVNtexturePool *tp, int id, const NVNtexture *t, const NVNtextureView *v) {
-    mtl_reg_tex(dpool_base(g_tpb, g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
+    mtl_reg_tex(dpool_base(g_tpb, &g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
 }
 NVN(nvnSamplerPoolInitialize, NVNboolean, NVNsamplerPool *sp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
-    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, n, "sampler"); return 1;
+    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, p, n, "sampler"); return 1;
 }
-NVN(nvnSamplerPoolFinalize, void, NVNsamplerPool *sp) { (void)sp; }
-NVN(nvnSamplerPoolRegisterSampler, void, const NVNsamplerPool *sp, int id, const NVNsampler *s) { mtl_reg_samp(dpool_base(g_spb, g_nspb, sp) + id, &((const samp_t *)s)->p); }
+NVN(nvnSamplerPoolFinalize, void, NVNsamplerPool *sp) { dpool_del(g_spb, &g_nspb, sp); }
+NVN(nvnSamplerPoolRegisterSampler, void, const NVNsamplerPool *sp, int id, const NVNsampler *s) { mtl_reg_samp(dpool_base(g_spb, &g_nspb, sp) + id, &((const samp_t *)s)->p); }
 // straight from a builder, without a sampler object (FINAL FANTASY TACTICS - The Ivalice Chronicles registers its samplers this way)
-NVN(nvnSamplerPoolRegisterSamplerBuilder, void, const NVNsamplerPool *sp, int id, const NVNsamplerBuilder *b) { mtl_reg_samp(dpool_base(g_spb, g_nspb, sp) + id, &((const samp_builder_t *)b)->p); }
+NVN(nvnSamplerPoolRegisterSamplerBuilder, void, const NVNsamplerPool *sp, int id, const NVNsamplerBuilder *b) { mtl_reg_samp(dpool_base(g_spb, &g_nspb, sp) + id, &((const samp_builder_t *)b)->p); }
 // Unreal Engine reads a descriptor pool's size back at device setup (Octopath Traveler 0)
 NVN(nvnTexturePoolGetMemoryPool, const NVNmemoryPool *, const NVNtexturePool *tp) { return (const NVNmemoryPool *)((const dpool_t *)tp)->pool; }
 NVN(nvnTexturePoolGetMemoryOffset, ptrdiff_t, const NVNtexturePool *tp) { return (ptrdiff_t)((const dpool_t *)tp)->off; }
@@ -1245,8 +1280,8 @@ NVN(nvnCommandBufferDispatchComputeIndirect, void, NVNcommandBuffer *c, NVNbuffe
     *REC(c, OP_DISPATCH, p_dispatch) = (p_dispatch){0, 0, 0, (uint64_t)__builtin_return_address(0), ind};
 }
 NVN(nvnCommandBufferBarrier, void, NVNcommandBuffer *c, int bits) { *(int32_t *)rec(c, OP_BARRIER, 8) = bits; }
-NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) { REC(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->tex_base = dpool_base(g_tpb, g_ntpb, p); }
-NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) { REC(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->samp_base = dpool_base(g_spb, g_nspb, p); }
+NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) { REC(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->tex_base = dpool_base(g_tpb, &g_ntpb, p); }
+NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) { REC(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->samp_base = dpool_base(g_spb, &g_nspb, p); }
 
 NVN(nvnCommandBufferCopyBufferToTexture, void, NVNcommandBuffer *c, NVNbufferAddress src, const NVNtexture *t, const NVNtextureView *v,
     const NVNcopyRegion *r, int flags) {
@@ -1501,6 +1536,7 @@ static uint64_t rec_copy(uint64_t h) {
     g_flat_bytes += n; return (uint64_t)(uintptr_t)c;
 }
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
+    atomic_fetch_add(&g_dpool_submits, 1);
     if (nvn_async()) { uint64_t *c = malloc(sizeof *c * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) c[i] = rec_copy(h[i]); ((queue_t *)q)->submits++;
         static uint64_t ns, last; if (++ns % 600 == 0) { LOG("[nvn] submissions copied for the replay thread: %.2f MB each (last 600)", (g_flat_bytes - last) / 600.0 / 1048576); last = g_flat_bytes; }
         job_push((nvn_job){JOB_SUBMIT, n, c, q}); return; }
