@@ -945,10 +945,10 @@ def build_mismatch(d, name, g):   # the modules of an extraction whose build ID 
     return [f'{m} {build_id(d / "ExeFS" / m)} (registered {bid})' for m, bid in want.items() if m != 'display' and build_id(d / 'ExeFS' / m) != bid]
 
 
-def patch_files(repo, exe_dir, mods):
+def patch_files(repo, exe_dir, mods, nros=()):
     """The patch files that name one of the modules' builds (dm/tools/sdk_patches.py, dm/games/*/patches.py): patch_nso.py loads them all but applies only those of a module's
-    build ID, so another game's patches do not change this game's rewrite"""
-    ids = {build_id(exe_dir / m) for m in mods}
+    build ID, so another game's patches do not change this game's rewrite. nros: the NROs the game registers (paths), whose build IDs count too (an NRO's is at +0x40 as well)"""
+    ids = {build_id(exe_dir / m) for m in mods} | {build_id(p) for p in nros}
     return [p for p in [repo / 'dm/tools/sdk_patches.py'] + sorted((repo / 'dm/games').glob('*/patches.py')) if any(i in p.read_text(errors='replace') for i in ids)]
 
 
@@ -993,7 +993,7 @@ def rewrite(py, repo, exe_dir, out, env, logs, g):
     if local_patches.is_file() and local_patches.resolve() not in {p.resolve() for p in extra + list((repo / 'dm/games').glob('*/patches.py'))}:
         PROG.say(f'[RED] {local_patches} is not loaded automatically from an external profile. Register these build-specific patches in a dm/games profile before rebuilding. '
                  'This rewrite does not apply that file.')
-    key = fingerprint(('files', [repo / 'dm/tools' / f for f in ('patch_nso.py', 'nso_code.py', 'nso_asm.py')] + patch_files(repo, exe_dir, mods) + extra + list(src.values()) + ([manifest] if manifest.is_file() else [])), names, capstone.__version__,
+    key = fingerprint(('files', [repo / 'dm/tools' / f for f in ('patch_nso.py', 'nso_code.py', 'nso_asm.py')] + patch_files(repo, exe_dir, mods, nros.values()) + extra + list(src.values()) + ([manifest] if manifest.is_file() else [])), names, capstone.__version__,
                       {k: env.get(k) for k in ('DM_PATCH_FRONT',)})
     if all((out / f'{m}.patched.bin').is_file() for m in names) and reused(kf, key) is not None:
         PROG.end(f'{", ".join(mods)}{f" and {len(nros)} NROs" if nros else ""}, reused (inputs unchanged)'); return
@@ -1142,6 +1142,37 @@ UE_DECODE_SECS = 300   # the longest Oodle decode run: Octopath Traveler 0's 10,
 
 def ue_stamp(d):   # what an extraction's decoded shader archives were made from: its paks and IoStore TOCs (paths and sizes)
     return ''.join(f'{p.relative_to(d / "RomFS")}\t{p.stat().st_size}\n' for p in sorted([*(d / 'RomFS').rglob('*.pak'), *(d / 'RomFS').rglob('*.utoc')]))
+
+
+TT_ARCHIVES = ('.DATNX', '.pkdswitch')   # TT Games' archives (LEGO Harry Potter Collection): their shaders come from dm/tools/tt_dat
+
+
+def tt_archives(d):   # an extraction's TT Games archives, in path order
+    return sorted(p for p in (d / 'RomFS').rglob('*') if p.suffix.upper() in {x.upper() for x in TT_ARCHIVES} and p.is_file())
+
+
+def tt_stamp(repo, d):   # what an extraction's tt_shaders were made from: the tool's source and the archives (paths and sizes)
+    return fingerprint(('files', [repo / 'dm/tools/tt_dat' / f for f in ('Program.cs', 'Lzham.cs', 'tt_dat.csproj')]),
+                       ''.join(f'{p.relative_to(d / "RomFS").as_posix()}\t{p.stat().st_size}\n' for p in tt_archives(d)))
+
+
+def decode_tt_shaders(repo, dirs, work, env, logs):
+    """A game with TT Games archives (LEGO Harry Potter Collection: harry1_dll/HARRY1.DATNX and the others, launcher_dll/launcher.pkdswitch): the game loads its NVN shaders from scene
+    files inside them, LZHAM- or zlib-compressed, so no RomFS file has them in the clear. dm/tools/tt_dat (C#, built with this dotnet; LZHAM is a port of the public domain codec)
+    decodes every entry on this computer and writes the shaders to <version dir>/tt_shaders, where shader_split.py reads them (tt_shaders), with a stamp: a version whose archives and
+    tool are unchanged is not decoded again. Returns the count of versions decoded. Before this, the app captured each shader it met on the device, and the ground and characters were
+    not drawn until a later port carried the capture (7,285 shaders in all; 6,922 are in the archives, the rest in the game's modules)"""
+    todo = [d for d in dirs if tt_archives(d) and not ((d / 'tt_shaders/stamp').is_file() and (d / 'tt_shaders/stamp').read_text() == tt_stamp(repo, d))]
+    if not todo: return 0
+    with tempfile.TemporaryDirectory(prefix='tt_dat_') as t:
+        run(['dotnet', 'build', repo / 'dm/tools/tt_dat', '-c', 'Release', '-o', t, '-v', 'quiet', '-nologo'], logs / 'tt_dat_build.log', env=env)
+        dll = Path(t) / 'tt_dat.dll'
+        if not dll.exists(): raise BuildError(f'tt_dat built without its program (see {logs / "tt_dat_build.log"})')
+        for d in todo:
+            out = d / 'tt_shaders'; tmp = d / 'tt_shaders.partial'; rmtree(tmp)
+            run(['dotnet', dll, 'shaders', d / 'RomFS', tmp], logs / f'tt_dat_{d.name}.log', env=env)
+            (tmp / 'stamp').write_text(tt_stamp(repo, d)); swap_in(tmp, out)
+    return len(todo)
 
 
 def decode_ue_shaders(repo, dirs, pkg_ver, patched, work, env, logs, g):
@@ -1386,6 +1417,7 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     key = None if provisional or ALLOW_DAMAGED else fingerprint(('files', tool_files(repo)), ('files', profile_files(g)),
         *[x for r, m in zip(roms, mains) for x in (('files', [m]), ('tree', r), ('files', sorted((r.parent / 'glslc_capture').glob('*.glslc'))),
                                                    ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))),
+                                                   ('files', sorted((r.parent / 'tt_shaders').glob('*.ttsh'))),
                                                    ('tree', r.parent / 'ue3_shader_cache'))], *([('tree', aoc)] if aoc else []))
     if key and pkg.is_dir() and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return package_key(pkg)
@@ -1852,6 +1884,10 @@ def main(args=None):
             else: say('no heap check: it boots the game in the Mac host, which needs a Mac with Apple silicon; the profile keeps its guessed heap keys')
     if glslc: capture_glslc(repo, {v: dirs[v] for v in sv}, pkg_ver, patched, work, env, logs, g)
     if uedec: decode_ue_shaders(repo, {v: dirs[v] for v in sv}, pkg_ver, patched, work, env, logs, g)
+    if any(tt_archives(dirs[v]) for v in sv):   # TT Games' archives: their shaders decoded on this computer into <version dir>/tt_shaders
+        PROG.add(1); PROG.stage('TT archive shaders', step='decoding the archives')
+        n = decode_tt_shaders(repo, [dirs[v] for v in sv], work, env, logs)
+        PROG.end(f'{n} version(s) decoded' if n else 'reused (archives unchanged)')
     sh = work / 'shader'
     if gfx == 'vulkan':   # the packed version's merged RomFS holds the SPIR-V files the game loads; a capture holds those it generates
         cap = capture_shaders(repo, game, patched, work, env, logs, g, 'vk') if vkcap else None

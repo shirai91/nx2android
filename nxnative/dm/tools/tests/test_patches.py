@@ -25,8 +25,10 @@ MODS = {p: load(p, n) for n, p in enumerate(FILES)}
 HEX = re.compile(r'[0-9a-f]+$')
 
 
-def builds_of(g):   # {build ID: module name} of a profile's build rows (a profile or its title ID)
-    return {bid: m for row in (game.load(g) if isinstance(g, str) else g).builds().values() for m, bid in row.items() if m != 'display'}
+def builds_of(g):   # {build ID: module name} of a profile's build rows and nro_build rows (a profile or its title ID)
+    g = game.load(g) if isinstance(g, str) else g
+    nros = {bid: m for _, *mods in g.values('nro_build') for m, bid in (x.split('=', 1) for x in mods)}
+    return {bid: m for row in g.builds().values() for m, bid in row.items() if m != 'display'} | nros
 
 
 class Registry(unittest.TestCase):
