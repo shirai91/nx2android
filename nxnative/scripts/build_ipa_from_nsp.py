@@ -1144,6 +1144,37 @@ def ue_stamp(d):   # what an extraction's decoded shader archives were made from
     return ''.join(f'{p.relative_to(d / "RomFS")}\t{p.stat().st_size}\n' for p in sorted([*(d / 'RomFS').rglob('*.pak'), *(d / 'RomFS').rglob('*.utoc')]))
 
 
+TT_ARCHIVES = ('.DATNX', '.pkdswitch')   # TT Games' archives (LEGO Harry Potter Collection): their shaders come from dm/tools/tt_dat
+
+
+def tt_archives(d):   # an extraction's TT Games archives, in path order
+    return sorted(p for p in (d / 'RomFS').rglob('*') if p.suffix.upper() in {x.upper() for x in TT_ARCHIVES} and p.is_file())
+
+
+def tt_stamp(repo, d):   # what an extraction's tt_shaders were made from: the tool's source and the archives (paths and sizes)
+    return fingerprint(('files', [repo / 'dm/tools/tt_dat' / f for f in ('Program.cs', 'Lzham.cs', 'tt_dat.csproj')]),
+                       ''.join(f'{p.relative_to(d / "RomFS").as_posix()}\t{p.stat().st_size}\n' for p in tt_archives(d)))
+
+
+def decode_tt_shaders(repo, dirs, work, env, logs):
+    """A game with TT Games archives (LEGO Harry Potter Collection: harry1_dll/HARRY1.DATNX and the others, launcher_dll/launcher.pkdswitch): the game loads its NVN shaders from scene
+    files inside them, LZHAM- or zlib-compressed, so no RomFS file has them in the clear. dm/tools/tt_dat (C#, built with this dotnet; LZHAM is a port of the public domain codec)
+    decodes every entry on this computer and writes the shaders to <version dir>/tt_shaders, where shader_split.py reads them (tt_shaders), with a stamp: a version whose archives and
+    tool are unchanged is not decoded again. Returns the count of versions decoded. Before this, the app captured each shader it met on the device, and the ground and characters were
+    not drawn until a later port carried the capture (7,285 shaders in all; 6,922 are in the archives, the rest in the game's modules)"""
+    todo = [d for d in dirs if tt_archives(d) and not ((d / 'tt_shaders/stamp').is_file() and (d / 'tt_shaders/stamp').read_text() == tt_stamp(repo, d))]
+    if not todo: return 0
+    with tempfile.TemporaryDirectory(prefix='tt_dat_') as t:
+        run(['dotnet', 'build', repo / 'dm/tools/tt_dat', '-c', 'Release', '-o', t, '-v', 'quiet', '-nologo'], logs / 'tt_dat_build.log', env=env)
+        dll = Path(t) / 'tt_dat.dll'
+        if not dll.exists(): raise BuildError(f'tt_dat built without its program (see {logs / "tt_dat_build.log"})')
+        for d in todo:
+            out = d / 'tt_shaders'; tmp = d / 'tt_shaders.partial'; rmtree(tmp)
+            run(['dotnet', dll, 'shaders', d / 'RomFS', tmp], logs / f'tt_dat_{d.name}.log', env=env)
+            (tmp / 'stamp').write_text(tt_stamp(repo, d)); swap_in(tmp, out)
+    return len(todo)
+
+
 def decode_ue_shaders(repo, dirs, pkg_ver, patched, work, env, logs, g):
     """A game with Unreal paks (Octopath Traveler 0): Unreal Engine keeps its shaders in the shader code archives of its paks, each shader Oodle-compressed, and only the game's own Oodle
     decodes them. dm/gfx/tools/uepak.py takes the archives out of the paks (the pak index is AES-encrypted with a key from main) and writes one Oodle job; the game's code decodes it in the Mac host
@@ -1386,6 +1417,7 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     key = None if provisional or ALLOW_DAMAGED else fingerprint(('files', tool_files(repo)), ('files', profile_files(g)),
         *[x for r, m in zip(roms, mains) for x in (('files', [m]), ('tree', r), ('files', sorted((r.parent / 'glslc_capture').glob('*.glslc'))),
                                                    ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))),
+                                                   ('files', sorted((r.parent / 'tt_shaders').glob('*.ttsh'))),
                                                    ('tree', r.parent / 'ue3_shader_cache'))], *([('tree', aoc)] if aoc else []))
     if key and pkg.is_dir() and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return package_key(pkg)
@@ -1852,6 +1884,10 @@ def main(args=None):
             else: say('no heap check: it boots the game in the Mac host, which needs a Mac with Apple silicon; the profile keeps its guessed heap keys')
     if glslc: capture_glslc(repo, {v: dirs[v] for v in sv}, pkg_ver, patched, work, env, logs, g)
     if uedec: decode_ue_shaders(repo, {v: dirs[v] for v in sv}, pkg_ver, patched, work, env, logs, g)
+    if any(tt_archives(dirs[v]) for v in sv):   # TT Games' archives: their shaders decoded on this computer into <version dir>/tt_shaders
+        PROG.add(1); PROG.stage('TT archive shaders', step='decoding the archives')
+        n = decode_tt_shaders(repo, [dirs[v] for v in sv], work, env, logs)
+        PROG.end(f'{n} version(s) decoded' if n else 'reused (archives unchanged)')
     sh = work / 'shader'
     if gfx == 'vulkan':   # the packed version's merged RomFS holds the SPIR-V files the game loads; a capture holds those it generates
         cap = capture_shaders(repo, game, patched, work, env, logs, g, 'vk') if vkcap else None
