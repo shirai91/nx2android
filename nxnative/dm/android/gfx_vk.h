@@ -176,7 +176,7 @@ VkBufferView vk_dummy_tbuf(int storage);
 void vk_end_pass_land(void);   // vk_end_pass, then the deferred uniform updates land (before copies, dispatches, the submission's end)
 void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory barrier (all images stay in GENERAL)
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)
-int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d);   // a stand-in of a BC image the device lacks: every level and layer from guest memory; 0 when not recorded
+int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d);   // a stand-in of a BC image the device lacks: every level and layer from guest memory; 0 when not recorded, -1 when scratch memory ran out
 
 // ---- shaders (gfx_vk_shader.c) ----
 enum { RK_SUPPORT, RK_CBUF, RK_C1, RK_DRV, RK_SBUF, RK_UBO_PTR, RK_SBUF_UBO, RK_TEX, RK_TBUF, RK_IMG, RK_IMG_TBUF, RK_TEX_C2A, RK_TEX_UBO, RK_TBUF_UBO, RK_IMG_UBO, RK_TEXD, RK_SAMPD, RK_UNKNOWN = 255 };

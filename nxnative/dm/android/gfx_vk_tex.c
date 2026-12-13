@@ -394,7 +394,7 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track
 }
 // A stand-in's image of a BC format the device lacks holds texels, so the game's blocks are only in guest memory: each level and layer deswizzled from there into
 // the stand-in (its levels are the image's in blocks: bc_standin_ok), so that a pass that covers part of a level leaves the rest as the game made it.
-// Sparse and linear storage are not read here: such a stand-in starts as zeros
+// Sparse and linear storage are not read here: such a stand-in starts as zeros. -1 when scratch memory ran out (the caller tries again at the next pass)
 int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d) {
     const tex_t *t = d->bc_tex; const vkimg_t *p = d->bc_of; const vkfmt_t *f = t ? vk_fmt(t->d.format) : NULL;
     if (!t || !p || !f || !f->bpb || !t->mem || sparse_tex(t) || (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) return 0;
@@ -403,7 +403,8 @@ int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d) {
         uint32_t bx = d->w >> lv ? d->w >> lv : 1, by = d->h >> lv ? d->h >> lv : 1, z = is3d && p->d >> lv ? p->d >> lv : 1; size_t pitch = (size_t)bx * f->bpb, slab = pitch * by * z;
         for (uint32_t ly = 0; ly < p->layers; ly++) {
             VkBuffer sb; VkDeviceSize so; uint8_t *dst = vk_scratch(slab, 16, &sb, &so);
-            if (!dst || nvn_deswizzle(&t->d, lv, ly, t->mem, dst, pitch)) { VKRED_ONCE(197, "stand-in of a BC texture the device lacks (format %#x): its blocks could not be read from guest memory", t->d.format); return 0; }
+            if (!dst) return -1;
+            if (nvn_deswizzle(&t->d, lv, ly, t->mem, dst, pitch)) { VKRED_ONCE(197, "stand-in of a BC texture the device lacks (format %#x): its blocks could not be read from guest memory", t->d.format); return 0; }
             VkBufferImageCopy r = {so, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, lv, ly, 1}, {0, 0, 0}, {bx, by, z}};
             vkCmdCopyBufferToImage(cb, sb, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         }

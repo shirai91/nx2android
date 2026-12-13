@@ -472,14 +472,14 @@ static int bc_region(const vkimg_t *d, uint32_t lv, uint32_t ly, uint32_t n, VkB
 }
 // Before a pass that draws into a stand-in: the level and layers it draws, copied from the image (image → buffer → stand-in), so that what the pass does not cover
 // keeps the image's blocks when bc_draw_back copies them back. A new image (never used: its blocks undefined) leaves the stand-in as it is. An image of a BC format
-// the device lacks holds texels, not blocks: its stand-in is seeded once, at its first pass, with every level and layer from guest memory (gfx_vk_tex.c vk_bc_seed),
+// the device lacks holds texels, not blocks: its stand-in is seeded once, at its first pass (or the next one, if scratch memory ran out), with every level and layer from guest memory (gfx_vk_tex.c vk_bc_seed),
 // and from then on holds the image's latest blocks itself. So a GPU write into such an image that does not go through the stand-in (a copy into it, before or
 // after its first pass) and a CPU upload after that first pass are undone where a pass leaves blocks uncovered
 static void bc_fill(vkimg_t *d, uint32_t lv, uint32_t ly, uint32_t n) {
     vkimg_t *p = d->bc_of; VkBufferImageCopy rd, rp; VkDeviceSize bytes; VkBuffer sb; VkDeviceSize so; const vkfmt_t *pf = p ? vk_fmt(p->nvn_format) : NULL;
     if (!p || !pf) return;
-    if (pf->dec) { if (!d->bc_seeded) { d->bc_seeded = 1; VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb); if (vk_bc_seed(cb, d)) vk_img_barrier_all(cb);
-                                        free(d->bc_tex); d->bc_tex = NULL; }
+    if (pf->dec) { if (!d->bc_seeded) { VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb); int r = vk_bc_seed(cb, d); if (r) vk_img_barrier_all(cb);
+                                        if (r >= 0) { d->bc_seeded = 1; free(d->bc_tex); d->bc_tex = NULL; } }
                    return; }
     if (p->layout == VK_IMAGE_LAYOUT_UNDEFINED || !bc_region(d, lv, ly, n, &rd, &rp, &bytes) || !vk_scratch(bytes, 16, &sb, &so)) return;
     rd.bufferOffset = rp.bufferOffset = so;

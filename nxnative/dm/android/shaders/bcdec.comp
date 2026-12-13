@@ -1,4 +1,5 @@
 #version 450
+// Ported from bcdec (https://github.com/iOrange/bcdec, bcdec.h 0.985) by Sergii Kudlai, MIT licence or the Unlicense: see dm/third_party/bcdec/LICENSE.
 // BC1-BC5 blocks → texels, one invocation a block, decoded as dm/gfx/tex/nvn_bc.c decodes them on the CPU (dm/third_party/bcdec), for an image of a BC format the
 // device lacks that a pass drew into through a stand-in (gfx_vk_exec_passes.inc bc_decode_back). Block i of n (rows of bx, by rows a slice) at word i * 2 (BC1, BC4)
 // or i * 4 of the source; its texels in rows of bx * 4, by * 4 rows a slice, as the image's format holds them: RGBA8 (BC1-BC3), R8 (BC4) or RG8 (BC5)

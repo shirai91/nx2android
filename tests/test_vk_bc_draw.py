@@ -41,7 +41,7 @@ __attribute__((unused)) static const vkfmt_t F_BC4 = {.vk = VK_FORMAT_BC4_UNORM_
 COPIES = HEAD + r'''
 @PATT@
 static const vkfmt_t *vk_fmt(int f) { return f == 0x49 ? &F_BC4 : f == 0x4a ? &F_BC4D : f == 0x2c ? &F_U16 : NULL; }
-static int seeds; static int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d) { (void)cb; assert(d->bc_of); seeds++; return 1; }
+static int seeds, seed_ret = 1; static int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d) { (void)cb; assert(d->bc_of); seeds++; return seed_ret; }
 static VkBufferImageCopy dec_rd, dec_rp; static VkDeviceSize dec_bytes; static int decodes, decode_ok = 1;
 static int bc_decode_back(VkCommandBuffer cb, vkimg_t *d, vkimg_t *p, const vkfmt_t *pf, VkBufferImageCopy rd, VkBufferImageCopy rp, VkDeviceSize bytes) {
     (void)cb; assert(d->bc_of == p && pf->dec == 5); dec_rd = rd; dec_rp = rp; dec_bytes = bytes; decodes++; return decode_ok; }
@@ -86,8 +86,11 @@ int main(void) {
     // the noise where the device lacks BC: the image holds texels, so the fill seeds the stand-in from guest memory once and copies nothing from the image
     vkimg_t pd = {.img = (VkImage)(uintptr_t)41, .w = 32, .h = 32, .d = 32, .layers = 1, .levels = 6, .vtype = VK_IMAGE_VIEW_TYPE_3D, .nvn_format = 0x4a, .layout = VK_IMAGE_LAYOUT_GENERAL};
     vkimg_t dd = {.img = (VkImage)(uintptr_t)42, .w = 8, .h = 8, .d = 32, .layers = 1, .levels = 6, .vtype = VK_IMAGE_VIEW_TYPE_3D, .nvn_format = 0x2c, .bc_of = &pd};
-    order = 0; bc_fill(&dd, 1, 5, 1); assert(seeds == 1 && dd.bc_seeded && order == 0);
-    bc_fill(&dd, 0, 0, 1); assert(seeds == 1 && order == 0);
+    // scratch memory ran out: the texture is kept and the next pass seeds again; once seeded (or not seedable) the texture is freed
+    dd.bc_tex = malloc(1); seed_ret = -1; order = 0; bc_fill(&dd, 1, 5, 1); assert(seeds == 1 && !dd.bc_seeded && dd.bc_tex && order == 0);
+    seed_ret = 1; bc_fill(&dd, 1, 5, 1); assert(seeds == 2 && dd.bc_seeded && !dd.bc_tex && order == 0);
+    bc_fill(&dd, 0, 0, 1); assert(seeds == 2 && order == 0);
+    vkimg_t dn = dd; dn.bc_seeded = 0; dn.bc_tex = malloc(1); seed_ret = 0; bc_fill(&dn, 0, 0, 1); assert(seeds == 3 && dn.bc_seeded && !dn.bc_tex); seed_ret = 1;
     // after the pass its blocks are decoded into the image: the texels in rows of 4 a block, which the copy into a level smaller than its blocks skips
     P_att[0].im = &dd; P_att[1].im = NULL; P_att[0].bc_lv = 1; P_att[0].bc_ly = 5; P_att[0].bc_nly = 1; order = 0; prepared = 0;
     bc_draw_back();
@@ -146,8 +149,8 @@ SEED = HEAD + r'''
 struct tex_stub { struct { int format, flags; uint32_t w, h, d; int is3d; } d; uint8_t *mem; void *pool; };
 static int reds, sparse; static int sparse_tex(const tex_t *t) { (void)t; return sparse; }
 static const vkfmt_t *vk_fmt(int f) { return f == 0x4a ? &F_BC4D : NULL; }
-static unsigned char scratch[1 << 16]; static VkDeviceSize scratch_n, scratch_used;
-static void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) { (void)align; scratch_n = n; *buf = (VkBuffer)(uintptr_t)7; *off = scratch_used; scratch_used += n; assert(scratch_used <= sizeof scratch); return scratch + *off; }
+static unsigned char scratch[1 << 16]; static VkDeviceSize scratch_n, scratch_used; static int scratch_left = -1;
+static void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) { (void)align; if (scratch_left == 0) return NULL; if (scratch_left > 0) scratch_left--; scratch_n = n; *buf = (VkBuffer)(uintptr_t)7; *off = scratch_used; scratch_used += n; assert(scratch_used <= sizeof scratch); return scratch + *off; }
 // deswizzle: writes the level's rows of blocks (row bytes = its blocks across x 8, rows = blocks down, slices = depth for 3D), which must fit the slab it was given
 static int deswizzles; static unsigned last_lv, last_ly;
 static int nvn_deswizzle(const void *dp, unsigned lv, unsigned ly, const void *src, void *dst, size_t pitch) {
@@ -179,7 +182,9 @@ int main(void) {
     // not read: sparse storage, linear storage, no texture kept
     ncp = 0; sparse = 1; assert(!vk_bc_seed((VkCommandBuffer)(uintptr_t)1, &d) && ncp == 0); sparse = 0;
     t.d.flags = NVN_TEXTURE_FLAGS_LINEAR; assert(!vk_bc_seed((VkCommandBuffer)(uintptr_t)1, &d) && ncp == 0); t.d.flags = 0;
-    d.bc_tex = NULL; assert(!vk_bc_seed((VkCommandBuffer)(uintptr_t)1, &d) && ncp == 0);
+    // scratch memory runs out after two levels: -1 (try again), no red
+    ncp = 0; reds = 0; scratch_used = 0; scratch_left = 2; assert(vk_bc_seed((VkCommandBuffer)(uintptr_t)1, &d) == -1 && ncp == 2 && !reds); scratch_left = -1;
+    d.bc_tex = NULL; ncp = 0; assert(!vk_bc_seed((VkCommandBuffer)(uintptr_t)1, &d) && ncp == 0);
     return 0;
 }
 '''
