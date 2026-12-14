@@ -28,5 +28,7 @@ env	DM_FS_RO_DIRCOUNT_ONCE=1
 # loader threads blocked in those lookups. DM_FS_RO_DIRFD=1 opens RomFS names relative to their directory and answers entry types from the name index.
 env	DM_FS_RO_DIRFD=1
 # Atelier Ryza 2 (same engine) drew stretched models and missing faces where vertex and index ranges ran past a 256 MB memory pool chunk's end;
-# DM_VK_CROSS_BRIDGE=1 fixed it there, so it is set here too. It does nothing until a range crosses a chunk's end.
+# DM_VK_CROSS_BRIDGE=1 fixed it there, so it is set here too. With it on, each draw checks its ranges; it bridges only when one crosses a chunk's end.
+# Ryza 1 with it on (Odin 2, Adreno 740): boot, a save loaded and saved again, 30 minutes of play; stable, no glitches,
+# 33 ms frames at the 30 fps target, no range crossed a chunk's end.
 env	DM_VK_CROSS_BRIDGE=1
