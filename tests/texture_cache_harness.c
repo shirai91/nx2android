@@ -19,6 +19,7 @@ typedef struct vkimg {
     void *img,*mem,*sub,*full;
     struct vkimg *bc_draw; // No compressed-format stand-in in this family fixture.
     struct vkimg *fb_twin;
+    struct vkimg *cube2d; // No cube-from-2D copy in this family fixture.
     unsigned family_formats,family_closed;
     int format,content;
 } vkimg_t;
