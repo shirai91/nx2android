@@ -280,14 +280,28 @@ def site_br_call(ins):
 def site_sysreg_read(ins, kind):
     """mrs xN, tpidr_el0 / tpidrro_el0 → xN = thread slot value."""
     N = ins.bytes[0] & 31
+    if N == 18: return site_slot_copy(ins, kind, 'K18')
     tmp = 16 if N != 16 else 17
     start = here()
     emit(STUR(tmp, 31, -16)); emit_tp(N); emit_slot_addr(N, tmp, kind); emit(LDRX(N, N)); emit(LDUR(tmp, 31, -16))   # tmp is saved by borrowing the red zone
     emit(B(here(), ins.address + 4))
     return start
 
+def site_slot_copy(ins, src, dst):
+    """mrs x18, tpidr_el0 / tpidrro_el0 (src → K18) and msr tpidr_el0, x18 (K18 → KTLS): the guest's x18 is the K18 slot, never the machine register, so the value goes from one
+    slot to the other through two borrowed registers. The value waits in the red zone while the second slot's address is made, which needs both. Football Manager 2024 Touch 1.0.1
+    reads a thread-local variable at the end of a season with mrs x18, tpidr_el0; ldr w?, [x18, x0] (main+0x3e333c8): the read used to load the thread pointer into the machine's
+    x18 (on Android bionic's shadow call stack pointer), and the load after it took the K18 slot's old value as its base and faulted (GitHub issue #176)"""
+    S, T = pick(set())
+    start = here()
+    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, src); emit(LDRX(S, T)); emit(STUR(S, 31, -24))
+    emit_tp(T); emit_slot_addr(T, S, dst); emit(LDUR(S, 31, -24)); emit(STRX(S, T))
+    emit(LDP(S, T, 31, -16)); emit(B(here(), ins.address + 4))
+    return start
+
 def site_tpidr_write(ins):
     N = struct.unpack('<I', ins.bytes)[0] & 31
+    if N == 18: return site_slot_copy(ins, 'K18', 'KTLS')
     (T,) = pick({N}, 1)
     start = here()
     emit(0xF81F0000 | (31 << 5) | T)           # stur xT,[sp,#-16]
