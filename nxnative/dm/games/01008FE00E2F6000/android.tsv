@@ -1,7 +1,7 @@
 # ONE PIECE: PIRATE WARRIORS 4, update 1.8.7 (v1179648), tested on an AYN Odin 2 with Turnip KIMCHI v26.0.0_R8: plays at a fixed 30 fps.
 # Shader facts: shader_facts_manual.tsv marks three shaders' texture buffers (the log had [RED] lines for each).
 # KIDSTaskScheduler (3 threads, priority 44) waits for jobs with about 20k yields a second; the yield back-off defaults were kept, at 4-11% of a core each
-status	experimental
+status	playable
 tested	v1179648 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
 package	org.nx2a.onepiecepw4
 orientation	landscape

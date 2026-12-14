@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**166 / 207 ported**
+**167 / 208 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -108,6 +108,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Octopath Traveler II · `0100A3501946E000` · 60 fps with 1.1.1
 - [x] OCTOPATH TRAVELER · `010057D006492000` · plays; saving and a battle checked
 - [x] ŌKAMI HD · `0100276009872000`
+- [x] ONE PIECE: PIRATE WARRIORS 4 · `01008FE00E2F6000` · fixed 30 fps with 1.8.7
 - [x] Ori and the Will of the Wisps · `01008DD013200000` · experimental; startup lock fix unavailable
 - [x] Paper Mario: The Origami King · `0100A3900C3E2000`
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
