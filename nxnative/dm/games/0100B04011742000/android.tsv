@@ -5,23 +5,18 @@
 # Before that the title screen lost the GPU (a storage buffer bound across the 256 MB mark) and the draw after the first bridge crashed in vkCmdDrawIndexed.
 # On the Y700 (2026-12-10), docked, driven with DM_CTL and adb taps for the name keyboard: title, hunter / Palamute / Palico creation, the first save,
 # the opening film, Kamura village cutscenes and free play, then a restart that loads the save. 12 frames in the village: no black or flashing areas.
-# Open: village ground holes (sky through the ground, the same spots each time, worst in the merchant street). The terrain is drawn by indexed multi-draws
-# whose counts the game's GPU culling writes (compute eeeb02284c2a5054 after box tests against a 128x64 occluder depth); the counts the draws read are too low.
-# DM_VK_MDI=0 (every record drawn) fills the holes but puts big flat stray polygons over the Shrine Ruins field, so the profile does not set it.
-# Ruled out: sparse homing (counts homed on their chunk, one buffer for the write and the read), untracked graphics storage writes, DM_VK_OCCLUSION,
-# one-lane subgroups, the Qualcomm driver (Turnip shows the same).
+# Village ground holes, FIXED (2026-12-14): two translator bugs in the terrain culling compute eeeb02284c2a5054, which packs visible terrain records into
+# runs for the indexed multi-draws. (1) AstOptimizer moved a subgroup Ballot into the branch `if (visible)`, so culled records no longer split the runs
+# (now Ballot, Vote and Shuffle results are never propagated). (2) Shared memory race: a lane that skipped the branch read its own stored 0 from shared memory,
+# not the other lanes' atomic adds (a Maxwell warp runs in step, an Adreno wave does not), so run n was lost each time record n was culled. Now 32-bit
+# shared loads and stores are atomic in every shader that uses shared atomics (189 of 63,323 shaders here). A GPU buffer dump of one frame matched the
+# "run n lost when record n culled" rule for all 32 groups. Before: DM_VK_MDI=0 (every record drawn) filled the holes but put stray polygons over the
+# Shrine Ruins; ruled out on the way: sparse homing, untracked storage writes, DM_VK_OCCLUSION, one-lane subgroups, depth clamp, Turnip (same holes).
 # The first quest (Back to Basics, Shrine Ruins) lost the GPU while the field loaded: a 111 MB read-only storage buffer across a 256 MB chunk of the sparse
 # window was over the 64 MiB bridge cap (now 128 MiB, gfx_vk_core.c). After the fix the field loads and runs at 60 fps; walking, wall running and
 # attacks checked, no black or flashing areas (2026-12-10). A large-monster hunt is not checked yet: status experimental.
-# Frame rate: 40 fps in the village (adaptive limiter; 30 on the Switch), frame work p50 19 ms.
-# Later 2026-12-10 (merchant street after the bridge, live A/B switches, not kept): the holes are in the multi-record terrain draws (max 2-11, counts in the
-# sparse heap at 0x55131b87xx): ignoring the count only for single-record draws leaves the holes, ignoring every count fills them, so valid terrain records lie
-# past the count the culling writes. The single-record chunk draws read flags in a zero-copy pool (0 culled, 65535 from box-test FS 0b0f78027439e386 / OBB
-# 8b7b9782d5629817, 1 from FS 1e82710e1f88d66a). Also ruled out: the "one-lane" test above was a no-op (compute has subgroups); one lane forced on 3015, eeeb
-# and 56a58c938067b4ea leaves the holes; face culling of the boxes (DM_VK_NOCULL=1); the occluder (skipping VS 3c4991e3750cc1d0 leaves the holes); storage
-# bindings cut to the game's size (bound to the chunk's end: same); conservative raster (the game sets it off). The box-test stores land (skipping those FS
-# hides most objects). Next: read the terrain count and its records on the GPU (copy to a host buffer after the frame) and 3015's packed header (low 16 bits
-# instances, high 16 records) against the count eeeb writes.
+# With both translator fixes (Y700, 2026-12-14, docked): the merchant street and bridge spots seen from 18 camera angles, no holes, no black or flashing
+# areas; 60 fps in the village, frame work p50 16.6 / p90 17.1 ms, 0 late frames. The Shrine Ruins were not entered again with these fixes.
 status	experimental
 tested	v2228224 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.mhrise

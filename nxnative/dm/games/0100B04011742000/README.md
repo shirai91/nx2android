@@ -20,13 +20,13 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 40 fps in Kamura village and 60 fps in the Shrine Ruins (the adaptive limiter; 30 fps on the Switch).
+- 60 fps in Kamura village and in the Shrine Ruins (the adaptive limiter; 30 fps on the Switch).
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 16.0.2 | `v0.5.1` | runs: the title, character creation, saving, the opening, Kamura village, loading the save; the first quest's field (Shrine Ruins); village ground has holes; large-monster hunts not checked |
+| Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 16.0.2 | `v0.5.1` | runs: the title, character creation, saving, the opening, Kamura village, loading the save; the first quest's field (Shrine Ruins); large-monster hunts not checked |
 
 ## Options
 
@@ -35,6 +35,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- Parts of the ground in Kamura village are not drawn: the sky shows through. The places are the same each time. You can still walk over them. The cause is not found yet.
 - Large-monster hunts are not tested yet, so the game stays experimental.
 - The game needs much memory: the GPU heap gives up to 2 GB to the game's mapped memory (`DM_VK_SPARSE_HOME_MB`).
