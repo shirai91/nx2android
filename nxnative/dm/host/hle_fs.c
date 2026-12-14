@@ -173,6 +173,11 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn) {
         strlcpy(g_mnt[g_nmnt].commit, g_mnt[k].commit, sizeof g_mnt[0].commit); strlcpy(g_mnt[g_nmnt].dir, g_mnt[k].dir, sizeof g_mnt[0].dir);
     } else if (txn) {
         char work[1100], neu[1100]; snprintf(work, sizeof work, "%s.work", dir); snprintf(neu, sizeof neu, "%s.new", dir);
+#ifdef __ANDROID__   // a kernel before 4.14 swaps with three plain renames (darwin_compat.c dm_swap_plain): what a power cut between them left is put right before the directories are used
+        if (dm_swap_recover(dir) > 0) LOG("[RED] save transaction: %s was missing after a swap that was cut: its last whole version %s.swp is put back", dir, dir);
+        dm_swap_recover(work);
+        { static int said; if (dm_swap_plain() && !said++) LOG("save transaction: this kernel swaps directories with three plain renames (renameat2's exchange is not used before 4.14; DM_FS_PLAIN_SWAP)"); }
+#endif
         mkdir(dir, 0755);
         const char *why = NULL;
         if (!access(work, F_OK) && rm_tree(work)) why = "cannot clear the work directory left over from last time";
