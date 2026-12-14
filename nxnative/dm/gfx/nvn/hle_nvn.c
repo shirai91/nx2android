@@ -295,6 +295,8 @@ NVN(nvnSamplerPoolGetMemoryOffset, ptrdiff_t, const NVNsamplerPool *sp) { return
 NVN(nvnSamplerPoolGetSize, int, const NVNsamplerPool *sp) { return ((const dpool_t *)sp)->n; }
 
 // ---------- Textures ----------
+static struct glpres { uint32_t name; int src[4], dst[4]; const tex_t *win; int mirror; } g_glpres;   // the GL frame waiting for its present (CopyTextureToTexture from a TEX_GL texture)
+__attribute__((weak)) void dm_gl_present_texture(uint32_t name, const int src[4], const int dst[4], int ww, int wh, int mirror);   // dm/android/gl_android.c
 #define TB(b) ((tex_builder_t *)(b))
 NVN(nvnTextureBuilderSetDefaults, void, NVNtextureBuilder *b) {
     NVNdevice *dev = TB(b)->dev; memset(b, 0, sizeof(tex_builder_t)); TB(b)->dev = dev;
@@ -316,6 +318,11 @@ NVN(nvnTextureBuilderSetPackagedTextureLayout, void, NVNtextureBuilder *b, const
     TB(b)->has_layout = l != NULL; if (l) memcpy(TB(b)->layout, l->layout, 8);
     TB(b)->d.pkg_block_h = l ? l->layout[0] + 1 : 0;
 }
+// An OpenGL texture as an NVN texture (NVN's GL interop). The host's NVN is Vulkan and the GL layer is the device's OpenGL ES (dm/android/gl_android.c): they share no
+// images, so the texture made from it (magic TEX_GL, the GL name in off) has no host image. Freddy Fazbear's Pizzeria Simulator and Ultimate Custom Night draw each frame
+// with GL into a texture, copy it into an NVN window texture (CopyTextureToTexture) and present that; the copy and the present then go to the GL layer (dm_gl_present_texture)
+NVN(nvnTextureBuilderSetGLTextureName, void, NVNtextureBuilder *b, uint32_t name) { TB(b)->gl_name = name; }
+NVN(nvnTextureBuilderGetGLTextureName, uint32_t, const NVNtextureBuilder *b) { return ((const tex_builder_t *)b)->gl_name; }
 NVN(nvnTextureBuilderGetFlags, NVNtextureFlags, const NVNtextureBuilder *b) { return (NVNtextureFlags)((const tex_builder_t *)b)->d.flags; }
 static uint64_t g_layout_logged;
 static void log_layout(const tex_builder_t *b, const nvn_texlayout *L) {
@@ -488,6 +495,12 @@ int nvn_flushed(const void *p, uint64_t n) {   // whether the CPU flushed any of
 }
 NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b) {
     const tex_builder_t *s = (const tex_builder_t *)b; tex_t *o = TX(t);
+    if (s->gl_name) {   // a GL texture's alias (SetGLTextureName): no host image, the GL name in off
+        if (o->magic == MAGIC('T', 'E', 'X', 0) && o->serial) { ft_del(o->serial); mtl_tex_release(o); }
+        memset(o, 0, sizeof *o); o->magic = TEX_GL; o->d = s->d; o->off = s->gl_name;
+        static int n; if (n++ < 4) LOG("[nvn] texture over GL texture %u: its copies to an NVN window are presented by the GL layer", s->gl_name);
+        return 1;
+    }
     // Re-initializing a texture object that is still live (without a Finalize first): release the host texture of the old serial first. SMBW re-initializes its transient render targets on the same object every frame and never Finalizes them;
     //   previously every init created a new private MTLTexture and the old one stayed in the serial table forever, so GPU memory grew about 13 MB per frame (killed by the memory watchdog at 24 GB)
     //   The old serial also leaves the first-touch list (ft_del, as Finalize does): kept, every such re-initialization added an entry that only a write to its pages removed, and the per-submission poll walked them all
@@ -532,7 +545,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     ft_add(o);
     return 1;
 }
-NVN(nvnTextureFinalize, void, NVNtexture *t) { ft_del(TX(t)->serial); mtl_tex_release(TX(t)); TX(t)->magic = 0; }
+NVN(nvnTextureFinalize, void, NVNtexture *t) { if (TX(t)->magic == TEX_GL) { TX(t)->magic = 0; return; } ft_del(TX(t)->serial); mtl_tex_release(TX(t)); TX(t)->magic = 0; }
 NVN(nvnTextureGetFlags, NVNtextureFlags, const NVNtexture *t) { return (NVNtextureFlags)CTX(t)->d.flags; }
 NVN(nvnTextureGetWidth, int, const NVNtexture *t) { return (int)CTX(t)->d.width; }
 NVN(nvnTextureGetHeight, int, const NVNtexture *t) { return (int)CTX(t)->d.height; }
@@ -1265,6 +1278,10 @@ NVN(nvnCommandBufferClearTextureui, void, NVNcommandBuffer *c, const NVNtexture 
 }
 NVN(nvnCommandBufferCopyTextureToTexture, void, NVNcommandBuffer *c, const NVNtexture *s, const NVNtextureView *sv, const NVNcopyRegion *sr,
     const NVNtexture *d, const NVNtextureView *dv, const NVNcopyRegion *dr, int flags) {
+    if (CTX(s)->magic == TEX_GL) {   // a GL texture into an NVN window texture: kept for the next QueuePresentTexture (see SetGLTextureName); its MIRROR_Y goes with it
+        g_glpres = (struct glpres){(uint32_t)CTX(s)->off, {sr->xoffset, sr->yoffset, sr->width, sr->height}, {dr->xoffset, dr->yoffset, dr->width, dr->height}, CTX(d), (flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) != 0}; (void)c; (void)sv; (void)dv;
+        return;
+    }
     p_copy_t2t *o = REC_SNAP(c, OP_COPY_T2T, p_copy_t2t, 2); o->src = tex_snap(o, SNAP_OFF(p_copy_t2t), 0, s, (uint64_t)__builtin_return_address(0)); o->dst = tex_snap(o, SNAP_OFF(p_copy_t2t), 1, d, (uint64_t)__builtin_return_address(0));
     copy_view(&o->sv, &o->has_sv, sv); copy_view(&o->dv, &o->has_dv, dv); o->sr = *sr; o->dr = *dr; o->flags = flags;
 }
@@ -2124,6 +2141,12 @@ static void engine_dyn_tick(uint64_t presents) {
 }
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     (void)q; win_t *o = (win_t *)w; o->presents++; SEQ("present %d", idx);
+    if (g_glpres.name) {   // the frame is a GL texture (SetGLTextureName): the GL layer shows it, the NVN window texture holds nothing of it
+        struct glpres g = g_glpres; g_glpres.name = 0; (void)idx;
+        if (dm_gl_present_texture) dm_gl_present_texture(g.name, g.src, g.dst, g.win ? (int)g.win->d.width : g.dst[2], g.win ? (int)g.win->d.height : g.dst[3], g.mirror);
+        else { static int n; if (!n++) LOG("[nvn] [RED] a GL texture presented through an NVN window: this host has no GL layer for it"); }
+        g_frame++; return;
+    }
     dm_fps_lock_tick();
     if (dm_fps_state) { static int was; int c = fps_step_cap(); if (c != was) { LOG("[nvn] frame step cap %d → %d fps at present %llu%s", was, c, (unsigned long long)o->presents, c == 30 && was == 60 ? " (prerendered movie)" : ""); was = c; } }
     if (dm_fps_state) dyn_scale_tick(o->presents);

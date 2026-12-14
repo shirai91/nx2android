@@ -190,9 +190,35 @@ static void gl_dbg_check(const char *what, GLenum t, GLint lv, GLint ifmt, GLsiz
     REAL(GLenum, glGetError, void); static int n; GLenum e = r_glGetError();
     if (e && n++ < 16) LOG("[gl] [RED] %s target %#x level %d internal format %#x %dx%d format %#x type %#x: GL error %#x", what, t, lv, ifmt, w, h, f, ty, e);
 }
+// Opt-in (env DM_GL_ZERO_TEX=1, a profile's env row): a 2D texture made with no data (glTexStorage2D, glTexImage2D with no pixels) is cleared to 0. OpenGL ES leaves its
+// content undefined and Adreno hands out memory as it was; the Switch's driver gives zeros, and Clickteam Fusion (Ultimate Custom Night, Pizzeria Simulator) writes only
+// part of its text surfaces and expects the rest transparent: a dotted green grid with older text in it lay over the office and the menus
+static void zero_tex(GLenum t, GLint l0, GLint nl) {
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_GL_ZERO_TEX"); on = e && atoi(e) != 0; if (on) GLOG("textures made with no data are cleared to 0 (DM_GL_ZERO_TEX)"); }
+    if (!on || t != GL_TEXTURE_2D) return;
+    REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(void, glGenFramebuffers, GLsizei, GLuint *);
+    REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint); REAL(GLenum, glCheckFramebufferStatus, GLenum); REAL(GLboolean, glIsEnabled, GLenum);
+    REAL(void, glDisable, GLenum); REAL(void, glEnable, GLenum); REAL(void, glClearColor, float, float, float, float); REAL(void, glClear, GLbitfield);
+    REAL(void, glGetFloatv, GLenum, float *); REAL(void, glGetBooleanv, GLenum, GLboolean *); REAL(void, glColorMask, GLboolean, GLboolean, GLboolean, GLboolean);
+    static GLuint fbo; if (!fbo) r_glGenFramebuffers(1, &fbo);
+    GLint tex = 0, df = 0; r_glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
+    if (!tex) return;
+    GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD), cm[4]; float cc[4]; r_glGetBooleanv(0x0C23, cm); r_glGetFloatv(0x0C22, cc);
+    if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
+    r_glColorMask(1, 1, 1, 1); r_glClearColor(0, 0, 0, 0);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    for (GLint l = l0; l < l0 + nl; l++) {
+        r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (GLuint)tex, l);
+        if (r_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == 0x8CD5) r_glClear(GL_COLOR_BUFFER_BIT);   // FRAMEBUFFER_COMPLETE: a colour-renderable format
+    }
+    r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)df);
+    r_glColorMask(cm[0], cm[1], cm[2], cm[3]); r_glClearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
+}
 // Immutable storage in a BC format: the decoded format instead; a legacy unsized one as RGBA8 (see below)
 GLW(glTexStorage2D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h) { REAL(void, glTexStorage2D, GLenum, GLsizei, GLenum, GLsizei, GLsizei); bcfmt b; GLenum ff = bc_of(f, &b) ? b.ifmt : (f == 0x1906 || f == 0x1909 || f == 0x190A) ? GL_RGBA8 : f;
-    r_glTexStorage2D(t, levels, ff, w, h); }
+    r_glTexStorage2D(t, levels, ff, w, h); zero_tex(t, 0, levels); }
 GLW(glTexStorage3D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h, GLsizei d) { REAL(void, glTexStorage3D, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei); bcfmt b; r_glTexStorage3D(t, levels, bc_of(f, &b) ? b.ifmt : f, w, h, d); }
 // More than 8 integer arguments, passed through on the big stack
 typedef struct { uint64_t a[16]; } args_t;
@@ -292,6 +318,7 @@ static uint64_t p_glTexImage2D(void *v) { args_t *x = v; REAL(void, glTexImage2D
     if (gl_dbg()) gl_dbg_check("(before) glTexImage2D", t, level, fixed, w, h, f, ty);
     r_glTexImage2D(t, level, fixed, w, h, A(5, GLint), f, ty, px);
     if (gl_dbg()) gl_dbg_check("glTexImage2D", t, level, fixed, w, h, f, ty);
+    if (!px && !unpack_bound()) zero_tex(t, level, 1);   // no data: cleared with DM_GL_ZERO_TEX (above)
     if (plain) unpack_restore(&u);
     free(conv); return 0; }
 static uint64_t p_glTexSubImage2D(void *v) { args_t *x = v; REAL(void, glTexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
@@ -315,6 +342,13 @@ GLW_STACK(glTexImage2D, void, GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsizei
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTexImage2D, &x); }
 GLW_STACK(glTexSubImage2D, void, GLenum a0, GLint a1, GLint a2, GLint a3, GLsizei a4, GLsizei a5, GLenum a6, GLenum a7, const void *a8) {
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTexSubImage2D, &x); }
+// OpenGL 4.5's direct-state upload, which OpenGL ES does not have: bind, upload, bind back. Pizzeria Simulator's cOGLScreenSurface::BlitFrom calls it (a null pointer before)
+static uint64_t p_glTextureSubImage2D(void *v) { args_t *x = v; REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindTexture, GLenum, GLuint);
+    GLint t0 = 0; r_glGetIntegerv(GL_TEXTURE_BINDING_2D, &t0); r_glBindTexture(GL_TEXTURE_2D, A(0, GLuint));
+    args_t y = {{GL_TEXTURE_2D, x->a[1], x->a[2], x->a[3], x->a[4], x->a[5], x->a[6], x->a[7], x->a[8]}}; p_glTexSubImage2D(&y);
+    r_glBindTexture(GL_TEXTURE_2D, (GLuint)t0); return 0; }
+GLW_STACK(glTextureSubImage2D, void, GLuint a0, GLint a1, GLint a2, GLint a3, GLsizei a4, GLsizei a5, GLenum a6, GLenum a7, const void *a8) {
+    args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTextureSubImage2D, &x); }
 GLW_STACK(glTexImage3D, void, GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLenum a7, GLenum a8, const void *a9) {
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, (uint64_t)a6, a7, a8, (uint64_t)a9}}; gl_big(p_glTexImage3D, &x); }
 GLW_STACK(glTexSubImage3D, void, GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLenum a9, const void *a10) {
@@ -630,6 +664,52 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented (%dx%d)", (unsigned long long)G.frames, G.w, G.h);
     dm_guest_frame_tick();
     return EGL_TRUE;
+}
+// A GL texture shown through an NVN window (dm_gl_present_texture, called by hle_nvn.c nvnQueuePresentTexture). Freddy Fazbear's Pizzeria Simulator and Ultimate Custom
+// Night (Clickteam Fusion, SDK 10) make a desktop GL context with no surface (eglMakeCurrent with EGL_NO_SURFACE), draw each frame into an FBO texture, glFinish, give the
+// texture's GL name to NVN (nvnTextureBuilderSetGLTextureName), copy it into an NVN window texture (CopyTextureToTexture, MIRROR_Y) and present that. The host's NVN is
+// Vulkan and cannot read a GL texture, so the copy is kept here instead: the texture's region goes into a frame slot (as eglSwapBuffers does with the pbuffer) and that slot
+// is shown. Flipped as the copy says (NVN_COPY_FLAGS_MIRROR_Y): Pizzeria Simulator asks for it, and without it its title stood on its head. DM_GL_NVN_FLIP=0 / 1 forces it.
+typedef struct { uint32_t name; int sx, sy, sw, sh, dx, dy, dw, dh, ww, wh, mirror; } glpres_t;
+static uint64_t p_present_tex(void *v) {
+    const glpres_t *a = v;
+    REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(GLboolean, glIsEnabled, GLenum); REAL(void, glDisable, GLenum); REAL(void, glEnable, GLenum);
+    REAL(void, glBlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum); REAL(void, glFinish, void);
+    REAL(void, glGenFramebuffers, GLsizei, GLuint *); REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
+    REAL(void, glClearColor, float, float, float, float); REAL(void, glClear, GLbitfield); REAL(void, glGetFloatv, GLenum, float *); REAL(void, glColorMask, GLboolean, GLboolean, GLboolean, GLboolean);
+    REAL(void, glGetBooleanv, GLenum, GLboolean *);
+    static GLuint rfbo; if (!rfbo) r_glGenFramebuffers(1, &rfbo);
+    G.w = a->ww; G.h = a->wh;
+    slot_t *s = &G.slot[G.cur];
+    if (s->ticket) mtl_present_wait(s->ticket);
+    if (!s->vk && !slot_make(s)) { dm_guest_frame_tick(); return 0; }
+    if (G.w > s->w || G.h > s->h) RED1("NVN window %dx%d is larger than the frame buffers (%dx%d): the frame is cut off", G.w, G.h, s->w, s->h);
+    static int flip = -2; if (flip == -2) { const char *e = getenv("DM_GL_NVN_FLIP"); flip = e ? atoi(e) != 0 : -1; }
+    int fl = flip >= 0 ? flip : a->mirror;
+    GLint rf = 0, df = 0; r_glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rf); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
+    GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD), cm[4]; float cc[4];
+    r_glGetBooleanv(0x0C23, cm); r_glGetFloatv(0x0C22, cc);   // COLOR_WRITEMASK, COLOR_CLEAR_VALUE
+    if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo);
+    if (a->dx > 0 || a->dy > 0 || a->dw < a->ww || a->dh < a->wh) { r_glColorMask(1, 1, 1, 1); r_glClearColor(0, 0, 0, 1); r_glClear(GL_COLOR_BUFFER_BIT); }   // the bars around a smaller picture
+    r_glBindFramebuffer(GL_READ_FRAMEBUFFER, rfbo); r_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a->name, 0);
+    int y0 = a->wh - (a->dy + a->dh), y1 = y0 + a->dh;   // NVN's window origin is the lower left; the slot's row 0 is the screen's top
+    r_glBlitFramebuffer(a->sx, a->sy, a->sx + a->sw, a->sy + a->sh, a->dx, fl ? y1 : y0, a->dx + a->dw, fl ? y0 : y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    r_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    r_glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rf); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)df);
+    r_glColorMask(cm[0], cm[1], cm[2], cm[3]); r_glClearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
+    r_glFinish();
+    int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
+    const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};
+    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
+    G.cur = (G.cur + 1) % 3;
+    if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented from GL texture %u through the NVN window (%dx%d, %s)", (unsigned long long)G.frames, a->name, G.w, G.h, fl ? "flipped" : "not flipped");
+    dm_guest_frame_tick();
+    return 0;
+}
+void dm_gl_present_texture(uint32_t name, const int src[4], const int dst[4], int ww, int wh, int mirror) {
+    glpres_t a = {name, src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3], ww, wh, mirror}; gl_big(p_present_tex, &a);
 }
 // GL names: a wrapper here, else the device driver's function behind a big-stack stub; EGL names: this layer's (the host's import table); anything else null
 static void *hle_lookup(const char *name) {   // the host's import table (hle.c resolve_import), by name
