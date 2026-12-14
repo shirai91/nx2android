@@ -1,6 +1,14 @@
-# Unicorn Overlord, Asian release, on Android: a first, untested port (the iOS / Mac profile beside it, unchanged). Vanillaware's textures are BC7.
-status	experimental
-tested	v262144 Lenovo Legion Y700 TB320FC (Snapdragon 8+ Gen 1, Adreno 730, Vulkan 1.1, Android 15)
+# Unicorn Overlord (Asian release) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Vanillaware's engine, SDK 16.2.4, textures BC7.
+# Initial profile tuning on Lenovo Legion Y700 TB320FC (Snapdragon 8+ Gen 1, Adreno 730, Android 15); updated below after full baseline run.
+# Tested 2026-12-13/14 on Xiaomi Redmi K60 (23013PC75G, Snapdragon 8+ Gen 1, Adreno 730, Qualcomm Vulkan 1.1.128 driver 512.615.95, Android 15) on 84ada82, update 1.05 (v262144),
+# Simplified Chinese (-l zh-Hans, renders natively from Unicorn_CN.CPK without Switch shared fonts):
+# - Prologue + battle (docked 1080p): ~13 min (796 s), 25,758+ frames, 150,000 audio callbacks (0 underruns), logos, title, opening story, prologue battle map, full combat
+#   encounter through WIN settlement and return to map; 60 fps in menus/opening, ~22-40 fps in heavy battle map scenes (up to 6,796 draws/frame, GPU p50 up to 34.26 ms).
+# - Post-prologue Stage 1 manual save + cold restart + reload (handheld 720p, default docked=0): 40-60 fps across both sessions (save session: 15,900+ frames, 72,000 audio
+#   callbacks 0 underruns, up to 2,529 draws/frame, GPU p50 <= 16.47 ms, manual save to empty slot 02 committed as save commit #2/#3; force-stop + cold restart reload session:
+#   11,100+ frames, 48,000 audio callbacks 0 underruns, GPU p50 <= 14.91 ms, Load Game -> slot 02 reloaded back into Stage 1 cleanly; only expected non-zero-copy pool RED line).
+status	playable
+tested	v262144 Xiaomi Redmi K60 (23013PC75G, Snapdragon 8+ Gen 1, Adreno 730, Vulkan 1.1, Android 15)
 package	org.nx2a.unicornoverlordasia
 orientation	landscape
 requires	bcn
@@ -20,3 +28,5 @@ env	DM_VK_PASS_SPLIT=512
 env	DM_PIN_REPLAY=prime
 # under one layout only the sets that changed are bound again: the battle map's replay 9.6 to 8.5-8.9 ms a frame
 env	DM_VK_SETSPLIT=1
+readme_image	docs/images/unicorn-overlord-asia.jpg
+readme_tag	v0.5.1
