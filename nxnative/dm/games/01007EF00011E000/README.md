@@ -22,7 +22,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `DM_VK_X_CUTANY=1` | 1 = command buffers may be cut before any pass (not only passes with a new depth image) |
 | `DM_VK_CB_DRAWS=128` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_VK_WINDOW_GAME_RATE=1` | 1 = the display rate vote follows the game's rate |
-| `DM_VK_BC_DRAW=1` | BC texture stand-in mode for drivers without BC: 0 = off |
+| `DM_VK_BC_DRAW=1` | a BC texture the game draws blocks into through an uncompressed view (one texel a block, as a GPU encoder writes) gets a stand-in image in that view's format, … |
 | `DM_GPU_TURBO=need` | "auto" or 1: ask the GPU for its high clocks while the game is GPU-bound; "need": only while the game is held below its target; unset or 0 = no |
 | `DM_VK_OCCLUSION=0` | count NVN samples-passed (occlusion) reports with Vulkan occlusion queries, so a game's own occlusion culling culls again: the replay wrote a constant that … |
 
