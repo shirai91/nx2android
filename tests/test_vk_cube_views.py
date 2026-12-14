@@ -89,6 +89,19 @@ enum { FB_MAX = 32 };
 typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
 static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3], g_coll_st = -1, g_fb_redirect;
 static int fb_copy_on(void) { return 0; }
+// DM_VK_CUBE_FROM_2D's cube copy: no submission is open here, so the copy is made but never filled or read
+uint64_t g_up_gen, g_tex_frame;
+static int vk_sub_open(void) { return 0; }
+static int mem_any(const uint8_t *p, uint64_t n) { (void)p; (void)n; return 0; }
+static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) { (void)im; (void)t; (void)f; (void)track_writes; (void)since; }
+static VkCommandBuffer vk_upload_cmd(void) { return VK_NULL_HANDLE; }
+vkimg_t *vk_img_twin(const vkimg_t *im) { (void)im; return NULL; }
+void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im) { (void)cb; (void)im; }
+static void vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m,
+                                 uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
+    (void)cb; (void)s; (void)d; (void)f; (void)nm; (void)m; (void)nb; (void)b; (void)ni; (void)i; }
+static void vkCmdCopyImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy *r) {
+    (void)cb; (void)s; (void)sl; (void)d; (void)dl; (void)n; (void)r; }
 '''
         code += between(tex, 'static VkImageAspectFlags aspect_of(', '// ---------------- images')
         code += between(tex, 'static unsigned layers_of(', '// storage key:')
