@@ -248,18 +248,42 @@ static void prewarm_start(void) {
 // at its title scene, with no log line to say which pipeline or which thread; and a pipeline that crashes is never recorded for the prewarm, so every run met it again.
 // A slot per thread in a build: the crash dump prints each (the crashing thread's marked), with the shaders and the state that pick the driver's compile
 enum { NBUILD = 16 };
-static struct { _Atomic int tid; volatile int phase; char what[400]; } g_build[NBUILD];   // phase 0: claimed, 1: making shader modules, 2: in the driver's pipeline compile
+static struct { _Atomic int tid; volatile int phase; volatile uint64_t ckey; char what[400]; } g_build[NBUILD];   // phase 0: claimed, 1: making shader modules, 2: in the driver's pipeline compile; ckey: the compute shader of a compute pipeline
 static int build_begin(void) {   // the slot, or -1 when all are taken (nothing noted)
-    int me = gettid(); for (int i = 0; i < NBUILD; i++) { int z = 0; if (atomic_compare_exchange_strong(&g_build[i].tid, &z, me)) { g_build[i].phase = 0; return i; } }
+    int me = gettid(); for (int i = 0; i < NBUILD; i++) { int z = 0; if (atomic_compare_exchange_strong(&g_build[i].tid, &z, me)) { g_build[i].phase = 0; g_build[i].ckey = 0; return i; } }
     return -1;
 }
+// ---- compute shaders whose pipeline compile crashed the driver (DM_ROOT/vk_compute_crashed.txt, a line "driver version, shader key" each). The crash in issue #64 is in
+// the compile of one compute shader of Wonder's bundle (b940aa86d8939c47, agl_technique_pfx: a 16x16x1 group with shared memory), which compute_warm builds a few seconds
+// after the first frame whether the game uses it or not: every run ended there. The crash handler writes the line (build_dump, only for the thread that crashed in the
+// driver's compile, so an app that is killed during a build lists nothing); from the next start that shader's pipeline is not made ahead, and a dispatch that needs it is
+// left out with a [RED] line. A line counts only for the driver version that wrote it, so a driver update tries again. DM_VK_COMPUTE_CRASH_SKIP=0 reads none
+enum { NCSKIP = 64 };
+static char g_cskip_path[1024]; static uint64_t g_cskip[NCSKIP]; static int g_ncskip;
+static void cskip_load(void) {   // once, before compute_warm starts
+    const char *root = getenv("DM_ROOT"), *e = getenv("DM_VK_COMPUTE_CRASH_SKIP"); if (!root) return;
+    snprintf(g_cskip_path, sizeof g_cskip_path, "%s/vk_compute_crashed.txt", root);
+    if (e && !atoi(e)) return;
+    FILE *f = fopen(g_cskip_path, "r"); if (!f) return;
+    unsigned drv; unsigned long long key;
+    while (fscanf(f, "%x %llx", &drv, &key) == 2) {
+        int have = drv != V.props.driverVersion; for (int i = 0; i < g_ncskip; i++) have |= g_cskip[i] == key;
+        if (!have && g_ncskip < NCSKIP) g_cskip[g_ncskip++] = key;
+    }
+    fclose(f);
+    for (int i = 0; i < g_ncskip; i++) VKLOG("[RED] compute shader %016llx: its pipeline compile crashed this driver (version 0x%x) in an earlier run: not made ahead, and its dispatches are left out (%s)", (unsigned long long)g_cskip[i], V.props.driverVersion, g_cskip_path);
+}
+static int cskip_has(uint64_t key) { for (int i = 0; i < g_ncskip; i++) if (g_cskip[i] == key) return 1; return 0; }
 static void build_end(int i) { if (i >= 0) { g_build[i].phase = 0; atomic_store(&g_build[i].tid, 0); } }
 static void build_dump(void) {   // (the crash handler: no locks, no allocation)
     int me = gettid(), n = 0;
     for (int i = 0; i < NBUILD; i++) { int t = atomic_load(&g_build[i].tid); if (!t || !g_build[i].phase) continue; n++;
         char nm[64]; crash_thread_name((unsigned)t, nm, sizeof nm);
         fprintf(stderr, "[dm] [vk] %s thread %#x '%s' was %s: %s\n", t == me ? "this (the crashing)" : "another", (unsigned)t, nm,
-                g_build[i].phase == 1 ? "making its shader modules" : "in the driver's pipeline compile", g_build[i].what); }
+                g_build[i].phase == 1 ? "making its shader modules" : "in the driver's pipeline compile", g_build[i].what);
+        if (t == me && g_build[i].phase == 2 && g_build[i].ckey && g_cskip_path[0]) {   // (cskip_load reads it at the next start)
+            char ln[64]; int k = snprintf(ln, sizeof ln, "%x %016llx\n", V.props.driverVersion, (unsigned long long)g_build[i].ckey);
+            int fd = open(g_cskip_path, O_WRONLY | O_CREAT | O_APPEND, 0644); if (fd >= 0) { if (write(fd, ln, (size_t)k) == k) fprintf(stderr, "[dm] [vk] noted in %s: this compute pipeline is not made again on this driver version\n", g_cskip_path); close(fd); } } }
     if (!n) fprintf(stderr, "[dm] [vk] no pipeline was being built\n");
 }
 static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[3]) {
