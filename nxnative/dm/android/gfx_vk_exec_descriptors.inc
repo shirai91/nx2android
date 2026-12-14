@@ -171,27 +171,32 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
     if (tid && g_var_now != 3 && vk_tex_by_id(tid, &v, &t) && t) {
         // DM_VK_CUBE_FALLBACK_LAST=1 (profile): a cube binding resolved to a non-cube texture. One Piece Pirate Warriors 4 samples its ambient
         // cube at LOD 6 by the surface normal; for a few seconds its materials hand an 8x8 all-zero 2D placeholder there and shadowed ground went black.
-        // The candidate binds the last cube that binding of that pixel shader resolved to
-        if (b->dim == 3 && !storage) {
-            static struct { uint64_t key; int binding; tex_t t; view_t v; int has_v; } lc[32]; static int nlc, fb_on = -1;
-            if (fb_on < 0) { const char *e = getenv("DM_VK_CUBE_FALLBACK_LAST"); fb_on = e && *e == '1'; }
+        // The candidate binds the last cube that binding of that pixel shader resolved to. With the switch off (every other game) none of this runs
+        static int fb_on = -1;
+        if (fb_on < 0) { const char *e = getenv("DM_VK_CUBE_FALLBACK_LAST"); fb_on = e && *e == '1'; }
+        tex_t fb_t; view_t fb_v;   // the texture this binding resolved to, kept while the last cube is looked up (vk_tex_by_id answers in one per-thread record)
+        if (fb_on && b->dim == 3 && !storage) {
+            // per (shader, binding): the last cube's texture ID and its serial, not a copy of its record: the game may have finalized that texture or freed
+            // its pool since, so it is looked up again at use and taken only while still registered with the same serial. The table holds 32 pairs and an
+            // entry is never freed (its pair is overwritten by the next cube that pair resolves to); once full, a new pair gets no fallback and keeps its placeholder
+            static struct { uint64_t key, serial; int binding, tid; } lc[32]; static int nlc;
             uint64_t key = S.sh[st] ? S.sh[st]->key : 0; int slot = -1;
             for (int i = 0; i < nlc; i++) if (lc[i].key == key && lc[i].binding == b->binding) { slot = i; break; }
             int is_cube = t->d.target == 8 || t->d.target == 9 || (t->d.target == 4 && t->d.depth >= 6);
             if (is_cube) {
                 if (slot < 0 && nlc < 32) slot = nlc++;
-                if (slot >= 0) { lc[slot].key = key; lc[slot].binding = b->binding; lc[slot].t = *t; lc[slot].has_v = v != NULL; if (v) lc[slot].v = *v; }
-            } else {
+                if (slot >= 0) { lc[slot].key = key; lc[slot].binding = b->binding; lc[slot].tid = tid; lc[slot].serial = t->serial; }
+            } else if (slot >= 0) {
+                fb_t = *t; int fb_has_v = v != NULL; if (v) fb_v = *v;
+                const view_t *cv = NULL; const tex_t *ct = NULL;
+                int live = vk_tex_by_id(lc[slot].tid, &cv, &ct) && ct && ct->serial == lc[slot].serial;
                 static int ncr;
-                if (ncr++ < 30) {
-                    VKLOG("cube read of non-cube: stage %d vs %016llx ps %016llx binding %d reg %d handle %#llx id %d: %ux%u fmt %#x target %d serial %llu view %d(target %d) pool %#llx off %#llx; last cube %s%s",
-                          st, S.sh[0] ? (unsigned long long)S.sh[0]->key : 0ull, S.sh[1] ? (unsigned long long)S.sh[1]->key : 0ull, (int)b->binding, (int)b->reg, (unsigned long long)h, tid,
-                          t->d.width, t->d.height, t->d.format, t->d.target, (unsigned long long)t->serial, v != NULL, v ? (int)v->target : -1,
-                          (unsigned long long)(uintptr_t)t->pool, (unsigned long long)t->off, slot >= 0 ? "known" : "none", fb_on && slot >= 0 ? ", bound instead" : "");
-                    if (slot >= 0) VKLOG("  last cube: %ux%u fmt %#x target %d levels %u serial %llu pool %#llx off %#llx", lc[slot].t.d.width, lc[slot].t.d.height, lc[slot].t.d.format,
-                                         lc[slot].t.d.target, lc[slot].t.d.levels, (unsigned long long)lc[slot].t.serial, (unsigned long long)(uintptr_t)lc[slot].t.pool, (unsigned long long)lc[slot].t.off);
-                }
-                if (fb_on && slot >= 0) { t = &lc[slot].t; v = lc[slot].has_v ? &lc[slot].v : NULL; }
+                if (ncr++ < 30)
+                    VKLOG("cube read of non-cube: stage %d vs %016llx ps %016llx binding %d id %d: %ux%u fmt %#x target %d; last cube id %d serial %llu %s",
+                          st, S.sh[0] ? (unsigned long long)S.sh[0]->key : 0ull, S.sh[1] ? (unsigned long long)S.sh[1]->key : 0ull, (int)b->binding, tid,
+                          fb_t.d.width, fb_t.d.height, fb_t.d.format, fb_t.d.target, lc[slot].tid, (unsigned long long)lc[slot].serial, live ? "bound instead" : "gone: placeholder kept");
+                if (live) { t = ct; v = cv; }
+                else { t = &fb_t; v = fb_has_v ? &fb_v : NULL; }
             }
         }
         // a storage image the shader declares as integers over a float or unorm texture of the same texel size: a view of the same image in that class, so the shader
