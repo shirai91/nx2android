@@ -1,0 +1,16 @@
+# ONE PIECE: PIRATE WARRIORS 4, update 1.8.7 (v1179648), tested on an AYN Odin 2 with Turnip KIMCHI v26.0.0_R8: plays at a fixed 30 fps.
+# Shader facts: shader_facts_manual.tsv marks three shaders' texture buffers (the log had [RED] lines for each).
+# KIDSTaskScheduler (3 threads, priority 44) waits for jobs with about 20k yields a second; the yield back-off defaults were kept, at 4-11% of a core each
+status	experimental
+tested	v1179648 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
+package	org.nx2a.onepiecepw4
+orientation	landscape
+# The street fights' shadowed ground reads an 8x8 RGBA8 2D texture through a cube sampler; a cube view of it was refused and the ground went black
+env	DM_VK_CUBE_FROM_2D=1
+# For a few seconds the materials' ambient cube (sampled at LOD 6 by the normal) is an 8x8 all-zero 2D placeholder: bind the last cube that binding read instead
+env	DM_VK_CUBE_FALLBACK_LAST=1
+# Locked 30 fps: the heavy fights ran 35-45 fps unsteady; fixed 30 is steady and saves battery. The lock itself is game.tsv fps_ceiling 30: this preset's
+# DM_FPS_TARGET acts only through a frame-step patch or frame-limit rows, which this build has neither of
+pacing	fixed30
+readme_image	docs/images/one-piece-pirate-warriors-4.jpg
+readme_tag	v0.5.0

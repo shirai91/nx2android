@@ -449,6 +449,7 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
 static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+    if (im->cube2d) { vkimg_t *d = im->cube2d; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
     if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
@@ -827,6 +828,41 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
                   uint32_t wide = want == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : (im->layers - first) / 6 * 6;
                   static int n; if (n++ < 8) VKLOG("cube view widened to whole faces: image %ux%ux%u layers %u, range %u+%u -> %u+%u type %d (DM_VK_CUBE_WIDEN)", im->w, im->h, im->d, im->layers, ly0, nly, first, wide, want);
                   ly0 = first; nly = wide; } }
+            // One Piece: Pirate Warriors 4 binds an 8x8 RGBA8 2D texture (one layer, not cube-compatible) where its scene shaders declare a cube. Refused below, the
+            // sampler read the dummy's zero and patches of the street fights' shadowed ground went pure black (Odin 2, 2026-12-13). DM_VK_CUBE_FROM_2D (start-up,
+            // default 0, set by the game profiles where it was seen) reads such a square one-layer image through a cube-compatible copy with its layer in all six
+            // faces, filled by the upload command buffer (before the submission's draws) once a submission it is read in. A GPU-written image is seen one submission late
+            { static int c2d = -1; if (c2d < 0) { const char *e = getenv("DM_VK_CUBE_FROM_2D"); c2d = e && atoi(e) != 0; }
+              if (c2d && want == VK_IMAGE_VIEW_TYPE_CUBE && !(im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) && im->layers == 1 && im->d == 1 && im->w == im->h &&
+                  im->samples <= 1 && im->vtype == VK_IMAGE_VIEW_TYPE_2D && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->levels <= 16) {
+                  if (!im->cube2d && !im->cube2d_tried) {
+                      im->cube2d_tried = 1;
+                      vkimg_t s = *im; s.layers = 6; s.cflags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+                      im->cube2d = vk_img_twin(&s);
+                      static int n; if (n++ < 8) VKLOG("2D image %ux%u, %u levels (nvn format %#x) read as a cube: %s", im->w, im->h, im->levels, im->nvn_format,
+                                                       im->cube2d ? "read through a cube copy of its layer (DM_VK_CUBE_FROM_2D)" : "the copy could not be made: refused");
+                  }
+                  // an IMAGE-flagged source no GPU pass wrote gets no content otherwise (cpu_content_tex leaves IMAGE out): upload its storage once it is non-zero
+                  if (!im->gpu_w && !im->packaged && t->mem && t->L.size && mem_any(t->mem, t->L.size) > 0 && vk_sub_open()) {
+                      const vkfmt_t *sf = vk_fmt(t->d.format); if (sf) { im->packaged = 1; im->pkg_used = g_tex_frame; pkg_upload(im, t, sf, 1, NULL); } }
+                  vkimg_t *c = im->cube2d;
+                  if (c && vk_sub_open()) {
+                      extern uint64_t g_up_gen; VkCommandBuffer cb = vk_upload_cmd();
+                      if (c->cube2d_up != g_up_gen) {
+                          c->cube2d_up = g_up_gen; vk_tex_prepare(cb, c);
+                          if (im->layout == VK_IMAGE_LAYOUT_GENERAL) {
+                              VkMemoryBarrier b0 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT};
+                              vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b0, 0, NULL, 0, NULL);
+                              VkImageCopy r[6 * 16]; uint32_t n = 0;
+                              for (uint32_t l = 0; l < im->levels; l++) for (uint32_t fc = 0; fc < 6; fc++) {
+                                  uint32_t w = im->w >> l ? im->w >> l : 1;
+                                  r[n++] = (VkImageCopy){{im->aspect, l, 0, 1}, {0, 0, 0}, {im->aspect, l, fc, 1}, {0, 0, 0}, {w, w, 1}}; }
+                              vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, c->img, VK_IMAGE_LAYOUT_GENERAL, n, r);
+                              VkMemoryBarrier b1 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+                              vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b1, 0, NULL, 0, NULL);
+                          } } }
+                  if (c && c->layout == VK_IMAGE_LAYOUT_GENERAL) { im = c; if (img_out) *img_out = im; ly0 = 0; nly = 6; lv0 = lv0 < c->levels ? lv0 : c->levels - 1; if (lv0 + nlv > c->levels) nlv = c->levels - lv0; }
+              } }
             if (!(im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) || nly < 6 || (want == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY && nly % 6)) {
                 VKRED_ONCE(106, "cube view refused: image %ux%ux%u layers %u cflags %#x, levels %u+%u range %u+%u type %d; texture nvn target %d format %#x %ux%ux%u", im->w, im->h, im->d, im->layers, im->cflags, lv0, nlv, ly0, nly, want,
                            t->d.target, (unsigned)t->d.format, t->d.width, t->d.height, t->d.depth);

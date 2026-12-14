@@ -156,6 +156,9 @@ struct vkimg {
     uint64_t fb_wgen;                 // the pass (g_cmd_gen) that last wrote it as an attachment (a draw or a clear)
     int fb_on;                        // while that draw's sets are made: its views are the twin's (vk_tex_view_as)
     int fb_no_twin;                   // making its twin failed: sampled in place from then on, not an image and memory tried again at every such draw
+    vkimg_t *cube2d;                  // a one-layer square 2D image a shader reads as a cube (DM_VK_CUBE_FROM_2D): a cube-compatible copy, its one layer in all six faces (vk_tex_view_as)
+    uint64_t cube2d_up;               // on that copy: the upload command buffer (g_up_gen) that last filled it
+    int cube2d_tried;                 // making that copy was tried (one attempt)
 };
 vkimg_t *vk_img_twin(const vkimg_t *im);                         // a new image made as im was (format list, usage, size), not filled; NULL on failure
 vkimg_t *vk_tex(const tex_t *t);                                 // the image of a texture object (created, uploaded or refreshed as needed)
