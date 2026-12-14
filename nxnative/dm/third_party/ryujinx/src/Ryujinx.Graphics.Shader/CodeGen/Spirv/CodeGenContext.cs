@@ -34,6 +34,9 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         public Dictionary<int, Instruction> LocalMemories { get; } = new();
         public Dictionary<int, Instruction> SharedMemories { get; } = new();
 
+        // nxnative: the shader does atomics on shared memory; its plain 32-bit shared loads and stores are then emitted as atomic ones (Instructions.cs GenerateLoadOrStore)
+        public bool SharedAtomics { get; set; }
+
         public Dictionary<SetBindingPair, SamplerType> SamplersTypes { get; } = new();
         public Dictionary<SetBindingPair, SamplerDeclaration> Samplers { get; } = new();
         public Dictionary<SetBindingPair, ImageDeclaration> Images { get; } = new();

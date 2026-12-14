@@ -7,10 +7,17 @@ CUTS = {
   'ab06020960edd8285b7ff5fad2e3224b': [
     (0x32755bc, '56704097', '1f2003d5', 'GCreateMalloc: bl 0x291714 (FMallocBinned3 constructor, 37 GB of address space) → nop; the host allocator\'s vtable is put in at the gate after it (hle_uemalloc.c)'),
   ],
+  # The Asian 1.2.0 main has the same constructor call and x19 handoff as the JP/WW 1.2.0 build.
+  '2af81ff85004a975d22f43414e582aac': [
+    (0x32758dc, '8e6f4097', '1f2003d5', 'GCreateMalloc: replace the FMallocBinned3 constructor call with a nop before the host allocator gate'),
+  ],
 }
 OBS = {
   # DRAGON QUEST VII Reimagined 1.1.0 main: right after the cut FMallocBinned3 constructor call (CUTS above), x19 = the new allocator object; the host writes its vtable there (hle_uemalloc.c)
   'ab06020960edd8285b7ff5fad2e3224b': [
     (0x32755c4, 21, 'aa1303e0', 'GCreateMalloc: the allocator object is in x19, before it is used: the host puts its vtable in; orig mov x0, x19'),
+  ],
+  '2af81ff85004a975d22f43414e582aac': [
+    (0x32758e4, 21, 'aa1303e0', 'GCreateMalloc: install the host allocator in the object held in x19'),
   ],
 }

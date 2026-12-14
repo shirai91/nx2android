@@ -1,0 +1,11 @@
+# Nonogram Minimal on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity, NVN, SDK 13, update 1.0.1. Unity 2020.3.1f1: its Shader layout was not known to the shader split (core fix 5c8354d0a); otherwise porter's provisional profile as generated
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.nonogramminimal
+orientation	landscape
+readme_image	docs/images/nonogram-minimal.jpg
+readme_tag	v0.5.1

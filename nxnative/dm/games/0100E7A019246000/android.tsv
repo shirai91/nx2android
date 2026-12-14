@@ -1,0 +1,20 @@
+# Library of Ruina on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2021.3.19f1 IL2CPP on SDK 15.3.2, update 1.03 (v262144); 16,754 shaders from Data/ and the Addressables bundles, all translated.
+# On the Y700 (2026-12-10, system Qualcomm driver), driven with DM_CTL: the boot, the auto-save notice, the 108 s opening movie (H.264 1080p + AAC through
+# movie::Decoder), the title menu, New Game and Continue, the prologue story, the Invitation hub, a book sent as an invitation, the guests' story, the battle
+# preparation and the first reception battle (dice, combat pages, clash tutorial) at 60 fps (0 dropped frames on screen), 19 minutes in one run with no crash and no
+# red log line. No black or flashing area: the black screens are the story's dark scene openings and the tutorial's dim overlay, as designed.
+# Three fixes (patches.py, game.tsv):
+# - the title menu never came after the opening movie: a start-up order race in EntryScene (GoToTitle_Controller read the option data that OnPlayEnd stores only after
+#   Unity's splash screen ends; it came 0.5 s too early, threw, and the stage scene with the UI sound manager was never loaded, so GameOpeningController waited
+#   for good on the movie's last picture). A cut lets OnPlayEnd run in EntryScene's first Update. Found with DM_PROBE on the IL2CPP methods (global-metadata v29).
+#   Not the cause, ruled out first: the movie decoder's tail and end-of-stream handling (every packet comes back; the native loop point fires at 129.5 s).
+# - an abort at about 10 s in about half of the launches (nn::diag, sdk+0x12ff04): thread-pool workers' 8 MB stacks found no gap in the 256 MB stack region; 2 GB now.
+# - a crash after 4.5 min of story (null read at main+0x3c4b70): the 4.38 GB alias region was full of Unity's reserved address regions; 8 GB more now
+#   (4.37 GB reserved after 19 min, so the margin lasts for hours).
+status	playable
+tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.libraryofruina
+orientation	landscape
+readme_image	docs/images/library-of-ruina.jpg
+readme_tag	v0.5.1

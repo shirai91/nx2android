@@ -1,0 +1,11 @@
+# Nono Adventure on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity, NVN, SDK 14, base game 1.0. Unity 2021.3.3f1: its Shader layout was not known to the shader split (core fix 0b89d10a9); a 16 GB alias region, else AllocateAddressRegion is refused (0x1803) and the game crashes at start
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.nonoadventure
+orientation	landscape
+readme_image	docs/images/nono-adventure.jpg
+readme_tag	v0.5.1

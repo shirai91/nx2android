@@ -1,0 +1,12 @@
+# Webbed on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# GameMaker's runner over OpenGL ES (the device's own GL driver, gl_android.c), audio through AudioOut, SDK 12.3.3, base game 1.0.0 (v0).
+# Tested 2026-11-30 on a POCO F8 Pro (2510DPC44G, Snapdragon 8 Elite SM8750, Adreno 830, Android 17, Qualcomm driver 0800.75.1): the title, the save slots, the menus and
+# more than 30 minutes of play (swinging, building webs, the first areas) by touch, docked and handheld, switching between them during play. 60 fps, no audio underrun,
+# no red log line.
+# What it needed from the core: AudioOut's named OpenAudioOut without an event, and a release event the game destroys at once (hle_audio.c); nv::DumpGraphicsMemoryInfo
+# and GetGraphicsMemoryInfo for GameMaker's boot memory report (hle_nv.c); GL frame buffers that outlive the window surface's resize on an operation mode change (gl_android.c).
+status	playable
+tested	v0 POCO F8 Pro 2510DPC44G (Snapdragon 8 Elite, Adreno 830, Android 17)
+orientation	landscape
+readme_image	docs/images/webbed.jpg
+readme_tag	v0.5.0

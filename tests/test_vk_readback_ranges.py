@@ -22,7 +22,10 @@ class ReadbackRanges(unittest.TestCase):
         start = core.index('static void sub_gpu_wrote(uint64_t a, uint64_t n) {')
         ranges = csrc.function(core, 'static void sub_gpu_wrote(uint64_t a, uint64_t n) {')
         start = exec_src.index('static VkDescriptorSet stage_set(')
-        gate = exec_src[exec_src.index('\n', start):exec_src.index('    int memo =', start)]
+        memo_at = exec_src.index('    int memo =', start)
+        gate_end = exec_src.index('    }\n', start) + len('    }\n')
+        self.assertLess(gate_end, memo_at)
+        gate = exec_src[exec_src.index('\n', start):gate_end]
         # The gate must execute before descriptor memo/cache returns.
         self.assertIn('vk_readback_ranges()', gate)
         for marker in ['vk_gpu_wrote((uint64_t)(uintptr_t)t->mem, len); vk_readback_unknown();',

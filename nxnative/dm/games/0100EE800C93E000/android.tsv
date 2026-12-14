@@ -1,0 +1,22 @@
+# BLAZBLUE CENTRALFICTION Special Edition on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Arc System Works' own 2D fighting game engine over NVN, SDK 5.5.0, update 1.0.1 (v65536); 341 gzip-compressed shaders (339 distinct), all translated.
+# Core changes it needed (each a general rule, see the comments beside them):
+#  - shader split: whole-file gzip streams (RomFS gzip/shader/*.bnshgz) are read like raw files (shader_split.py gunzip);
+#  - friends: GetPlayHistoryRegistrationKey makes the key locally, as on the Switch, also with LAN play off (without it the game showed an error dialog at boot);
+#  - codec: nn::codec::HardwareOpusDecoder::Initialize / Finalize forced to the software OpusDecoder the object holds (the game's own SDK 5 HardwareOpusDecoder
+#    crashed in Finalize and in the decode); FinalizeHardwareOpusDecoder handles the same objects;
+#  - audio renderer: the SDK 5 command list layout (DeviceSink 0x138 bytes, s16 input indices at +0x124), decided only when one layout walks the list (no sound before).
+# Tested 2026-12-07 on the Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16), driven with DM_CTL: the boot logos and the opening movie,
+# the title, the main menu, Tutorial Mode (Lesson Beginner: voiced scenes and fights), Training Mode (Ragna against Jin: hits, Overdrive effects),
+# and a 30-minute random-input soak that began in Arcade Mode and went on mostly through its story scenes: one process to the end, no crash,
+# 1 frame dropped in 4 of the 30 sampled 5-second windows, memory footprint between 800 and 1007 MiB with no growth.
+# 60 fps (frame time p50 16.6 ms, 0 frames dropped in battle), movies by MediaCodec with 0 drops, sound without repeats, clicks or underruns (audren dump checked
+# with devtools/pcm_glitches.py), no red log line from the game. The game renders 1280x720 docked and handheld (its own choice).
+# Not tested: Story mode, V.S. Mode with two players, Network (online play).
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.blazbluecentralfiction
+orientation	landscape
+readme_name	BlazBlue Centralfiction Special Edition
+readme_image	docs/images/blazblue-centralfiction-special-edition.jpg
+readme_tag	v0.5.0

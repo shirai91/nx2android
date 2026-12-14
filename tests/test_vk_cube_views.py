@@ -85,6 +85,10 @@ static VkImageView vk_dummy_view(int dim, int arr, int ms, int storage, int is_i
     ++dummy_calls; dummy_dim=dim; dummy_arr=arr; dummy_ms=ms; dummy_storage=storage; dummy_int=is_int;
     return dummy;
 }
+enum { FB_MAX = 32 };
+typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
+static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3], g_coll_st = -1, g_fb_redirect;
+static int fb_copy_on(void) { return 0; }
 '''
         code += between(tex, 'static VkImageAspectFlags aspect_of(', '// ---------------- images')
         code += between(tex, 'static unsigned layers_of(', '// storage key:')

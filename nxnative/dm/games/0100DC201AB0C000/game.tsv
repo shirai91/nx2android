@@ -1,0 +1,36 @@
+# Nono Adventure (0100DC201AB0C000): Unity on NVN, SDK 14, update 1.0 (v0). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100DC201AB0C000
+program_id	0100DC201AB0C000
+
+# ---- App ----
+name	NONO ADVENTURE
+ipa	NonoAdventure.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0	main=bbfdd8b8fc63ccb1afedfba77d0c1834	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.resource
+zip_store	.assets:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as address regions (AllocateAddressRegion) and maps only part of each: AllocateAddressRegion +0x43f000 refused (0x1803), 3.33 GB reserved of the 4.38 GB alias region, then a crash at main+0x280cfc (Y700, 2026-12-09)
+# A 16 GB alias region, as Picross S4's; the heap region is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	NONO ADVENTURE shaders

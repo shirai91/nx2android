@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `0100B8E016F76000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v65536 Retroid Pocket 6 (Snapdragon 8 Gen 2, Adreno 740; Mesa Turnip v27.0.0-R2) |
 | App package | `org.nx2a.nierautomataasia` |
 

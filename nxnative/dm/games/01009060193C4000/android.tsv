@@ -1,0 +1,24 @@
+# Five Nights at Freddy's: Security Breach on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine 4 (deferred renderer), update v262144; the Ruin add-on's title screen shows. The EULA screen is accepted by the player.
+# On the Y700 (2026-12-09), handheld, driven with DM_CTL: title, the intro film, the first gameplay (inside Freddy, Exit Freddy, the walk in the Fazbear room),
+# the save, and Continue Game after a restart.
+# DM_MOVIE_EOS_EMPTY=1: the intro film's end-of-stream flag comes back on an empty output after its last picture (hle_movie.c). Unreal's Electra player drops a
+# flagged output unread and waits for every packet's picture: with the flag on the last picture the film never ended and the game stayed on its black last frame
+# (373 packets in, 372 pictures out). With the switch: 373 out, the game goes on to gameplay.
+# DM_VK_LRZ_TOUCH=0: no LRZ touches. With them the wall behind the neon Freddy sign went black for one frame in 3-5 of 90 frames while walking, and whole triangles
+# of Freddy's face and body in the Exit Freddy close-up (25 of 60 frames); without them 0 of 90 (4 runs), and the close-up kept few (most frames flagged there were camera cuts). No single bit
+# (2, 4, 8) was enough. A Fable review also proposed exact (no-contraction) math for the vertex position (pre-pass vs base pass, depth near-or-equal): tried in the
+# translator, it did not change the count (22 of 60), so it was not kept.
+# DM_VK_ASYNC_PIPE=0: new pipelines are built at once. Built in the background, a draw is left out until its pipeline is ready (about 10,900 such draws), and things
+# seen for the first time showed as dark one-frame triangles. Built at once: 0 left out; the cost is short stalls when new things first show (frames up to 85 ms).
+# With all three (final port): walking 0 of 90 frames black (2 runs); in the Exit Freddy close-up 1 of 60 frames still showed black patches on Freddy's body (open).
+# 30 fps: frame time p50 33 ms, p95 36-40 ms; GPU p50 about 24 ms a frame.
+status	playable
+tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafsb
+orientation	landscape
+env	DM_MOVIE_EOS_EMPTY=1
+env	DM_VK_LRZ_TOUCH=0
+env	DM_VK_ASYNC_PIPE=0
+readme_image	docs/images/five-nights-at-freddys-security-breach.jpg
+readme_tag	v0.5.1

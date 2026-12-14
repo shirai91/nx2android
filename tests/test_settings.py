@@ -11,10 +11,19 @@ sys.path.insert(0, str(REPO / 'tests'))
 import host_cc             # noqa: E402
 
 
+EXTRA_CORE_SOURCES = (
+    'third_party/ryujinx/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Operand.cs',
+)
+
+
 def core_sources():
     for p in sorted(DM.rglob('*')):
         rel = p.relative_to(DM).as_posix()
         if p.suffix in ('.c', '.h', '.inc', '.m') and not rel.startswith(('third_party/', 'games/')) and '/tests/' not in f'/{rel}' and p.is_file():
+            yield rel, p.read_text(encoding='utf-8', errors='replace')
+    for rel in EXTRA_CORE_SOURCES:
+        p = DM / rel
+        if p.is_file():
             yield rel, p.read_text(encoding='utf-8', errors='replace')
 
 

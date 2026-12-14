@@ -1,0 +1,5 @@
+# Hand-written translation facts, merged over the generated rows of shader_facts.tsv by dm/gfx/tools/shader_split.py: key <TAB> facts JSON (same format)
+# Piczle Colors: these shaders fetch with a 1D texel fetch whose type the machine code does not give, and the game binds a texture buffer there (the host's red line printed each row, 2026-12-09).
+70246c98ab83eb91	{"tex":{"3":"buffer"}}
+b9ed281c2082a52e	{"tex":{"0":"buffer","1":"buffer"}}
+f440a6920977cb84	{"tex":{"0":"buffer"}}

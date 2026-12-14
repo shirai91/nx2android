@@ -32,10 +32,17 @@
 #       game's own decoder in the Mac host), see pkz_entries, pgdat_members and pg_shader
 #   · Monolith archives (Xenoblade Chronicles 3: bf3.arh index + bf3.ard data): HCPS shader archives (a control section and a code area per stage, vertex / pixel per program) in the files and in
 #       their xbc1 streams (zstd / zlib), see arh_entries, ard_shaders and spch_shaders
+#   · LCD1 files (Lancarse's engine, Cardfight!! Vanguard Dear Days 2): 'LCD1', u32 length, one zlib stream; its materials (*.lcmtl.lgx) and shader packages (*.shader.lgx) hold whole
+#       GLSLC outputs (output version 0x1c.2, unlike the 0x1d.3 ones of its pack.*.obj files), which the game draws with; read in every game, but only a file whose zlib stream
+#       inflates to the length in its header (lcd1_inflate), so a file that merely starts with 'LCD1' goes on to the other readers
 #   · control sections loose in main, in no GLSLC output or BNSH file (Advance Wars 1+2: Re-Boot Camp's Bink 2 shaders): paired with their code areas by data records or adjacency, see raw_shaders
 #   · Octane zips (Digital Eclipse's Octane engine, Toy Story 3 Complete Edition): deflate members behind a leading end-of-central-directory record; the .tfx effects hold, after the D3D9
 #       bytecode of the PC build, each NVN stage as its code area immediately followed by its control section, see octane_members and octane_shaders; read only for a profile
 #       with shader_octane on (game.tsv), so no other game's split changes
+#   · Alchemy IGA archives (Crash Team Racing Nitro-Fueled: archives/*.pak, IGA version 13): members stored or in LZMA1 chunks of 0x8000 bytes; the GLSLC outputs in its members
+#       (shaders_nx.pak) are read, see iga_members; migrated from seedds nxnative (dm/gfx/tools/iga.py) and read for every game as there
+#   · NMPL shader archives (Village in the Shade: data/shader_1_00.dat, an 'FAFULLFSF' pack, stored): one entry per stage, 'NMPL_NVN' + 0xc11c + 'SHADER' then u32 ×8 {0x30, control offset,
+#       code offset, ?, control length, code length, ?, ?} (offsets from the entry); an 'NMPL_DXC' entry of the PC build sits before each. Vertex / pixel alternate, paired in order, see nmpl_shaders
 # Code area: 0x30 header + (graphics) 0x50 SPH + instructions; header magic 0x12345678 for graphics, 0x12345679 for compute. The control section starts with 0x98761234, +0x704 = code area length,
 #   +0x700 = start of the c1 constant segment within the code area; for compute +0x748 thread group xyz (u32 ×3), +0x754 shared memory bytes (checked one by one against PC reflection on D2R's 22 compute shaders).
 # Stage: BNSH uses the stage slot; BAHS uses bits 10..13 of SPH word 0 (1 vertex 2 hull 3 domain 4 geometry 5 pixel), and a compute header means compute.
@@ -157,6 +164,31 @@ def mshd_shaders(d, label):
         c = d.find(CTL_MAGIC, g + ncode)
     if len(out) % 2: red(f'{label} MSHD: {len(out)} stages, not in pairs')
     return out
+
+NMPL = b'NMPL_NVN'
+def nmpl_shaders(d, label):
+    out, e = [], d.find(NMPL)
+    while e >= 0:
+        if d[e + 10:e + 16] != b'SHADER': red(f'{label} NMPL_NVN @{e:#x}: no SHADER tag')
+        _, pctl, pcode, _, nctl, ncode = struct.unpack_from('<6I', d, e + 16)
+        ctl, code = d[e + pctl:e + pctl + nctl], d[e + pcode:e + pcode + ncode]
+        st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code) if code[:4] == GFX_MAGIC else None
+        why = 'no code area header' if not st else check(label, st, ctl, code)
+        if why: red(f'{label} NMPL_NVN @{e:#x}: {why}')
+        out.append((f'{label}#NMPL@{e:#x}', st, ctl, code))
+        e = d.find(NMPL, e + pcode + ncode)
+    # a program = a vertex entry and the pixel entry after it: name both by the vertex entry so var_pairs pairs them
+    for i in range(len(out) - 1):
+        if out[i][1] == 'vs' and out[i + 1][1] == 'ps': w = out[i][0] + '#var'; out[i], out[i + 1] = (w,) + out[i][1:], (w,) + out[i + 1][1:]
+    return out
+
+def lcd1_inflate(path):
+    """A Lancarse LCD1 file ('LCD1', u32 inflated length, one zlib stream; Cardfight!! Vanguard Dear Days 2's *.lgx) → its inflated bytes; None when the stream does not inflate to that length
+    (another engine's file that starts with the same 4 bytes)"""
+    d = open(path, 'rb').read()
+    try: z = zlib.decompress(d[8:])
+    except zlib.error: return None
+    return z if len(d) >= 8 and len(z) == struct.unpack_from('<I', d, 4)[0] else None
 
 # DrinkBox container reader adapted from seedds/nxnative df20cc2.
 DBX = b'SHADERS\0'
@@ -308,6 +340,14 @@ def glslc_shaders(d, label, need=True):
             if not sec or len(sec) != 1: continue
             (ctl, code), = sec; st = glslc_stage(ctl, code)
             if not st or check(label, st, ctl, code): continue
+        else:
+            # Cardfight!! Vanguard Dear Days 2's pack.*.obj (output version 0x1d.3): 56 headerless compute outputs keep 0x80 bytes between the control's own length (+0x20, 0x8d18 in one)
+            # and the code area; the section header gives the code's true start (0x8d98), and the device draws with that code (missing-shader capture fd552bc71b96e0f4). The rule
+            # runs in every game, but only on that shape: both readings compute, the section's control longer than +0x20 says and starting with the same bytes, the code of the same
+            # length. In those 56 the section's control is 0x80 bytes longer, and so is the code's start; an output of any other shape keeps the key it had (2026-12-07)
+            sec = glslc_section(d, h, size)
+            if sec and len(sec) == 1 and st == 'cs' and len(sec[0][0]) > len(ctl) and sec[0][0][:len(ctl)] == ctl and len(sec[0][1]) == len(code) \
+                    and sec[0][1] != code and glslc_stage(*sec[0]) == 'cs' and not check(label, 'cs', *sec[0]): ctl, code = sec[0]
         out.append((f'{label}#GLSLC@{h:#x}', st, ctl, code))
     if not out and need: red(f'{label}: no GLSLC output')
     return out
@@ -380,6 +420,13 @@ def kt_gz(d, chunk=0x10000):
             except zlib.error: return None
         o = (o + s + 0x7f) & ~0x7f
     return b''.join(out)
+
+def gunzip(d):
+    """A whole-file gzip stream (RFC 1952, magic 1f 8b; BlazBlue Centralfiction keeps its 341 BNSH as RomFS gzip/shader/*.bnshgz, which the game inflates with nn::util::DecompressGzip
+    at load, and every other file of its RomFS as a .pacgz): → the inflated data, members one after another, or None when d does not inflate whole"""
+    import gzip
+    try: return gzip.decompress(d) or None   # (b"" inflates to b"")
+    except (OSError, EOFError, zlib.error): return None
 
 def gust_gz(d):
     """Gust's chunked zlib (Atelier Ryza DX: 156 of its 4,112 *.elixir.gz files, among them PostEffect/pe_pack.elixir.gz with the post effects' 162 GLSLC outputs; the other 3,956 are plain
@@ -674,14 +721,17 @@ MTARC, MTSPK = b'ARC\0', b'SPK\0'
 def mtarc_members(d, label):
     """Capcom's MT Framework archive (The Great Ace Attorney Chronicles: 447 '.arc' files under nativeNXx64): 'ARC\\0', u16 version 7, u16 entry count, then one 0x90-byte entry per file
     {char path[128] ('\\\\'-separated, no extension), u32 type hash, u32 stored length, u32 length in the low 29 bits (flags above), u32 offset}; the data is a zlib stream, or stored when the
-    stored length equals the length. → (path, data) of each entry"""
+    stored length equals the length. Mega Man 11's version 7 archives have 0x50-byte entries instead (char path[64], then the same four fields): the entry size is the one whose first
+    entry's data starts after the whole entry table. → (path, data) of each entry"""
     import zlib
     ver, n = struct.unpack_from('<HH', d, 4)
     if ver != 7: red(f'{label}: ARC version {ver}: only version 7 is known')
+    def first_off(es): return struct.unpack_from('<I', d, 8 + es - 4)[0] if n and 8 + es <= len(d) else None
+    es = next((es for es in (0x90, 0x50) if first_off(es) is not None and 8 + n * es <= first_off(es) < len(d)), 0x90)
     for i in range(n):
-        o = 8 + 0x90 * i
-        path = d[o:o + 0x80].split(b'\0')[0].decode('latin-1')
-        csz, usz, off = struct.unpack_from('<3I', d, o + 0x84); usz &= 0x1fffffff
+        o = 8 + es * i
+        path = d[o:o + es - 0x10].split(b'\0')[0].decode('latin-1')
+        csz, usz, off = struct.unpack_from('<3I', d, o + es - 0xc); usz &= 0x1fffffff
         data = d[off:off + csz] if csz == usz else zlib.decompress(d[off:off + csz])
         if len(data) != usz: red(f'{label}#{path}: {len(data):#x} bytes, the entry says {usz:#x}')
         yield path.replace('\\', '/'), data
@@ -1329,13 +1379,15 @@ def ard_shaders(path, rel, ents, out):
 UE_LEGACY = 'UE legacy pak'
 def ue_legacy_jobs(files, parts=64):
     """Legacy Unreal paks (version 4, DRAGON QUEST XI S: pakchunk0-Switch.pak and pakchunk1-Switch.pak, 13.8 GB, and the update's *_0_P.pak): the engine mounts them all as one view, and a patch pak
-    (name ending in _P.pak) wins over the others for the same path. Version 8 reads only shader archives (Unreal 4.22, Minecraft Dungeons) and orders patches by the numeric suffix before _P.
+    (name ending in _P.pak) wins over the others for the same path. Version 8 reads shader archives (Unreal 4.22, Minecraft Dungeons) and the shaders a game keeps inline instead
+    (Trials of Mana: .uexp and GlobalShaderCache-*.bin), and orders patches by the numeric suffix before _P.
     → ([(pak path, rel, (UE_LEGACY, names)), …] in about equal raw sizes, the pak paths taken)"""
+    inline = uepak.inline_set(p for p, _ in files if p.endswith('.pak'))   # inline version 11 paks, decided for the whole RomFS (uepak.inline_set: ASTRONEER)
     def pak_priority(p, rel):
         try:
             with open(p, 'rb') as f: version = uepak.pak_version(f)
         except (OSError, ValueError, struct.error): return None
-        if version not in uepak.LEGACY: return None
+        if version not in uepak.LEGACY and p not in inline: return None
         if not rel.endswith('_P.pak'): return 0
         patch = re.search(r'_([0-9]+)_P\.pak$', posixpath.basename(rel)) if version == 8 else None
         return int(patch[1]) + 1 if patch else 1
@@ -1361,19 +1413,20 @@ def ue_legacy_jobs(files, parts=64):
 _PAKS = {}
 def ue_legacy_shaders(path, rel, names, out):
     """Files of a legacy Unreal pak (ue_legacy_jobs), each decoded block by block with the game's own decoder (DRAGON QUEST XI S: LZ5; zlib blocks, OCTOPATH TRAVELER's, by uepak itself) and scanned for the shader records the engine keeps inline"""
-    pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path))
+    pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path, uepak.file_key(path)))   # file_key: a pak with encrypted files and an open index (Security Breach)
     dec = ue_legacy_decoded(path, rel)
     for name in names:
-        if dec is not None and pk.files[name]['method'] == 'LZ5':
+        e = pk.entry(name)
+        if dec is not None and e['method'] and e['method'] not in uepak.ZLIB:   # LZ5 (version 4) or Oodle (an inline version 11 pak), decoded on the device
             if name not in dec[1]: continue   # decoded on the device and holds no shader record (hle_oodle.c ue_has_shader)
             o, n = dec[1][name]; dec[0].seek(o); d = dec[0].read(n)
-            if len(d) != n or n != pk.files[name]['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {pk.files[name]["raw"]} bytes)')
+            if len(d) != n or n != e['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {e["raw"]} bytes)')
         else: d = pk.read(name, decode=oodle)
-        # Version 4 labels follow the platform's separators (OCTOPATH TRAVELER's tables were written on Windows); DRAGON QUEST XI S's were written on the Mac, so its paks decoded on the
-        # Android device (dec) keep forward slashes when the porter runs on Windows
-        normpath = os.path.normpath if pk.version == 4 and dec is None else posixpath.normpath
-        label = re.sub(r"^(\.\./)+", "", normpath(pk.mount + name))
-        if pk.version == 8: out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
+        # The labels use forward slashes on every host. Version 4 labels once followed the host's separators: OCTOPATH TRAVELER's tables, written on Windows, held
+        # "..\..\..\Engine\..." (the mount point not cut off), its shader_groups (#Engine/, #Kingship/) matched none of them, and a split on Linux or the Mac, which
+        # files them as engine and game, differed from them, so the port stopped there
+        label = re.sub(r"^(\.\./)+", "", posixpath.normpath(pk.mount + name))
+        if pk.version == 8 and name.endswith('.ushaderbytecode'): out.extend(ue_shaders(d, f'/{rel}#{label}', version=1))
         else: ue_inline_shaders(d, f'/{rel}#{label}', out)
 
 _UEL_DEC = {}
@@ -1383,7 +1436,7 @@ def ue_legacy_decoded(path, rel):
     A DLC pak (rel aoc/<index>/…, DM_SPLIT_AOC) has its file in <id>_build/aoc_ue_legacy/<rel after aoc/ with / as __>.dec (porter device_ue_legacy).
     An LZ5 file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
     if path in _UEL_DEC: return _UEL_DEC[path]
-    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\/')
+    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\\/')
     if rel.startswith('aoc/'): p = os.path.join(romfs, 'aoc_ue_legacy', rel[len('aoc/'):].replace('/', '__') + '.dec')
     else: p = os.path.join(os.path.dirname(romfs), 'ue_legacy', rel.replace('/', '__') + '.dec')
     if not os.path.isfile(p): _UEL_DEC[path] = None; return None
@@ -1417,9 +1470,19 @@ def ue_inline_shaders(d, label, out):
         try: s = z.decompress(d[i:i + n])
         except zlib.error: continue
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
+    import lz4.block   # (requirements.txt; imported here, not under the decode's except, so a missing module stops the split instead of skipping every LZ4 record)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
-        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i)
+        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
+        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_set): the record's first bytes are the block's first literals, after its token and, when there are 15 or more
+        # of them, the literal length's extra bytes (73 for 7; ff 03 for 18), and the block's i32 length is in front of the token. 1,530 of 1,530 in the global shader cache and
+        # 47,720 in the materials' .uexp decoded this way, none left over
+        for k in range(1, 7):
+            j = i - k; n = int.from_bytes(d[j - 4:j], 'little') if j >= 4 else 0
+            if not 8 <= n <= len(d) - j: continue
+            try: s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
+            except (lz4.block.LZ4BlockError, ValueError): continue
+            if uepak.lslg(s): take(s, j); break
 
 def ue_modern_pack(path):
     """Whether the file is an Unreal modern pak (version 11) or an IoStore container (.utoc / .ucas): the shaders of a modern Unreal game live in the shader code archives the decode stage
@@ -1587,6 +1650,11 @@ def unity_compute(x, base, trees):
         return []
     return out
 
+# Unity's shader compiler platform of the Switch (ShaderCompilerPlatform: 4 is Direct3D 11, 18 Vulkan, 19 Switch). A Shader may hold programs for other platforms too: Picture Painting
+#   Puzzle 1000 (Unity 2017.4) ships its Windows bundles beside the Switch ones (Data/StreamingAssets/StandaloneWindows64 and .../Switch), whose shaders hold only Direct3D 11 programs
+#   that the NVN reader cannot read (2026-12-09). The game never loads them, so programs of every other platform are left out
+UNITY_SWITCH = 19
+
 def unity_shaders(d, label, out, trees):
     """Shaders and compute shaders in a UnityFS bundle or serialized file → out; raises NoTree when no type tree is available"""
     import unityfs
@@ -1596,11 +1664,13 @@ def unity_shaders(d, label, out, trees):
         if not unityfs.is_serialized(x): continue
         for cid, pid, o in unityfs.serialized_objects(x, COMMON, {unityfs.CLASS_SHADER}, trees):
             name = o['m_ParsedForm']['m_Name'] if 'm_ParsedForm' in o else o.get('m_Name', '?')
-            stages = unity_stages(o)
+            stages = unity_stages(o); other = set()
             for plat, k, sp in unityfs.shader_programs(o, unity_code_blobs(o)):
+                if plat != UNITY_SWITCH: other.add(plat); continue
                 where = f'{label}{":" + node if node else ""}#{name}#var{plat}.{k}'
                 code = unityfs.subprogram(sp)[4]
                 out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, stages.get(k)))
+            if other: print(f'{label}{":" + node if node else ""}#{name}: programs for Unity shader platform(s) {sorted(other)} left out (not Switch, {UNITY_SWITCH})', flush=True)
         out.extend(unity_compute(x, f'{label}{":" + node if node else ""}', trees))
         x = None   # let this node go before bundle_nodes unpacks the next
 
@@ -1611,6 +1681,7 @@ def scan_blob(d, label, out):
         return
     if d[:4] == b'BAHS': out.extend(bahs_shaders(d, label)); return
     if d[:4] == b'MSHD': out.extend(mshd_shaders(d, label)); return
+    if NMPL in d: out.extend(nmpl_shaders(d, label)); return
     if d[:8] == DBX: out.extend(dbx_shaders(d, label)); return
     if d[:4] == PGDAT and len(d) >= 0x1c and (mem := pgdat_members(d, label)) is not None:   # PlatinumGames
         for nm, m in mem: scan_blob(m, f'{label}/{nm}', out)
@@ -1634,7 +1705,7 @@ def ps_inputs(code):
     """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
     return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
 
-SINGLE_STAGE = ('#GLSLC@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); and control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs
@@ -1643,7 +1714,7 @@ def separable_pairs(keys):
     from the pipeline state) have their real pairs only at draw time. vs_pad uses only the union of the locations the paired pixel shaders read, so every single-stage vertex shader is paired with
     a "cover": the fewest pixel shaders whose read locations together equal those of all pixel shaders (greedy, ties go to the smaller key); padded that way, a vertex shader links with any pixel shader.
     All pairs would be 376 × 375 rows; the cover needs a few rows × 376. No single-stage vertex shader, no cover"""
-    single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
+    single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0] and '#UE3@' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
     if not single: return set(), []
     ins = {k: ps_inputs(v[3]) for k, v in keys.items() if v[1] == 'ps'}
     left, cover = set().union(*ins.values()) if ins else set(), []
@@ -1738,6 +1809,39 @@ def var_pairs(found):
     return {(v['vs'], v['ps']) for v in var.values() if 'vs' in v and 'ps' in v}
 
 BND2 = b'bnd2'
+IGA = b'IGA\x1a\x0d\0\0\0'   # an Alchemy IGA archive of version 13 starts with it (seedds nxnative dm/gfx/tools/iga.py MAGIC)
+def iga_members(d, label):
+    """Alchemy IGA archive (version 13, Crash Team Racing Nitro-Fueled) → (name, bytes) per member. d: the file (a mmap: update.pak is 4 GB).
+    Header: +0xc member count, +0x10 sector size, +0x1c / +0x20 large / medium block table lengths, +0x28 name table offset, +0x30 its size (u32 each). Then at 0x38 one u32 hash per member,
+    then 16-byte entries {offset, ordinal, length, mode}, then the block tables (large u32, medium u16, small u8): the table follows the member length (up to 0x7f sectors small, up to 0x7fff medium).
+    mode 0xffffffff: stored at offset; otherwise its low 28 bits index the member's first block, one block per 0x8000 bytes; a block value with the table's top bit set is an LZMA1 chunk at
+    offset + (value & mask) × sector (u32 packed size, 5 property bytes, raw stream), else 0x8000 stored bytes there."""
+    import lzma
+    ver, n, ss = struct.unpack_from('<I', d, 4)[0], struct.unpack_from('<I', d, 0xc)[0], struct.unpack_from('<I', d, 0x10)[0]
+    if ver != 13: red(f'{label}: IGA version {ver}, only 13 is known')
+    nlarge, nmed = struct.unpack_from('<II', d, 0x1c)
+    nto, ntsz = struct.unpack_from('<I', d, 0x28)[0], struct.unpack_from('<I', d, 0x30)[0]
+    nt = d[nto:nto + ntsz]
+    e0 = 0x38 + n * 4; lt = e0 + n * 16; mt = lt + nlarge * 4; st = mt + nmed * 2
+    for i in range(n):
+        nm = nt[struct.unpack_from('<I', nt, i * 4)[0]:].split(b'\0', 1)[0].decode('utf-8', 'replace')
+        off, _, ln, mode = struct.unpack_from('<4I', d, e0 + i * 16)
+        if mode == 0xffffffff: yield nm, bytes(d[off:off + ln]); continue
+        if mode >> 28 not in (0, 2): red(f'{label}/{nm}: IGA compression {mode >> 28}, only LZMA (2) is known')
+        bi, out = mode & 0xfffffff, bytearray()
+        for j in range((ln + 0x7fff) // 0x8000):
+            if ln <= 0x7f * ss: v, flag, mask = d[st + bi + j], 0x80, 0x7f
+            elif ln <= 0x7fff * ss: v, flag, mask = struct.unpack_from('<H', d, mt + (bi + j) * 2)[0], 0x8000, 0x7fff
+            else: v, flag, mask = struct.unpack_from('<I', d, lt + (bi + j) * 4)[0], 0x80000000, 0x7fffffff
+            p, want = off + (v & mask) * ss, min(0x8000, ln - j * 0x8000)
+            if v & flag:
+                cs, props = struct.unpack_from('<I', d, p)[0], d[p + 4:p + 9]
+                r = props[0] // 9
+                dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA1, 'lc': props[0] % 9, 'lp': r % 5, 'pb': r // 5, 'dict_size': struct.unpack_from('<I', props, 1)[0]}])
+                out += dec.decompress(bytes(d[p + 9:p + 9 + cs]), want)[:want]
+            else: out += d[p:p + want]
+        if len(out) != ln: red(f'{label}/{nm}: IGA member is {len(out)} bytes, the entry says {ln}')
+        yield nm, bytes(out)
 OCTZIP = b'PK\x05\x06'   # an Octane zip starts with its end-of-central-directory record (octane_members)
 
 def octane_members(d, label):
@@ -1778,6 +1882,45 @@ def span(d, at, n, where):
     """d[at:at + n], or red() naming where when the range is not inside d (a slice would silently come out short)"""
     if not (0 <= at and 0 <= n <= len(d) - at): red(f'{where}: {n:#x} bytes at {at:#x} lie outside the {len(d):#x} bytes there are')
     return d[at:at + n]
+
+# UE3 record framing adapted from seedds/nxnative, commit 56d340099b650be2fb9e00a504321cd4b217e728.
+# Copyright (c) 2026 seedds
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+def ue3_shaders(d, label):
+    """Read control-first UE3 shader records from an already decoded package."""
+    out = []
+    end = 0
+    for m in re.finditer(re.escape(CTL_MAGIC), d):
+        c = m.start()
+        if c < end or c < 16 or c + 0x708 > len(d): continue
+        nc, nk, zero, repeat = struct.unpack_from('<IIII', d, c - 16)
+        own, ncode = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
+        a = c + nc
+        if zero or nc != repeat or not 0x760 <= own <= nc or nk != ncode or not nk or a + nk > len(d): continue
+        ctl, code = d[c:a], d[a:a + nk]
+        st = glslc_stage(ctl, code)
+        why = check(label, st, ctl, code) if st else 'no stage in the code area header'
+        if why: red(f'{label}: shader record at {c:#x} ({st}): {why}')
+        out.append((f'{label}#UE3@{c:x}', st, ctl, code))
+        end = a + nk
+    return out
 
 def bnd2_v2_resources(d, label):
     """Burnout Paradise's Bundle 2 (version 2): the resources bnd2_resources returns: → [(resource ID, type, block, data)].
@@ -1888,6 +2031,44 @@ def nx_shader_sections(data):
     return stage, ctl, code
 
 
+TFXO = b'.tfxo file\0'
+
+# Migrated from seedds nxnative: its shader_split.py reads the .tfxo library in main for every game (tfxo_streams, tfxo_shaders); this reader also takes other NVN streams.
+def zlib_shaders(d, label):
+    """Shaders in the zlib streams of main, whatever holds them: every stream is found by its zlib header (0x78 and a second byte that makes the u16 a multiple of 31) and inflated whole,
+    and a stream with the NVN control magic in it is read as control sections each followed right away by its code area (control +0x20 long, control +0x704 the code's length);
+    a stream with control sections in some other layout (BNSH, GLSLC outputs) goes to scan_blob and glslc_shaders.
+    Pokémon Sword and Shield: a .tfxo effect library, one stream at main+0x1c98ed9 in 1.3.2, 39,541,575 bytes inflated. It starts '.tfxo file', then decimal ASCII fields at 16-byte steps
+    (the library's length, the index's length, the count of shaders: 3155), 'hlsl', and a text index of techniques and their stages ('TexUtil_NVN_NX\\n3152\\ntech_…,vs_2D_Tex…'), then the
+    shaders. The game hands them to NVN itself at run time, so no file of the RomFS holds them: before this reader the app captured each one on the device (gfx_vk_shader.c vk_shader_missing).
+    All 67 shaders captured on the device in Postwick and the first routes are in Sword's library, control section and code area alike. Labels: #TFXO@ for a .tfxo library, #ZLIB@ otherwise"""
+    out = []; end = 0; mv = memoryview(d)   # a slice of the bytes would copy all of main once per candidate (Crash Team Racing: 26,394 candidates, 80 MB main)
+    for m in re.finditer(rb'\x78[\x01\x5e\x9c\xda]', d):
+        o = m.start()
+        if o < end or (d[o] << 8 | d[o + 1]) % 31: continue
+        z = zlib.decompressobj()
+        try:
+            x = z.decompress(mv[o:o + 4096]); fed = min(o + 4096, len(d))   # the first 4 KB alone: zlib copies its whole input, and most candidates fail in a few bytes
+            if not z.eof: x += z.decompress(mv[o + 4096:]); fed = len(d)
+        except zlib.error: continue
+        if not z.eof or CTL_MAGIC not in x: continue
+        end = fed - len(z.unused_data)   # a stream's own bytes hold no other stream; unused_data is the rest of the last call's input only
+        tag = 'TFXO' if x.startswith(TFXO) else 'ZLIB'; got = []; bad = []
+        for c in re.finditer(re.escape(CTL_MAGIC), x):
+            a = c.start(); nctl = struct.unpack_from('<I', x, a + 0x20)[0] if a + 0x708 <= len(x) else 0
+            if not 0x760 <= nctl <= 0x880: continue
+            ctl = x[a:a + nctl]; code = x[a + nctl:a + nctl + struct.unpack_from('<I', x, a + 0x704)[0]]
+            st = glslc_stage(ctl, code); why = check(label, st, ctl, code) if st else 'no stage in the code area header'
+            if why: bad.append((a, why))
+            else: got.append((f'{label}#{tag}@{o:#x}#{a:#x}', st, ctl, code))
+        if not got:   # control sections, but not each followed by its code area
+            n = len(out); lb = f'{label}#{tag}-{o:#x}'; scan_blob(x, lb, out); out += glslc_shaders(x, lb, need=False)   # '-', not '@': not SINGLE_STAGE, a BNSH in it pairs its own
+            if len(out) > n: continue
+        for a, why in bad: print(f'[RED] {label} {tag}@{o:#x} @{a:#x}: {why}; left out', flush=True)   # not red(): this reader runs on every game's main, and a 4-byte magic may match by chance; a shader left out still makes the tables differ from the profile
+        if not got: print(f'[RED] {label} {tag}@{o:#x}: a zlib stream with NVN control sections, none read', flush=True)
+        out += got
+    return out
+
 def embedded_nx_shaders(image, label):
     """Read the NXVS, NXFS and NXCS records embedded in Digimon Story Time Stranger's main."""
     found = []
@@ -1933,7 +2114,20 @@ def scan_file(args):
     stem, ext = os.path.splitext(path)
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
-    if ue_modern_pack(path):   # an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
+    if head[:4] == b'\xc1\x83\x2a\x9e':
+        import ue3
+        cache = path.replace(os.sep + 'RomFS' + os.sep, os.sep + 'ue3_shader_cache' + os.sep, 1)
+        if cache != path and os.path.isfile(cache):
+            stamp = cache.split(os.sep + 'ue3_shader_cache' + os.sep, 1)[0] + os.sep + 'ue3_shader_cache' + os.sep + 'stamp.json'
+            if not os.path.isfile(stamp) or json.load(open(stamp, encoding='utf-8')).get('format') != 2: red(f'/{rel}: UE3 package cache is incomplete or stale')
+            import mmap
+            with open(cache, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+                found = ue3_shaders(d, '/' + rel)
+            return rel, uniq_keys(found), var_pairs(found), {}
+        try: blocks = ue3.shader_blocks(path)
+        except ValueError as e: red(f'/{rel}: {str(e).removeprefix(f"{path}: ")}')
+        if blocks is not None: red(f'/{rel}: UE3 shader cache has not been decoded')
+    if not (len(args) > 2 and args[2][0] == UE_LEGACY) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_set) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
         print(f'skipped {rel}: {os.path.getsize(path):,} bytes, an Unreal modern pak or an IoStore container (the shaders are in the shader code archives)', flush=True)
         return rel, {}, set(), {}
     found = []; trees = {}
@@ -1952,6 +2146,9 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if LOOSE_MONO and ext in LOOSE_MONO and not (len(args) > 2):   # a loose Monolith file (.wishp, .wismt, .wismda …): HCPS archives in the file itself or in its xbc1 streams (mono_shaders)
         mono_shaders(open(path, 'rb').read(), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'LCD1' and (z := lcd1_inflate(path)) is not None:   # a Lancarse LCD1 file: the GLSLC outputs in its zlib stream; a file that only starts with the same 4 bytes goes on below
+        found += glslc_shaders(z, '/' + rel, need=False)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == NLG_DICT:
         nlg_shaders(path, '/' + rel, found)
@@ -2006,6 +2203,12 @@ def scan_file(args):
     if head[:4] == b'\0\0\2\0' and path.endswith('.gz') and (z := kt_gz(open(path, 'rb').read(), 0x20000)) is not None:   # Ultra Kaiju Monster Rancher's chunked zlib files (128 KB chunks): taken only when the whole file parses as one; anything else reads raw as before
         kt_shaders(z, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:8] == IGA:   # an Alchemy IGA archive (iga_members): the GLSLC outputs in its members; for every game, as seedds nxnative reads them
+        import mmap
+        with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            for nm, d in iga_members(m, '/' + rel):
+                if b'\x91\x68\x86\x19' in d: found += glslc_shaders(d, f'/{rel}/{nm}', need=False)
+        return rel, uniq_keys(found), var_pairs(found), trees
     if OCTANE and head[:4] == OCTZIP:   # an Octane zip (octane_members): the NVN stages in its .tfx effects (octane_shaders); other members hold no shaders. Only for a profile with shader_octane on
         for nm, m in octane_members(open(path, 'rb').read(), '/' + rel):
             if nm.lower().endswith('.tfx') and CTL_MAGIC in m: found += octane_shaders(m, f'/{rel}/{nm}')
@@ -2031,6 +2234,7 @@ def scan_file(args):
         with open(path, 'rb') as f:
             d = f.read()
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z   # Gust's chunked zlib, before the shader prefilter
+    if head[:2] == b'\x1f\x8b' and (z := gunzip(d)) is not None: d = z   # a whole-file gzip stream (gunzip), before the shader prefilter
     if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC): d = unsized(d, '/' + rel)   # a size-prefixed frame (unsized): Kirby and the Forgotten Land keeps its BNSH in 7,201 .cmp files; read raw, the split found 121 of its 27,297 shaders
     if d[:4] == b'Yaz0': d = yaz0(d)
     if d[:8] == DBX:   # whole-file DrinkBox SHADERS container (also after decompression)
@@ -2039,7 +2243,7 @@ def scan_file(args):
         import unityfs
         try: unity_shaders(d, '/' + rel, found, trees if not TREES else dict(TREES))
         except unityfs.NoTree: return rel, {}, set(), 'defer'
-    elif b'BNSH\0\0\0\0' not in d and b'BAHS' not in d and d[:4] != b'MSHD' and not (d[:4] == b'SARC' and b'Yaz0' in d) and b'\x91\x68\x86\x19' not in d and MGFX not in d: return rel, {}, set(), {}   # a SARC may hold Yaz0 members
+    elif b'BNSH\0\0\0\0' not in d and b'BAHS' not in d and d[:4] != b'MSHD' and not (d[:4] == b'SARC' and b'Yaz0' in d) and b'\x91\x68\x86\x19' not in d and MGFX not in d and NMPL not in d: return rel, {}, set(), {}   # a SARC may hold Yaz0 members
     else:
         scan_blob(d, '/' + rel, found)
         # whole GLSLC outputs in a file no other reader takes (FINAL FANTASY TACTICS - The Ivalice Chronicles: its engine's technique files, resources_nx/…/shader/*.tec, 261 outputs beside
@@ -2051,6 +2255,7 @@ def uniq_keys(found):
     uniq = {}
     for where, st, ctl, code in found:
         key = skey(ctl, code)
+        if key in uniq and uniq[key][1] != st: red(f'key {key} has conflicting stages ({where} / {uniq[key][0]})')
         if key in uniq and not same_shader(uniq[key][2:4], (ctl, code)): red(f'key {key} is the same but the control section or code area differs ({where})')
         uniq.setdefault(key, (where, st, ctl, code))
     return uniq
@@ -2097,6 +2302,7 @@ def main():
         found = []; scan_blob(img, main_label, found)
         found += glslc_shaders(img, main_label, need=False)
         found += embedded_nx_shaders(img, main_label)
+        found += zlib_shaders(img, main_label)
         found += raw_shaders(img, main_label, {c for _, _, c, _ in found})
         # GLSLC outputs the game compiles at run time, captured on the Mac (hle_glslc.c): <version dir>/glslc_capture, or DM_GLSLC_CAPTURE. A game needs them when main holds GLSL sources and
         # calls glslcCompile in a module it loads (Fire Emblem: Three Houses; profile_guess.py shader_sources). Captain Toad: Treasure Tracker imports it with agl's GLSL sources, but no module defines it
@@ -2152,6 +2358,7 @@ def main():
         pairs |= pr
         for key, v in uniq.items():
             if key in keys:
+                if keys[key][1] != v[1]: red(f'key {key} has conflicting stages ({v[0]} / {keys[key][0]})')
                 if not same_shader(keys[key][2:4], v[2:4]): red(f'key {key} is the same but the control section or code area differs ({v[0]} / {keys[key][0]})')
                 continue
             keys[key] = v; per_src[group(v[0])] += 1

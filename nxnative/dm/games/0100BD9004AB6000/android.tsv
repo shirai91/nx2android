@@ -1,0 +1,17 @@
+# Kingdom: New Lands on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2017.1.2p1 IL2CPP on SDK 3.5.2, update 1.3.1b (v262144); 376 shaders from Data/*.assets and Data/Resources, all translated.
+# Core change for this game: the shader split reads Unity 2017.1 Shader objects without type trees (unityfs.py SHADER_2017_1, from AssetRipper's 2017.1.2p1 type tree dump).
+# Profile change: a 2 GB stack region (game.tsv mem_stack). The first start ran, but every start after the first autosave aborted at 1.6 s: loading the save starts a burst
+# of threads with 8 MB stacks, and the 17th found no gap in the 256 MB default (nn::os CreateAliasStackUnsafe). With 2 GB the save loads, docked and handheld.
+# On the Y700 (2026-12-08, system Qualcomm driver), driven with DM_CTL: the intro, the night ride, dawn in the fog, the ghost guide, the camp, rain, autosaves (save commit #1 and #2),
+# a restart that loads the save, docked and handheld. The game runs at 60 fps by itself: an 8-minute stick soak at frame p50 16.5 ms, max 20.5 ms, 0 frames late on screen,
+# GPU about 2.5-4.5 ms a frame, no audio underrun, no red log line. Three 60-frame captures (night, dawn fog, rain at night): steady light, no flicker, no black frame.
+# Black areas seen and judged normal: letterbox bars (16:9 game on a 16:10 screen) and the dark night forest (the game's own lighting; the torch, the fire and their
+# reflections light it). In handheld frame captures the game fills only the top-left 1280x720 of its 1920x1080 target; the window crop shows exactly that part, the screen is full.
+# Not checked: building with coins, the first night attack, the boat to the next island, the pause menu.
+status	playable
+tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.kingdomnewlands
+orientation	landscape
+readme_image	docs/images/kingdom-new-lands.jpg
+readme_tag	v0.5.1

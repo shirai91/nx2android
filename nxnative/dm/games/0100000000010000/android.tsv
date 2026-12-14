@@ -49,6 +49,11 @@
 # Same process, no device loss and no new [RED] lines during the recording. This is bounded rendering qualification, not a new performance A/B or Adreno 830 result.
 # DM_VK_PASS_SPLIT=256 splits passes without depth after 256 draws; DM_VK_PASS_SPLIT_DEPTH=1 includes depth passes.
 # DM_VK_PASS_SPLIT_DEPTH=0 keeps depth passes whole (Adreno LRZ A/B); DM_VK_PASS_SPLIT=0 disables both kinds of split.
+# Issue #262 (2026-12-05, Y700, main at 0.4.0, a debug build as org.nx2a.smo.test): a save stayed on "Saving..." for good at random (the user's play, then 1 of 51 and
+# 7 of 93 automated pause-menu saves). The DM_CTL thread dump showed the save data thread idle on an empty queue and al::AsyncFunctorThread's done flag 0: its start clears the flag after
+# posting the job, which a same-core worker of lower priority cannot overtake on hardware. game.tsv core_preempt on
+# (hle_thread.c's same-core preemption): 350 of 350 saves clean (200 forced by DM_PREEMPT=1, 150 with this profile's build), Resume load unchanged at the
+# screenshot's resolution (about 8-11 s either way), menu 60 fps (frame p50 16.6 ms); about 9.8 s of preemption waits over 19 minutes across all threads.
 status	playable
 tested	v393216 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.supermarioodyssey

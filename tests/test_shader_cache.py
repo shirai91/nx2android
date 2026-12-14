@@ -34,7 +34,7 @@ class ShaderCache(unittest.TestCase):
         (p.work / 'shader/pkg').mkdir(parents=True)
         (p.work / 'shader/pkg/cs.bin').write_bytes(b'shader source')
         p.versions = ['v0']; p.dirs = {'v0': self.root / 'extracted'}
-        p.g = pipeline.game.load('010043B013C5C000')
+        p.g = pipeline.game.load('010043B013C5C000'); p.ap = SimpleNamespace(env=[])
         p.env = dict(os.environ); p.derived = p.provisional = False; p.oodle_why = ''; p.aoc = []
         p.o = pipeline.Options(self.root, jobs=1); p.tools = {'dotnet': sys.executable}
         self.dll = self.root / 'translator/dmsh_xlate.dll'; self.dll.parent.mkdir(); self.dll.write_bytes(b'translator')

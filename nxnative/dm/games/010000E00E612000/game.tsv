@@ -1,0 +1,35 @@
+# Pixel Puzzle Makeout League (010000E00E612000): Unity on NVN, SDK 10, update 1.0.3 (v196608). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010000E00E612000
+program_id	010000E00E612000
+
+# ---- App ----
+name	Pixel Puzzle Makeout League
+ipa	PixelPuzzleMakeoutLeague.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.0.3	main=ce57784376fca845980dc53e96a5010a	subsdk0=84e50460493a12f26100e5150fbff271	sdk=d9add76fc264863d85fbbd1d70076c76
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets5.assets.resS
+zip_store	.assets:.bundle:.dat:.mp4:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Pixel Puzzle Makeout League shaders

@@ -1,0 +1,20 @@
+# Mega Man 11 on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Capcom's MT Framework on NVN, SDK 4.5.0, update 1.0.1 (v65536); 60 fps as on the Switch. Core fixes made for it (2026-12-08): the rewriter's switch-table form spread over
+# more than 16 instructions (patch_nso.py) and ARC version 7 archives with 0x50-byte entries (shader_split.py).
+# Turnip: on Qualcomm's driver (Adreno 830, driver 0x80320048) Bounce Man's stage lost blocks of its opaque geometry for about 3 seconds after the start: black shapes where
+# an enemy explodes and where the drone flies in. The pass dump showed those pixels never written in the main opaque pass (depth still at its clear value), while the depth
+# from the pass before held nothing there; no shader of that pass discards or writes depth. Neither a NaN guard on the vertex position, nor gl_FragDepth on the stage's
+# shader (no low-resolution Z for it), nor the LRZ touches removed it; a command-buffer cut around the stage draws only moved the shapes. Turnip draws the same frames with
+# no missing pixel, at the same 60 fps (GPU about 4 ms a frame), so the profile uses Turnip.
+# Tested 2026-12-08 on a Lenovo Legion Y700 (2025, TB322FC) with Turnip: intro, the DLC music notice, title, options, a new game, story, the stage select, the start of all
+# eight stages (Block, Acid, Blast, Fuse, Bounce, Torch, Impact, Tundra Man) with their enemies and effects, Dr. Light's Lab, saving to a slot, a restart and loading it;
+# 60 fps (frame time p50 16.6 ms, GPU 3.7-4.4 ms), a 30-minute soak in Block Man's stage (same process). Earlier on Qualcomm's driver: Block, Acid and Impact Man's stages,
+# a boss intro, the weapon menu and the Speed / Power Gear; the sound checked with DM_AUDREN_DUMP and devtools/pcm_glitches.py (no repeated blocks, gaps or clicks).
+# The bosses were not fought to the end, and the Wily stages were not reached.
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.megaman11
+orientation	landscape
+vulkan_driver	turnip
+readme_image	docs/images/mega-man-11.jpg
+readme_tag	v0.5.1

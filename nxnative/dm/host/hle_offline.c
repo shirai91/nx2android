@@ -69,7 +69,10 @@ HLE_FORCE("_ZN2nn3ngc15ProfanityFilter19CheckProfanityWordsEPjjPPKDsm", "profani
 
 // ---------- err: error display applet. Only logged, no UI is shown ----------
 HLE_FORCE("_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", "error display applet; the host only logs it", void, h_err_ShowCode, uint64_t code) { LOG("game asks to show an error: %04u-%04u", (unsigned)(code & 0xffffffff), (unsigned)(code >> 32)); }
-HLE_FORCE("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", "error display applet; the host only logs it", void, h_err_ShowVar, const void *v) { (void)v; LOG("game asks to show an error (ErrorResultVariant)"); }
+// The variant's 16 bytes and the call site are logged: a game that shows an error at boot and then quits (BlazBlue Centralfiction) is found by them
+HLE_FORCE("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", "error display applet; the host only logs it", void, h_err_ShowVar, const void *v) {
+    void *lr = __builtin_return_address(0); module_t *m = module_of(lr); const uint32_t *w = v;
+    LOG("game asks to show an error (ErrorResultVariant %08x %08x %08x %08x, call site %s+%#llx)", w[0], w[1], w[2], w[3], m ? m->name : "host", m ? (unsigned long long)((uint8_t *)lr - m->base) : 0ULL); }
 HLE_FORCE("_ZN2nn3err40ShowUnacceptableAddOnContentVersionErrorEv", "add-on content version mismatch error applet; the host only logs it", void, h_err_AocVer, void) { LOG("game asks to show an error: add-on content version mismatch"); }
 HLE_FORCE("_ZN2nn3err39ShowUnacceptableApplicationVersionErrorEv", "game version mismatch error applet; the host only logs it", void, h_err_AppVer, void) { LOG("game asks to show an error: game version mismatch"); }
 // Pokémon Legends: Z-A (SDK 19): the application's own error screen (an error code number and two messages in the argument) goes through the error applet as well
@@ -85,6 +88,10 @@ HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStat
     if (out && ids) for (int i = 0; i < count; i++) { uint64_t *e = out + 3 * i; e[0] = ids[i]; e[1] = 0; e[2] = 0; }
     return RES_OK;
 }
+// The form without a user: Picross S4 (SDK 13) asks at its first menu how much Picross S, S2, S3 and two more were played (bonus puzzles for owners of the earlier
+// games); the SDK's call found no pdm service and crashed reading address 0 at sdk+0x387124. The same answer: never played
+HLE_FORCE("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsEPKNS_13ApplicationIdEi", "play statistics of other games (no user): never played (no play log on the host)",
+          Result, h_pdm_QueryStats0, uint64_t *out, const uint64_t *ids, int count) { return h_pdm_QueryStats(out, NULL, ids, count); }
 
 // ---------- web: web page applet (online lobby). Unavailable ----------
 HLE_FORCE("_ZN2nn3web13ShowLobbyPageEPNS0_20LobbyPageReturnValueERKNS0_16ShowLobbyPageArgE", "online lobby web applet (cut)", Result, h_web_Lobby, void *rv, const void *arg) { (void)rv; (void)arg; LOG("web::ShowLobbyPage (cut)"); return RES_FAIL; }

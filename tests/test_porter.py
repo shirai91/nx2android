@@ -342,6 +342,23 @@ class Misc(unittest.TestCase):
                 self.assertEqual(game.load(d.name).int('mem_alias'), 0x10000000)
         finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
 
+    def test_stack_headroom(self):   # --stack-headroom: the stack region and the block grow together, the heap stays; as it is for 0 / none
+        d = profile_dir([('status', 'playable')])
+        try:
+            t = d / 'game.tsv'; base = t.read_text(encoding='utf-8')
+            t.write_text(base + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\n', encoding='utf-8')
+            self.assertEqual(pipeline.stack_headroom(t, 1), (0x10000000, 0x50000000))
+            g = game.load(d.name); self.assertEqual((g.int('mem_reserve'), g.int('mem_alias'), g.int('mem_stack')), (0x180000000, 0x118000000, 0x50000000))
+            self.assertEqual(g.int('mem_reserve') - g.int('mem_alias') - g.int('mem_stack'), 0x140000000 - 0x118000000 - 0x10000000)   # the heap (and the rest of the block) unchanged
+            t.write_text(base + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\n', encoding='utf-8')
+            before = t.read_text(encoding='utf-8'); self.assertIsNone(pipeline.stack_headroom(t, 0)); self.assertIsNone(pipeline.stack_headroom(t, None)); self.assertEqual(t.read_text(encoding='utf-8'), before)
+        finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
+        from porter import cli
+        self.assertEqual(cli._parser().parse_args(['port', 'x', '--stack-headroom', '2']).stack_headroom, 2); self.assertIsNone(cli._parser().parse_args(['port', 'x']).stack_headroom)
+        for ok in (None, 0, pipeline.STACK_HEADROOM_MAX): self.assertEqual(pipeline.stack_headroom_gb(ok), ok)
+        for bad in (-1, pipeline.STACK_HEADROOM_MAX + 1):
+            with self.assertRaises(pipeline.BuildError): pipeline.stack_headroom_gb(bad)
+
     def test_mt_replay_option(self):   # --mt-replay: off unless given; the port's env rows then end with DM_VK_MT_REPLAY=1 (gfx_vk_dq.c)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--mt-replay']).mt_replay); self.assertFalse(cli._parser().parse_args(['port', 'x']).mt_replay)
@@ -377,6 +394,17 @@ class Misc(unittest.TestCase):
         self.assertNotIn('MiiModel', fonts); self.assertNotIn('\n', fonts)
         both = pipeline.sysdata_no_firmware('X', [0x0100000000000802, 0x0100000000000810])
         self.assertIn('MiiModel: the Mii heads', both); self.assertIn('(0100000000000810)', both)
+
+    def test_sysdata_needs_firmware(self):   # a profile with the standard shared font fails before any stage without --firmware or --shared-font: the game would not start
+        text = pipeline.sysdata_needs_firmware('Super Smash Bros. Ultimate', [0x0100000000000811, 0x0100000000000810])
+        self.assertIn("needs your console's firmware", text); self.assertIn('Setup tab', text); self.assertIn('(0100000000000811, 0100000000000810)', text); self.assertIn('U+25A1', text)
+        self.assertIn('--firmware', text); self.assertIn('Firmware folder', text); self.assertIn('--shared-font', text); self.assertNotIn('\n', text)
+        src = Path(pipeline.__file__).read_text(encoding='utf-8')
+        self.assertIn('if FONT_STANDARD in ap.sysdata and not o.firmware and not o.shared_font:', src)
+        self.assertLess(src.index('if FONT_STANDARD in ap.sysdata'), src.index('self.sysdata = self.extract_sysdata(nx)'))   # before the extraction, not after it
+        games = Path(pipeline.__file__).parents[1] / 'nxnative/dm/games'
+        need = sorted(d.name for d in games.iterdir() if (d / 'android.tsv').is_file() and pipeline.FONT_STANDARD in android_profile.AndroidProfile(game.load(d.name)).sysdata)
+        self.assertEqual(need, ['01006A800016E000', '01006B601380E000', '01006BB00C6F0000'])   # Smash, Kirby's Return to Dream Land Deluxe, Link's Awakening: each crashed at start without it
 
     def test_shared_font_option(self):   # --shared-font FILE: parsed, and a file that is not a .ttf fails before any stage
         from porter import cli
@@ -414,7 +442,7 @@ class Misc(unittest.TestCase):
                 self.assertIn('--alias-headroom', str(e.exception))
         finally: shutil.rmtree(t, ignore_errors=True)
 
-    def test_mem_profile(self):   # --alias-headroom on a version the profile was brought up on: a copy in profile-mem/ in front, without patches.py; none without the option
+    def test_mem_profile(self):   # --alias-headroom / --stack-headroom on a version the profile was brought up on: a copy in profile-mem/ in front, without patches.py; none without either option
         d = profile_dir([('status', 'playable')]); environ = dict(os.environ); t = Path(tempfile.mkdtemp(prefix='nx2a_test_build_'))
         try:
             (d / 'game.tsv').write_text((d / 'game.tsv').read_text(encoding='utf-8') + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\nsys_resource\t0x1000000\n',
@@ -427,6 +455,24 @@ class Misc(unittest.TestCase):
             self.assertFalse((port.g.dir / 'patches.py').exists()); self.assertEqual(os.environ.get('DM_GAMES_FIRST'), '1')
             shutil.rmtree(t / 'profile-mem')   # as extract() does before it
             port.o.alias_headroom = None; port.g = game.load(d.name); port.mem_profile()
+            self.assertFalse((t / 'profile-mem').exists()); self.assertEqual(port.g.dir, d.resolve())
+            # --stack-headroom alone: the copy has the bigger stack region and block, the alias region and the heap as they were
+            port.o.stack_headroom = 1; port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual(port.g.dir, (t / 'profile-mem' / d.name).resolve())
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_reserve'), port.g.int('mem_alias')), (0x50000000, 0x180000000, 0x118000000))
+            self.assertFalse((port.g.dir / 'patches.py').exists())
+            shutil.rmtree(t / 'profile-mem')
+            # both: one copy with both regions grown
+            port.o.alias_headroom = 16; port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_alias'), port.g.int('mem_reserve')), (0x50000000, 0x518000000, 0x580000000))
+            shutil.rmtree(t / 'profile-mem')
+            # --alias-headroom on a game without virtual address memory, with --stack-headroom: only the stack grows
+            tsv = d / 'game.tsv'; tsv.write_text(tsv.read_text(encoding='utf-8').replace('sys_resource\t0x1000000\n', 'sys_resource\t0\n'), encoding='utf-8')
+            port.g = game.load(d.name); port.mem_profile()
+            self.assertEqual((port.g.int('mem_stack'), port.g.int('mem_alias'), port.g.int('mem_reserve')), (0x50000000, 0x118000000, 0x180000000))
+            shutil.rmtree(t / 'profile-mem')
+            # --stack-headroom 0 and no --alias-headroom: no copy, the profile as it is
+            port.o.alias_headroom = None; port.o.stack_headroom = 0; port.g = game.load(d.name); port.mem_profile()
             self.assertFalse((t / 'profile-mem').exists()); self.assertEqual(port.g.dir, d.resolve())
         finally:
             os.environ.clear(); os.environ.update(environ); shutil.rmtree(d.parent, ignore_errors=True); shutil.rmtree(t, ignore_errors=True)

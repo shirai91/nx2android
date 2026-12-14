@@ -100,6 +100,27 @@ class MergedDumps(unittest.TestCase):
         self.assertEqual(nsp.merged_args('nx', 'keys', tagged, 'out', nsp.merged_version(tagged, 'v262144')),
                          ['nx', 'keys', '--merged', tagged, 'out', '--version', '262144'])
 
+    def test_an_untagged_merged_dump_names_the_update_it_really_holds(self):
+        # Issue #699: a card dump of OCTOPATH TRAVELER 0 holds update 1.0.1; taken for v327680 on its name alone, the port went on from a derived profile and failed on the
+        # device. nx_extract's content meta lines tell which update was extracted, and porter says so
+        untagged, tagged = self.dump('Merged.xci', [self.BASE, self.BASE + 0x800]), self.dump('Merged [v327680].xci', [self.BASE, self.BASE + 0x800])
+        log = self.root / 'extract_v327680.log'
+        g = {'title_id': f'{self.BASE:016x}'}
+        def said(text, path=untagged, name='v327680'):
+            log.write_text(text)
+            with patch.object(nsp, 'say') as say: nsp.merged_note(path, name, log, g)
+            return [c.args[0] for c in say.call_args_list]
+        meta = f'content meta {self.BASE:016x} type Application version 0\n'
+        one = meta + f'content meta {self.BASE + 0x800:016x} type Patch version 65536\n'
+        log.write_text(one)
+        self.assertEqual(nsp.merged_patches(log, self.BASE), [65536])
+        self.assertRegex(said(one)[0], r'^\[RED\] Merged\.xci holds update v65536, not v327680')
+        self.assertRegex(said(meta)[0], r'holds no update, not v327680')
+        self.assertEqual(said(meta + f'content meta {self.BASE + 0x800:016x} type Patch version 327680\n'), [])   # the update it was taken for
+        self.assertEqual(said(one, name='v0'), [])   # the base game alone
+        self.assertEqual(said(one, path=tagged), [])   # a [v] tag names the update: nx_extract --version stops on another one itself
+        self.assertEqual(nsp.merged_patches(self.root / 'none.log', self.BASE), None)
+
     def test_an_untagged_merged_update_is_left_out_when_a_tagged_one_is_there(self):
         self.dump('Merged.nsp', [self.BASE, self.BASE + 0x800])
         self.dump('Update [v262144].nsp', [self.BASE + 0x800])

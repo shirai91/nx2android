@@ -6,6 +6,7 @@ compiled unchanged; only unrelated texture/pipeline services and Vulkan calls
 are supplied by the fixture.
 """
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -50,7 +51,9 @@ def production():
     # Single-line production functions need their line, not the next function.
     for sig in ['vkpool_t *vk_pool_of(', 'uint32_t vk_pool_gen(', 'static vksub_t *cur(']:
         functions = functions.replace(function(core, sig), next(x for x in core.splitlines() if x.startswith(sig)) + '\n')
-    driver = function(replay, 'static uint64_t c2_handle(') + drvs + cache + memo + indirect
+    driver = (function(replay, 'static uint64_t c2_handle(')
+              + csrc.function(replay, 'static int ubo_sampler_merge(')
+              + csrc.function(replay, 'static uint32_t ubo_tex_raw(') + drvs + cache + memo + indirect)
     lifecycle = function(core, 'static void slot_recycle(')
     end_pass = next(x for x in replay.splitlines() if x.startswith('void vk_end_pass_land(')) + '\n'
     wrapper = ('stage_set(st, s, offsets, NULL)' if 'uint32_t *dofs, VkDescriptorBufferInfo *' in replay
@@ -84,9 +87,10 @@ class IndirectCompute(unittest.TestCase):
                         '-o', str(cls.exe)], check=True)
 
     def run_case(self, case):
+        env = {**os.environ, 'DM_VK_UBO_SAMPLER_MERGE': '0'}
         for dynamic in (0, 1):
             with self.subTest(dynamic=dynamic):
-                subprocess.run([str(self.exe), case, str(dynamic)], check=True, timeout=15)
+                subprocess.run([str(self.exe), case, str(dynamic)], check=True, timeout=15, env=env)
 
     def test_gpu_counts_and_cache_isolation(self):
         self.run_case('counts')

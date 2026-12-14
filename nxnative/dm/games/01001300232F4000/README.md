@@ -17,9 +17,8 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Game version
 
-- Update 1.0.5.
+- Updates 1.0.4 (v262144) and 1.0.5 (v327680).
 - The Chinese and Korean release.
-- The profile was checked with `v327680` (the `tested` row of android.tsv).
 
 ## Frame rate
 
@@ -30,8 +29,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Xiaomi 23117RK66C (Android 16) | not recorded | not recorded | 1.0.5 (v327680) | `v0.4.0` | playable |
-
-Tested on the Xiaomi 23117RK66C (Android 16).
+| OPPO Find X9 Ultra PMA110 (Android 17) | Adreno 840 | Turnip Mesa 27.0.0-devel (git-2648b2059f) | 1.0.4 (v262144) | `242fed9` | character creation and the opening village and cathedral scenes in Simplified Chinese |
 
 ## Options
 

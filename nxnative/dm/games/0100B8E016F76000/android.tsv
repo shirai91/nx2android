@@ -10,4 +10,4 @@ orientation	landscape
 env	DM_NVN_CPU_TEX2D_FIRST_USE=1
 env	DM_VK_GS_SPLIT=1
 readme_image	docs/images/nier-automata-asia.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.0

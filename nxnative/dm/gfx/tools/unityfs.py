@@ -186,6 +186,14 @@ Shader: string m_Name; SerializedShader m_ParsedForm; vector<data:unsigned int> 
 # and all 214 stripped Shader objects read to their exact ends. Keep the older layout intact: its pass headers still contain those two arrays.
 SHADER_6000_0 = SHADER_2022_3.replace('vector<data:Hash128> m_EditorDataHash; vector<data:UInt8> m_Platforms; ', '').replace(
     'bool! m_ShaderIsBaked\n', 'bool! m_ShaderIsBaked; GUID m_AssetGUID\n') + 'GUID: unsigned int data[0]; unsigned int data[1]; unsigned int data[2]; unsigned int data[3]\n'
+# The Unity 2021.3 Shader before 2021.3.10 (Nono Adventure, Unity 2021.3.3f1: no bundles, its 78 shaders in Data/*.assets and Data/Resources, all without type trees): 2022.3's
+#   without the player subprograms and parameter blob indices (2021.3.10), without the stage counts, and with the keyword state mask at the end of each pass instead of each program
+#   (2022.1 moved it). Found by reading every Shader of the game with each candidate and requiring each object to end at its size: only this one does (2026-12-09)
+SHADER_2021_3 = (SHADER_2022_3.replace('vector<data:vector<data:SerializedPlayerSubProgram>> m_PlayerSubPrograms; vector<data:vector<data:unsigned int>> m_ParameterBlobIndices; ', '')
+                 .replace('; vector<data:UInt16> m_SerializedKeywordStateMask\nSerializedPass', '\nSerializedPass')
+                 .replace('SerializedTagMap m_Tags\nSerializedSubShader', 'SerializedTagMap m_Tags; vector<data:UInt16> m_SerializedKeywordStateMask\nSerializedSubShader')
+                 .replace(' vector<data:unsigned int> stageCounts;', ''))
+assert SHADER_2021_3.count('m_SerializedKeywordStateMask') == 1 and 'm_PlayerSubPrograms' not in SHADER_2021_3 and 'stageCounts' not in SHADER_2021_3
 # The Unity 2020.3 Shader (Patrick's Parabox, Unity 2020.3.30f1: only Data/*.assets, its shaders the built-in ones in Data/Resources) matches the type tree in Fire Emblem Engage's bundles
 # (Unity 2020.3.18f1), whose hash is the same: global and local keyword indices per subprogram, every subprogram in m_SubPrograms, no parameter blobs, keyword names or stage counts
 SHADER_2020_3 = _SHADER_COMMON + '''SerializedSubProgram: unsigned int m_BlobIndex; ParserBindChannels m_Channels; vector<data:UInt16> m_GlobalKeywordIndices; vector<data:UInt16> m_LocalKeywordIndices; SInt8 m_ShaderHardwareTier; SInt8! m_GpuProgramType; SerializedProgramParameters m_Parameters; int m_ShaderRequirements
@@ -198,6 +206,11 @@ PPtr<Shader>: int m_FileID; SInt64 m_PathID
 PPtr<Texture>: int m_FileID; SInt64 m_PathID
 Shader: string m_Name; SerializedShader m_ParsedForm; vector<data:unsigned int> platforms; vector<data:vector<data:unsigned int>> offsets; vector<data:vector<data:unsigned int>> compressedLengths; vector<data:vector<data:unsigned int>> decompressedLengths; vector<data:UInt8> compressedBlob; vector<data:PPtr<Shader>> m_Dependencies; map<data:pair(string,PPtr<Texture>)>~ m_NonModifiableTextures; bool! m_ShaderIsBaked
 '''
+# The Unity 2020.3 Shader before 2020.3.2 (Nonogram Minimal, Unity 2020.3.1f1: 373 shaders in Data/*.assets and Data/Resources, all without type trees): the 2020.3 layout above
+#   without each program's common parameters and each constant buffer's partial flag, which 2020.3.2 added. Found by reading every Shader of the game with each candidate and requiring
+#   each object to end at its size: only this one does (2026-12-09)
+SHADER_2020_3_1 = SHADER_2020_3.replace('m_SubPrograms; SerializedProgramParameters m_CommonParameters', 'm_SubPrograms').replace('; bool! m_IsPartialCB', '')
+assert 'm_CommonParameters' not in SHADER_2020_3_1 and 'm_IsPartialCB' not in SHADER_2020_3_1
 # The Unity 2018.3 Shader (Raging Loop, Unity 2018.3.10f1: no bundles, its 48 shaders in Data/*.assets and Data/Resources), from Unity 2018.3.10f1's type tree as AssetRipper's TypeTreeDumps
 # records it (StructsDump/release/2018.3.10f1.dump), checked node for node with the flags: older than the common structs above (no conservative raster state, no buffer array sizes, no partial
 # constant buffers), the parameters in each subprogram, one segment per platform (offsets, compressedLengths and decompressedLengths are plain numbers per platform), no local keywords
@@ -238,6 +251,24 @@ SHADER_2019_4 = (SHADER_2018_3.replace('vector<data:UInt16> m_KeywordIndices;', 
                  .replace('vector<data:unsigned int> offsets; vector<data:unsigned int> compressedLengths; vector<data:unsigned int> decompressedLengths;',
                           'vector<data:vector<data:unsigned int>> offsets; vector<data:vector<data:unsigned int>> compressedLengths; vector<data:vector<data:unsigned int>> decompressedLengths;'))
 assert SHADER_2019_4.count('m_LocalKeywordIndices') == SHADER_2019_4.count('progRayTracing') == 1 and SHADER_2019_4.count('vector<data:vector<data:unsigned int>>') == 3
+# The Unity 2019.1 Shader (Depixtion, Unity 2019.1.5f1: its shaders in Data/Resources/unity default resources, which carries no type trees, and no bundles): 2018.3's with the keyword
+#   indices split into global and local, as in 2019.4, but without 2019.3's ray tracing program and per-tier blob offsets. Found by reading the file's 5 Shaders (type hash ba38e7fa…)
+#   with each candidate: only this one reads all of them to their ends (names, platform 19 and blob lengths as expected); 2018.3's, 2019.4's and the two in between fail (2026-12-09)
+SHADER_2019_1 = SHADER_2018_3.replace('vector<data:UInt16> m_KeywordIndices;', 'vector<data:UInt16> m_GlobalKeywordIndices; vector<data:UInt16> m_LocalKeywordIndices;')
+assert SHADER_2019_1.count('m_LocalKeywordIndices') == 1 and 'progRayTracing' not in SHADER_2019_1
+# The Unity 2017.1 Shader (Kingdom: New Lands, Unity 2017.1.2p1: no bundles, its shaders in Data/*.assets and Data/Resources), from 2017.1.2p1's type tree as AssetRipper's TypeTreeDumps
+# records it (StructsDump/release/2017.1.2p1.dump), checked node for node with the flags: 2018.3's without the zClip state, the multisampled texture flag, struct parameters in constant
+# buffers, the shader requirements per subprogram, the procedural instancing flag and the non-modifiable textures
+SHADER_2017_1 = (SHADER_2018_3.replace(' SerializedShaderFloatValue zClip;', '').replace(' bool m_MultiSampled;', '').replace(' vector<data:StructParameter> m_StructParams;', '')
+                 .replace('; int m_ShaderRequirements', '').replace('bool m_HasInstancingVariant; bool! m_HasProceduralInstancingVariant;', 'bool! m_HasInstancingVariant;')
+                 .replace(' map<data:pair(string,PPtr<Texture>)>~ m_NonModifiableTextures;', ''))
+assert not any(f in SHADER_2017_1 for f in ('zClip', 'm_MultiSampled', 'm_StructParams', 'm_ShaderRequirements', 'm_HasProceduralInstancingVariant', 'm_NonModifiableTextures'))
+# The Unity 2017.3 Shader (Kemono Friends Picross, Unity 2017.3.0b10: its shaders in Data/Resources/unity default resources, which carries no type trees, and no bundles), from
+# 2017.3.0b10's type tree as AssetRipper's TypeTreeDumps records it (StructsDump/release/2017.3.0b10.dump), checked node for node with the flags: 2018.3's without the procedural
+# instancing flag and the non-modifiable textures
+SHADER_2017_3 = (SHADER_2018_3.replace('bool m_HasInstancingVariant; bool! m_HasProceduralInstancingVariant;', 'bool! m_HasInstancingVariant;')
+                 .replace(' map<data:pair(string,PPtr<Texture>)>~ m_NonModifiableTextures;', ''))
+assert SHADER_2017_3 != SHADER_2018_3 and 'zClip' in SHADER_2017_3 and 'm_NonModifiableTextures' not in SHADER_2017_3
 # The Unity 2022.3 ComputeShader (Monster Train 2, Unity 2022.3.54f1: 12 in Data/sharedassets2.assets, which carries no type trees, and no bundle has one), from Unity 2022.3.54f1's type tree
 # as AssetRipper's TypeTreeDumps records it (StructsDump/release/2022.3.54f1.dump). Each kernel variant's code is a program code of one stage, compute (the layout of a Shader's subprogram code)
 COMPUTE_2022_3 = '''ComputeShaderResource: string name; string generatedName; int bindPoint; int samplerBindPoint; int texDimension
@@ -273,6 +304,11 @@ KNOWN_TREES = {(CLASS_SHADER, bytes.fromhex('ea424a5fc1e48db62144df956f9e1005'))
                (CLASS_SHADER, bytes.fromhex('a30e3dcf6c6d25153d6f64e5e41caf4e')): ('Shader', SHADER_2020_3),
                (CLASS_SHADER, bytes.fromhex('8db760073e1392061e4a36995f0735af')): ('Shader', SHADER_2018_3),
                (CLASS_SHADER, bytes.fromhex('ed2a06ce7fb8203f6efb5ab5e0ce20d5')): ('Shader', SHADER_2019_4),
+               (CLASS_SHADER, bytes.fromhex('ba38e7fa8c2561e09fad219bd4b98f3b')): ('Shader', SHADER_2019_1),
+               (CLASS_SHADER, bytes.fromhex('d8236c9bd87d85edb203acf352348124')): ('Shader', SHADER_2021_3),
+               (CLASS_SHADER, bytes.fromhex('472bfa4c1a5c40f3919aaa36ff509188')): ('Shader', SHADER_2020_3_1),
+               (CLASS_SHADER, bytes.fromhex('5d6434c04f879e08410f59355c6dfe0a')): ('Shader', SHADER_2017_1),
+               (CLASS_SHADER, bytes.fromhex('266d53113fa30d2b858f2768f92eaa14')): ('Shader', SHADER_2017_3),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('1a95529ac2eb1a97cd9d2a4356bd722f')): ('ComputeShader', COMPUTE_2019_4),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('d0171b849bb064b2424893e7d4809be5')): ('ComputeShader', COMPUTE_2020_3),
                (CLASS_COMPUTE_SHADER, bytes.fromhex('bfdf63ab0ce84d5a2c765ee560d90fe7')): ('ComputeShader', COMPUTE_2022_3),

@@ -7,4 +7,4 @@ orientation	landscape
 # Unity blits CPU-filled R16 heightmap sources (257x257) into the terrain heightmap target; without a first-use upload they stay zero and the ground goes flat/invisible
 env	DM_NVN_CPU_TEX2D_FIRST_USE=1
 readme_image	docs/images/rune-factory-5.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.0

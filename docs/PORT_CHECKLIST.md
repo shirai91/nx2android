@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**87 / 132 ported**
+**161 / 202 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -17,7 +17,10 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Animal Crossing: New Horizons · `01006F8002326000`
 - [ ] ANIMAL WELL · `010020D01AD24000` · profile here
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
-- [ ] ASTRAL CHAIN · `01007300020FA000` · upstream profile · 60 fps target with 1.0.1
+- [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
+- [x] ASTRONEER · `0100E63013E60000`
+- [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
+- [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · experimental
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
@@ -25,15 +28,18 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Bayonetta · `010076F0049A2000` · upstream profile
 - [ ] Big Brain Academy: Brain vs. Brain · `0100620012D6E000` · profile here
 - [x] Blasphemous 2 · `010040801A4C8000`
+- [x] BLAZBLUE CENTRALFICTION Special Edition · `0100EE800C93E000`
 - [ ] Brain Memory Training Academy · `0100F5D01DA3A000` · profile here
 - [x] Captain Toad: Treasure Tracker · `01009BF0072D4000`
 - [x] Cardfight!! Vanguard Dear Days 2 · `0100B6F01DAF6000`
 - [x] Castlevania: Belmont's Curse · `0100BA4026E94000`
 - [ ] Catherine: Full Body · `0100BF00112C0000` · profile here
 - [x] Celeste · `01002B30028F6000`
+- [x] Crash Team Racing Nitro-Fueled · `0100F9F00C696000`
 - [ ] Cult of the Lamb · `01002E7016C46000` · upstream profile · iPhone only, through Apple Arcade
 - [ ] Cuphead · `0100A5C00D162000` · profile here
 - [x] DARK SOULS: REMASTERED · `01004AB00A260000`
+- [x] Depixtion · `0100C9100FAE2000`
 - [ ] Digimon Story Cyber Sleuth: Complete Edition · `010014E00DB56000` · profile here
 - [x] Disco Elysium - The Final Cut · `01006C5015E84000`
 - [x] Divinity: Original Sin 2 - Definitive Edition · `010027400CDC6000`
@@ -42,6 +48,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000`
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
+- [x] Dying Light: Platinum Edition · `01008C8012920000`
 - [x] Fate/Samurai Remnant · `01003AE01AA76000` · experimental
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
@@ -49,51 +56,108 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] FINAL FANTASY X/X-2 HD Remaster · `0100BC300CB48000` · upstream profile
 - [x] Fire Emblem Engage · `0100A6301214E000`
 - [x] Fire Emblem: Three Houses · `010055D009F78000` · 60 fps with 1.2.0
+- [x] Five Nights at Freddy's: Help Wanted 2 · `010032F01F7CC000`
+- [x] Five Nights at Freddy's: Into the Pit · `010015F01C8EC000`
+- [x] Five Nights at Freddy's: Security Breach · `01009060193C4000`
+- [x] Five Nights at Freddy's: Sister Location · `01003B200E440000`
 - [x] FM24 Touch · `01008B101B87A000`
 - [x] Football Manager 26 Touch · `0100D4A023450000`
+- [x] Graveyard Keeper · `0100B6800B5C8000`
 - [x] Graveyard Keeper 2 · `0100005027A18000`
 - [x] Hades II · `0100A00019DE0000`
 - [ ] Hades · `0100535012974000` · profile here · iPhone only, through Netflix
+- [x] Hatsune Miku Logic Paint S · `0100B4101459A000`
 - [x] Hollow Knight: Silksong · `010013C00E930000`
 - [ ] Hyrule Warriors: Age of Calamity · `01002B00111A2000` · profile here · 60 fps with 1.3.0
+- [x] Kemono Friends Picross · `01004B100BDA2000`
+- [x] Kingdom: New Lands · `0100BD9004AB6000`
+- [x] Kingdom Two Crowns · `01005EF003FF2000`
 - [x] Kirby and the Forgotten Land · `01004D300C5AE000`
 - [x] Kirby's Return to Dream Land Deluxe · `01006B601380E000` · needs the console's firmware for its fonts
+- [x] Kubits Gallery · `0100D5701E874000`
+- [x] Library of Ruina · `0100E7A019246000`
+- [x] Logic Pic · `0100ADE018E72000`
 - [x] Lonely Mountains: Downhill · `0100A0C00E0DE000` · Retroid Pocket 6 / PurpleVK; brief visual glitches
 - [x] Luigi's Mansion 3 · `0100DCA0064A6000` · profile here · 60 fps with 1.4.0
 - [ ] Mario + Rabbids Kingdom Battle · `010067300059A000` · upstream profile
 - [ ] Mario + Rabbids Sparks of Hope · `0100317013770000` · upstream profile
 - [ ] Mario Kart 8 Deluxe · `0100152000022000` · profile here · no Mii heads
 - [x] Mario vs. Donkey Kong · `0100B99019412000`
+- [x] Mega Man 11 · `0100B0C0086B0000`
 - [x] Mega Man Battle Network Legacy Collection Vol. 1 · `010038E016264000`
 - [x] Mega Man Battle Network Legacy Collection Vol. 2 · `0100734016266000`
 - [x] Metroid Dread · `010093801237C000`
-- [ ] Monster Hunter Rise · `0100B04011742000` · profile here · 60 fps with 16.0.2
+- [x] Monster Hunter Rise · `0100B04011742000`
 - [ ] Monster Train 2 · `010051701FB46000` · profile here · 60 fps with 1.1.1 · only the first Monster Train is on mobile
+- [x] Mortal Kombat 11 · `0100F2200C984000`
+- [x] Moving Out · `0100C4C00E73E000`
+- [x] Moving Out 2 · `010065D018172000`
+- [x] My Nonogram Waifu: Forbidden Love · `010019801C616000`
 - [x] NEO: The World Ends with You · `010043B013C5C000`
 - [x] NieR:Automata The End of YoRHa Edition (Asia) · `0100B8E016F76000`
 - [x] NieR:Automata The End of YoRHa Edition · `010056B015FE8000` · profile here · boots with 1.0.3; save-loaded map and geometry corrected; broader gameplay checks pending; [test record](NIER_AUTOMATA_ANDROID_PORT.md)
 - [x] NOBUNAGA'S AMBITION: Shinsei · `01007AB012872000`
+- [x] Nono Adventure · `0100DC201AB0C000`
+- [x] Nonogram Minimal · `0100530012364000`
+- [x] Nonograms Prophecy · `0100FF500E738000`
 - [x] Octopath Traveler 0 (Chinese release) · `01001300232F4000`
 - [x] Octopath Traveler 0 · `01005270232F2000`
-- [ ] Octopath Traveler II · `0100A3501946E000` · upstream profile · 60 fps with 1.1.1
-- [x] OCTOPATH TRAVELER · `010057D006492000` · profile here
+- [x] Octopath Traveler II · `0100A3501946E000` · 60 fps with 1.1.1
+- [x] OCTOPATH TRAVELER · `010057D006492000` · plays; saving and a battle checked
 - [x] ŌKAMI HD · `0100276009872000`
+- [x] Ori and the Will of the Wisps · `01008DD013200000` · experimental; startup lock fix unavailable
 - [x] Paper Mario: The Origami King · `0100A3900C3E2000`
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
 - [ ] Persona 4 Golden · `010062B01525C000` · upstream profile
 - [ ] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Pic-a-Pix Deluxe · `01005F900416E000`
+- [x] Pic-a-Pix Pieces · `010065500C980000`
+- [x] Picross Juufuutei Raden's Guide for Pixel Museum · `01003D2020ABA000`
+- [x] Picross Logiart Grimoire · `010061501E5C4000`
+- [x] Picross Lord of the Nazarick · `010012100E8DC000`
+- [x] Picross Records of the Shield Hero · `01004C602018A000`
+- [x] Picross S · `0100BA0003EEA000`
+- [x] Picross S Capcom Classics Edition · `01009AD023F90000`
+- [x] Picross S Doraemon & F Characters Edition · `01002B901FA74000`
+- [x] Picross S Genesis & Master System Edition · `010089701567A000`
+- [x] Picross S Namco Legendary Edition · `010015101DEF8000`
+- [x] Picross S SNK Classics & NEOGEO Edition · `0100122023706000`
 - [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 / PurpleVK only; Pixel rendering issues
+- [x] Picross S2 · `0100C9600A88E000`
+- [x] Picross S3 · `010079200D330000`
+- [x] Picross S4 · `0100C250115DC000`
+- [x] Picross S5 · `0100AC30133EC000`
+- [x] Picross S6 · `010025901432A000`
+- [x] Picross S7 · `01009B2016104000`
+- [x] Picross S8 · `01002CE017D26000`
+- [x] Picross S9 · `010021A0197BA000`
+- [x] Picross X: Picbits vs Uzboross · `0100F08018840000`
+- [x] Picto Quest · `010043B00E1CE000`
+- [x] Pictooi · `0100C8B0153CE000`
+- [x] Picture Painting Puzzle 1000 · `0100A1A00C5D8000`
+- [x] Piczle Colors · `010029600CD44000`
+- [x] Piczle Cross Adventure · `01000EE010B40000`
+- [x] Piczle Cross: Rune Factory · `0100147020984000`
+- [x] Piczle Cross: Story of Seasons · `01003F201C5BA000`
+- [x] Piczle Lines 2: Into the Puzzleverse · `01008B1019442000`
+- [x] Piczle Lines DX · `01006960121A8001`
+- [x] Piczle Lines DX 500 More Puzzles! · `01006960121A8002`
+- [x] Piczle Puzzle and Watch Collection · `01001A30155B6000`
 - [ ] Pikmin 4 · `0100B7C00933A000` · upstream profile
+- [x] Pixel Puzzle Makeout League · `010000E00E612000`
 - [x] Pokémon Brilliant Diamond · `0100000011D90000`
 - [x] Pokémon Legends: Arceus · `01001F5010DFA000`
 - [x] Pokémon Legends: Z-A · `0100F43008C44000`
 - [x] Pokémon Mystery Dungeon Rescue Team DX · `01003D200BAA2000`
 - [x] Pokémon Scarlet · `0100A3D008C5C000`
 - [x] Pokémon Shield · `01008DB008C2C000`
+- [x] Pokémon Shining Pearl · `010018E011D92000`
 - [x] Pokémon Sword · `0100ABF008968000`
 - [x] Pokémon Violet · `01008F6008C5E000`
 - [ ] Portal · `01007BB017812000` · upstream profile · Android only on NVIDIA Shield TV
+- [x] Puppy Cross · `0100A2B013C4E000`
+- [x] Refunct · `01007A800D520000`
 - [ ] Return of the Obra Dinn · `010032E00E6E2000` · upstream profile
 - [x] Rhythm Heaven Groove · `0100D9F01D474000`
 - [ ] ROMANCE OF THE THREE KINGDOMS 8 REMAKE · `0100C2A01A730000` · profile here · controller only
@@ -104,7 +168,8 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
 - [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
-- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · experimental · 60 fps on the Adreno 740
+- [x] Squeakross: Home Squeak Home · `0100E1D01EB2E000`
+- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · 60 fps on the Adreno 740
 - [ ] SteamWorld Heist II · `010089C01E9CA000` · upstream profile
 - [ ] STEINS;GATE RE:BOOT · `01008BC024FDE000` · profile here
 - [x] Super Mario 3D World + Bowser's Fury · `010028600EBDA000`
@@ -114,10 +179,11 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Super Mario Odyssey · `0100000000010000`
 - [ ] Super Mario Party Jamboree · `0100965017338000` · upstream profile
 - [x] Super Robot Wars 30 · `0100ECB0129BE000`
-- [ ] Super Smash Bros. Ultimate · `01006A800016E000` · profile here · offline
+- [x] Super Smash Bros. Ultimate · `01006A800016E000` · profile here · offline
 - [ ] Taiko Risshiden V DX · `0100346017304000` · profile here · Japanese · played by touch
 - [x] Tales of Berseria Remastered · `01003FD01F22E000`
 - [x] Tales of Eternia Remastered · `010006E0230AC000`
+- [x] Terminator 2D: NO FATE · `0100B51020B68000`
 - [x] The Binding of Isaac: Afterbirth+ · `010021C000B6A000`
 - [x] The Great Ace Attorney Chronicles (Chinese release) · `0100D7F00FAAA000` · profile here
 - [ ] The Great Ace Attorney Chronicles · `010036E00FB20000` · profile here
@@ -128,12 +194,16 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] The World Ends with You -Final Remix- · `0100C1500B82E000`
 - [x] Tomodachi Life: Living the Dream · `010051F0207B2000`
 - [x] Toy Story 3 Complete Edition · `01001DC025BC4000` · Galaxy S23 Ultra; shaders in Octane zips, skinned characters need the USCALED vertex fetch fix
+- [x] Trials of Mana (Korean release) · `0100E2D00FE90000`
 - [x] Ultra Kaiju Monster Rancher · `01008E0019388000` · AYN Odin 2 / Turnip; tested through the tutorials and battles
 - [x] UNDER NIGHT IN-BIRTH Exe:Late[cl-r] · `010038C00EC34000`
 - [x] UNDER NIGHT IN-BIRTH II Sys:Celes · `0100BD401D18A000`
 - [x] Unicorn Overlord · `010069401ADB8000` · boots; saving and a full battle not tested yet
 - [x] Untitled Goose Game · `010082400BCC6000`
+- [x] Village in the Shade · `0100254027E50000`
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
+- [x] Voxelgram · `0100082010A4E000`
+- [x] Webbed · `0100842014E72000`
 - [ ] Xenoblade Chronicles 2 · `0100E95004038000` · upstream profile
 - [x] Xenoblade Chronicles 3 · `010074F013262000` · work in progress: some effects and models don't draw yet
 - [x] Xenoblade Chronicles X: Definitive Edition · `0100453019AA8000`

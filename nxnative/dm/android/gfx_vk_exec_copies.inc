@@ -154,27 +154,129 @@ static int depth_scale(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, VkImageSubres
     S.bound_pipe = VK_NULL_HANDLE;   // the compute pipeline took the bind point the replay's dispatches use
     return 1;
 }
+// A texture blit between formats that needs a transfer image (an sRGB texture over a UNORM image, a format change on either side) is drawn instead: one triangle into a
+// view of the destination in its texture's format, sampling the source level in its texture's format (dm/android/shaders/blitdraw.frag; the vertex shader is the masked
+// clear's). An sRGB view encodes as the transfer through an sRGB image did, and a filtered sample is what vkCmdBlitImage reads. Link's Awakening blits its 1920x1080
+// B10G11R11 scene into an sRGB texture over a UNORM image every frame: through transfer images that was three full-screen transfers and a driver allocation under each
+// vkCmdCopyImage (kgsl_sharedmem_alloc, a third of the replay thread on the Y700 with the transfer images kept). DM_VK_BLIT_DRAW=0 (live): transfer images, as before
+#include "blitdraw_frag.spv.h"
+static struct { VkPipelineLayout pl; VkDescriptorSetLayout dsl; VkSampler samp[2]; VkShaderModule vs, fs; int bad; VkFormat f[8]; VkPipeline p[8]; int n; } g_bd;
+static VkPipeline bd_pipeline(VkFormat fmt) {
+    for (int i = 0; i < g_bd.n; i++) if (g_bd.f[i] == fmt) return g_bd.p[i];
+    if (g_bd.bad || g_bd.n == 8 || !V.has_dynrender) return VK_NULL_HANDLE;
+    if (!g_bd.pl) {
+        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &b};
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
+        fi.codeSize = sizeof blitdraw_frag_spv; fi.pCode = blitdraw_frag_spv;
+        VkResult r = vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_bd.dsl);
+        VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &g_bd.dsl, 1, &pr};
+        if (!r) { void vk_dsl_register(VkDescriptorSetLayout l, const VkDescriptorSetLayoutBinding *b, uint32_t n); vk_dsl_register(g_bd.dsl, &b, 1); r = vkCreatePipelineLayout(V.dev, &pli, NULL, &g_bd.pl); }
+        for (int k = 0; k < 2 && !r; k++) { VkFilter f = k ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, NULL, 0, f, f, VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+            r = vkCreateSampler(V.dev, &si, NULL, &g_bd.samp[k]); }
+        if (!r) r = vkCreateShaderModule(V.dev, &vi, NULL, &g_bd.vs);
+        if (!r) r = vkCreateShaderModule(V.dev, &fi, NULL, &g_bd.fs);
+        if (r) { g_bd.bad = 1; VKRED_ONCE(117, "blit draw: layout, sampler or shader (%d): blits go through transfer images", r); return VK_NULL_HANDLE; }
+    }
+    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_bd.vs, "main", NULL},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_bd.fs, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
+    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba = {0, 0, 0, 0, 0, 0, 0, 0xf};
+    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR}; VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
+    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cb, &dy, g_bd.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(118, "blit draw: no pipeline for format %d: those blits go through transfer images", fmt); p = VK_NULL_HANDLE; }
+    vk_pipeline_cache_changed();
+    g_bd.f[g_bd.n] = fmt; g_bd.p[g_bd.n++] = p; return p;
+}
+static int blit_draw(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, const vkfmt_t *sf, const vkfmt_t *df, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c, int mir) {   // 1: drawn. mir: NVNcopyFlags' MIRROR_X 4 / MIRROR_Y 8 (CF_MIRROR_*, below)
+    { static unsigned chk; static int on = 1; if (!(chk++ & 63)) { const char *e = getenv("DM_VK_BLIT_DRAW"); on = !(e && !atoi(e)); } if (!on) return 0; }
+    if (s == d || s->samples > 1 || d->samples > 1 || s->d > 1 || d->d > 1 || s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || sf->is_int || df->is_int || sf->compressed || df->compressed || sf->dec || df->dec) return 0;
+    VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, sf->vk, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, df->vk, &dp);
+    if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) return 0;
+    int lin = (c->flags & 1) && (sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+    VkImageView sv = vk_img_view(s, sf->vk, ss.mipLevel, ss.baseArrayLayer, 0), dv = vk_img_view(d, df->vk, ds.mipLevel, ds.baseArrayLayer, 1);
+    if (!sv || !dv) return 0;
+    VkPipeline p = bd_pipeline(df->vk); if (!p) return 0;
+    uint32_t sw = s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1, sh = s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1, dw = d->w >> ds.mipLevel ? d->w >> ds.mipLevel : 1, dh = d->h >> ds.mipLevel ? d->h >> ds.mipLevel : 1;
+    float srw = (float)c->sr.width, srh = (float)(c->sr.height ? c->sr.height : 1), drw = (float)c->dr.width, drh = (float)(c->dr.height ? c->dr.height : 1);
+    float kx = srw / drw, ky = srh / drh, dx0 = (float)c->dr.xoffset, dy0 = (float)c->dr.yoffset;
+    // source texel = sx0 + (x - dx0)·k, or mirrored sx0 + (dx0 + dw - x)·k, over the source level's size
+    float m[4] = {(mir & 4 ? -kx : kx) / (float)sw, (mir & 8 ? -ky : ky) / (float)sh,
+                  ((float)c->sr.xoffset + (mir & 4 ? (dx0 + drw) * kx : -dx0 * kx)) / (float)sw, ((float)c->sr.yoffset + (mir & 8 ? (dy0 + drh) * ky : -dy0 * ky)) / (float)sh};
+    VkDescriptorSet set = vk_alloc_set(g_bd.dsl);
+    VkDescriptorImageInfo ii = {g_bd.samp[lin], sv, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
+    vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
+    VkRect2D area = {{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)(c->dr.height ? c->dr.height : 1)}};
+    int whole = !c->dr.xoffset && !c->dr.yoffset && area.extent.width == dw && area.extent.height == dh;
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, dv, VK_IMAGE_LAYOUT_GENERAL, VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
+                                    whole ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, area, 1, 0, 1, &ca, NULL, NULL};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_bd.pl, 0, 1, &set, 0, NULL);
+    VkViewport vp = {0, 0, (float)dw, (float)dh, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &area);
+    vkCmdPushConstants(cb, g_bd.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof m, m);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
+    static uint64_t nd; if (!nd++) VKLOG("texture blits between formats are drawn (the first: %dx%d format %d -> %dx%d format %d, filter %s; DM_VK_BLIT_DRAW=0: transfer images)", c->sr.width, c->sr.height, sf->vk, c->dr.width, c->dr.height, df->vk, lin ? "linear" : "nearest");
+    return 1;
+}
 enum { CF_MIRROR_X = 4, CF_MIRROR_Y = 8 };   // NVNcopyFlags (copy_t2t)
 // Transfer commands interpret image formats, not views. Family images are UNORM,
 // so an sRGB resolve/blit needs a temporary image in the texture's logical format.
-// Copying bytes into/out of it preserves encoding; retire it with this submission.
+// Copying bytes into/out of it preserves encoding.
+// The temporary images are kept for the next copy of the same format and size (XFER_KEEP of them, the least recently used one retired with the submission
+// open when it is replaced): Link's Awakening blits sRGB textures every frame, and an image made and retired per copy took 42% of the replay thread in
+// Qualcomm's driver on the Y700 (kgsl_sharedmem_alloc ioctls under vkCmdCopyImage at the new image's first use, 11% more in vkAllocateMemory: simpleperf;
+// replay 4.2 ms of 330 draws a frame in Mabe Village, docked). A kept image's contents are never read before a copy writes them (UNDEFINED → GENERAL
+// below), and every use is between full barriers (copy_t2t), so one image serves any number of copies in and across submissions.
+// DM_VK_XFER_KEEP=0 (start-up): made and retired per copy, as before
+enum { XFER_KEEP = 16 };
+typedef struct { VkImage im; VkDeviceMemory mem; void *sub; VkFormat fmt; uint32_t w, h; uint64_t used; } xfer_img_t;
+static xfer_img_t g_xfer[XFER_KEEP]; static uint64_t g_xfer_tick, g_xfer_made, g_xfer_reused;
 static VkImage transfer_image(VkCommandBuffer cb, VkFormat fmt, uint32_t w, uint32_t h) {
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
-        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
-    VkImage im; VkResult r = vkCreateImage(V.dev, &ci, NULL, &im);
-    if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
-    if (r) { VKRED_ONCE(108, "transfer image creation failed (%d): %ux%u format %d, copy skipped", r, w, h, fmt); return VK_NULL_HANDLE; }
-    VkMemoryRequirements rq; vkGetImageMemoryRequirements(V.dev, im, &rq);
-    VkDeviceSize off; void *sub;
-    VkDeviceMemory mem = vk_image_memory(&rq, vk_mem_type(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &off, &sub);
-    if (!mem) { VKRED_ONCE(109, "transfer image allocation failed (%llu bytes): copy skipped", (unsigned long long)rq.size); vkDestroyImage(V.dev, im, NULL); return VK_NULL_HANDLE; }
-    r = vkBindImageMemory(V.dev, im, mem, off);
-    if (sub) vk_defer_free_image_sub(im, sub); else vk_defer_free_image(im, mem);
-    if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
-    if (r) { VKRED_ONCE(110, "transfer image memory binding failed (%d): copy skipped", r); return VK_NULL_HANDLE; }
-    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+    static int keep = -1; if (keep < 0) { const char *e = getenv("DM_VK_XFER_KEEP"); keep = !(e && !atoi(e)); }
+    VkImage im = VK_NULL_HANDLE; int slot = -1;
+    if (keep) for (int i = 0; i < XFER_KEEP; i++) if (g_xfer[i].im && g_xfer[i].fmt == fmt && g_xfer[i].w == w && g_xfer[i].h == h) { slot = i; im = g_xfer[i].im; g_xfer_reused++; break; }
+    if (!im) {
+        VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkResult r = vkCreateImage(V.dev, &ci, NULL, &im);
+        if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
+        if (r) { VKRED_ONCE(108, "transfer image creation failed (%d): %ux%u format %d, copy skipped", r, w, h, fmt); return VK_NULL_HANDLE; }
+        VkMemoryRequirements rq; vkGetImageMemoryRequirements(V.dev, im, &rq);
+        VkDeviceSize off; void *sub;
+        VkDeviceMemory mem = vk_image_memory(&rq, vk_mem_type(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &off, &sub);
+        if (!mem) { VKRED_ONCE(109, "transfer image allocation failed (%llu bytes): copy skipped", (unsigned long long)rq.size); vkDestroyImage(V.dev, im, NULL); return VK_NULL_HANDLE; }
+        r = vkBindImageMemory(V.dev, im, mem, off);
+        if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
+        if (r || !keep) { if (sub) vk_defer_free_image_sub(im, sub); else vk_defer_free_image(im, mem); }
+        if (r) { VKRED_ONCE(110, "transfer image memory binding failed (%d): copy skipped", r); return VK_NULL_HANDLE; }
+        if (keep) {   // the least recently used slot is replaced; its image goes once the GPU is past the submission open now
+            slot = 0; for (int i = 1; i < XFER_KEEP; i++) if (!g_xfer[i].im || (g_xfer[slot].im && g_xfer[i].used < g_xfer[slot].used)) slot = i;
+            xfer_img_t *o = &g_xfer[slot]; if (o->im) { if (o->sub) vk_defer_free_image_sub(o->im, o->sub); else vk_defer_free_image(o->im, o->mem); }
+            *o = (xfer_img_t){im, mem, sub, fmt, w, h, 0};
+        }
+        if (++g_xfer_made <= 4 || !(g_xfer_made & (g_xfer_made - 1)))
+            VKLOG("transfer images: %llu made (the last %ux%u format %d), %llu copies took a kept one%s", (unsigned long long)g_xfer_made, w, h, fmt, (unsigned long long)g_xfer_reused, keep ? "" : " (DM_VK_XFER_KEEP=0: none kept)");
+    }
+    if (slot >= 0) g_xfer[slot].used = ++g_xfer_tick;
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, im, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);   // (after a kept image's last copy)
     return im;
 }
 // A texture copy into a LINEAR texture in CPU-visible memory: on the Switch the copy writes the texture's storage, which the CPU then reads. Here it writes the Vulkan
@@ -245,6 +347,15 @@ static void copy_t2t(const p_copy_t2t *c) {
     vk_watch(s, "copy source"); vk_watch(d, "copy destination");
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, s); vk_tex_prepare(cb, d); vk_img_barrier_all(cb);
     VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
+    // sub_of picks one aspect for VkBufferImageCopy; a texture-to-texture copy copies both depth and stencil on combined
+    // formats (The Legend of Zelda: Echoes of Wisdom copies its 1024x576 D24S8 depth-stencil target into a second one before
+    // its rift stencil-volume pass and samples the copy's stencil in its rift shaders), and STENCIL_BIT on STENCIL8 over D24S8.
+    if (!(c->flags & DM_COPY_RESOLVE)) {
+        VkImageAspectFlags as = (sf->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (sf->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags ad = (df->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (df->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags both = (as ? (s->aspect & as) : s->aspect) & (ad ? (d->aspect & ad) : d->aspect);
+        if (both) ss.aspectMask = ds.aspectMask = both;
+    }
     // Vulkan refuses (vkEndCommandBuffer fails for the whole submission) a region outside either image or a blit the format cannot do: regions are clipped
     // to both images' levels, a copy with nothing left is skipped
     int32_t sw = (int32_t)(s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1), sh = (int32_t)(s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1);
@@ -267,7 +378,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (k.sr.width <= 0 || k.sr.height <= 0 || k.dr.width <= 0 || k.dr.height <= 0) { vk_img_barrier_all(cb); return; }
     if (!(c->flags & DM_COPY_RESOLVE) && (mir || !(k.sr.width == k.dr.width && k.sr.height == k.dr.height && sf->vk == df->vk))) {   // a blit: both formats must allow it (and linear filtering)
         VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, sf->vk, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, df->vk, &dp);
-        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect)) {
+        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect) || ((s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) && s->fmt != d->fmt)) {
             if (depth_scale(cb, s, d, ss, ds, &k)) return;
             VKRED_ONCE(75, "texture blit between formats %d → %d that cannot be blitted (%dx%d → %dx%d, present %llu): skipped", s->fmt, d->fmt, k.sr.width, k.sr.height, k.dr.width, k.dr.height, (unsigned long long)g_tex_frame); vk_img_barrier_all(cb); return; }
         if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) || (s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) k.flags &= ~1u;   // nearest where linear is not allowed
@@ -295,6 +406,8 @@ static void copy_t2t(const p_copy_t2t *c) {
         VkImageCopy r = {ss, {c->sr.xoffset, c->sr.yoffset, s->layers > 1 ? 0 : c->sr.zoffset}, ds, {c->dr.xoffset, c->dr.yoffset, d->layers > 1 ? 0 : c->dr.zoffset},
                          {(uint32_t)c->sr.width, (uint32_t)(c->sr.height ? c->sr.height : 1), s->layers > 1 ? 1 : (uint32_t)(c->sr.depth ? c->sr.depth : 1)}};
         vkCmdCopyImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    } else if ((s->fmt != sf->vk || d->fmt != df->vk) && blit_draw(cb, s, d, sf, df, ss, ds, c, mir)) {
+        // drawn (blit_draw): no transfer images
     } else {
         VkImageBlit r = {ss, {{c->sr.xoffset, c->sr.yoffset, 0}, {c->sr.xoffset + c->sr.width, c->sr.yoffset + (c->sr.height ? c->sr.height : 1), 1}},
                          ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + (c->dr.height ? c->dr.height : 1), 1}}};

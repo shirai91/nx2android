@@ -1,0 +1,22 @@
+# Atelier Ryza: Ever Darkness & the Secret Hideout DX on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Gust's engine on SDK 18.3.2, update 1.2.0; game.tsv started as porter's provisional profile and was checked by hand against the survey.
+# On the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Mesa Turnip KIMCHI v26.0.0_R8 through --vulkan-driver) on 2026-12-03, driven by controller keys and
+# DM_CTL: the title, a new game's prologue (played through by hand), saving, Load Game after a restart, battles, Kurken Island's town, the main menu.
+# Why the first port drew wrong: 33 shaders fetch a texture buffer through a 1D fetch and the survey has no type for the slot; shader_facts_manual.tsv types those
+# slots as buffers (shader_facts.tsv is the merged result). 3 "reads zeros" conflicts stay (shaders 269f64bd2d41279f slot 1, 6530298e24e29fb7 slot 20, 9e7f9d95efb19a34
+# slot 20) with no visible effect.
+# The game presents at interval 2 (30 fps) in the field; title, loading and menus present at interval 1 and game.tsv's fps_ceiling holds them at 30 (pacing fixed30 too).
+# A 60 fps test (interval 1 forced) did not reach 60 and used far more power. GPU work is about 21-25 ms a frame (3D at 1600x900 into a 1920x1080 composite); the GPU
+# already runs at its top clock (680 MHz) at 30 fps, so DM_GPU_TURBO changes nothing. Passes 14 (G-buffer), 18 (shadows), 22 (lighting) and 26 (post) are most of the
+# frame and have no shortcut that keeps the picture; dynamic resolution was not added, because it would lower the picture and TU_DEBUG=sysmem (below) cut the power.
+status	playable
+tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
+package	org.nx2a.atelierryza1dx
+orientation	landscape
+readme_image	docs/images/atelier-ryza-1-dx.jpg
+readme_tag	v0.5.0
+pacing	fixed30
+# TU_DEBUG=sysmem (Turnip only): draws straight to memory instead of GMEM binning. The frame splits its 1600x900 G-buffer work into
+# six render passes in a row on the same targets (passes 4-9), each loading and storing them. A/B/A/B in Kurken Island's town square,
+# 30 fps, 30 s samples, discharging: default 1555-1564 mA / GPU 77.3-78.1 %, sysmem 1488-1516 mA / GPU 75.0-76.0 % (about 4 % less).
+env	TU_DEBUG=sysmem

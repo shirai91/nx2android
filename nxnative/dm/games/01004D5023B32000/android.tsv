@@ -1,0 +1,20 @@
+# Atelier Ryza 2: Lost Legends & the Secret Fairy DX on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Gust's engine on SDK 18, update 1.1.0 (v65536); game.tsv started as porter's provisional profile and was checked by hand against the survey.
+# On the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Mesa Turnip KIMCHI v26.0.0_R8 through --vulkan-driver) on 2026-12-05, driven by controller keys and
+# DM_CTL: the title, a new game's opening (played by hand, no graphical or audio glitches seen), Load Game, the field.
+# Why the first port drew wrong: 22 shaders fetch a texture buffer through a 1D integer texel fetch whose type the machine code does not give, so the host bound a
+# dummy where the game binds a texture buffer and skinned characters broke. shader_facts_manual.tsv types those slots as buffers (23 rows; shader_facts.tsv is the
+# merged result) and game.tsv sets android_fetch1d buffer and android_tbuf_2d_row on. 8 shaders still print a [RED] "reads texture slot N as a texel buffer but a
+# texture of target 1 is bound" line (269f64bd2d41279f slots 0 and 1, 786729fa8e95596d slots 16-18 and 20, d9d6d8a8e907d78f, and slot 20 of 61214045037cfe52, 0442cee8af5b7903, 4c4527d6b21ececc, 3440f5a75b174028, e64ee125c53ad81c; seen after a clean first launch) for compressed (format 0x42) 512x512
+# and 4x4 textures; characters draw right, so these look like stale or placeholder bindings. The yield watchdog names the main thread once a run (about 60,000 yields a second for 30 s at sdk+0xc43010); frames stay at 30 fps.
+# The game presents at interval 2 (30 fps) in the field; title, loading and menus present at interval 1 and game.tsv's fps_ceiling holds them at 30 (pacing fixed30
+# too). GPU work is 24-26 ms a frame in the field, so 60 fps is out of reach. TU_DEBUG=sysmem did not help here (about 1395 mA with it against 1240 mA without) and
+# is not set. Dynamic resolution was not added: DM_DYN_SCALE's clock steering changes nothing (no target changes size), and forcing the engine's own console
+# 3D levels (1920x1080, 1600x900, 1440x810; bytes at main+0x1840241/2) through a patch gave no GPU gain (gpu busy 71% at full level against 73% at the lowest).
+status	experimental
+tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
+package	org.nx2a.atelierryza2dx
+orientation	landscape
+readme_image	docs/images/atelier-ryza-2-dx.jpg
+readme_tag	v0.5.0
+pacing	fixed30

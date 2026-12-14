@@ -1,0 +1,37 @@
+# Moving Out 2: Unity 2021.3.16f1 IL2CPP with FMOD on SDK 14.3.1, update 1.3.315 (v327680).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the alias region is 8 GB (below), the other memory keys are the survey's, held on Android (boot, play, saves, a reload).
+
+# ---- Identity ----
+title_id	010065D018172000
+program_id	010065D018172000
+
+# ---- App ----
+name	Moving Out 2
+ipa	MovingOut2.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v327680	1.3.315	main=c552b6464e7348a7bb261a708b353137	subsdk0=75c83c09e25f9a4e60bd960815722e86	sdk=2587a39ac2547a780ec0e4b77e22afab
+package	v327680
+shader_versions	v327680
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/basecampaignlevels_scenes_all.bundle
+zip_store	.assets:.bank:.bundle:.dat:.json:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+# An 8 GB alias region (reserve = alias + 0x28000000), as Rune Factory 3 Special: Unity maps over 3 GB of address regions beside StandardAllocator's, and with the survey's
+# 4.38 GB the 33rd region found no free range at 0.6 s (AllocateAddressRegion 0x1803) and the game crashed at start
+mem_reserve	0x228000000
+mem_alias	0x200000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Moving Out 2 shaders (6,986 from the Addressables bundles in StreamingAssets/aa/Switch, Data and Data/Resources, Unity 2021.3)

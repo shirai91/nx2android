@@ -1,0 +1,36 @@
+# Hatsune Miku Logic Paint S (0100B4101459A000): Unity on NVN, SDK 18, update 1.2.3 (v458752). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100B4101459A000
+program_id	0100B4101459A000
+
+# ---- App ----
+name	HatsuneMikuLogicPaintS
+ipa	HatsuneMikuLogicPaintS.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v458752	1.2.3	main=289b8b483700b2f21625016cc6139e94	subsdk0=6b29d0c7a23a7c0bf7fb98699cc8bcb7	sdk=6075151627016eef437c1312f2e3ed56
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.assets.resS
+zip_store	.assets:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at 0.88 s 84 regions held 4.07 GB with 0.95 GB mapped, the guessed 4.375 GB alias region refused the next (0x1803) and the game crashed.
+# A 16 GB alias region, as Picross S4's; the heap region is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	HatsuneMikuLogicPaintS shaders

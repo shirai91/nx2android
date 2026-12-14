@@ -236,6 +236,9 @@ VkFormat vk_int_fmt(uint32_t bytes, int sint) {
 // size, for storage views that read or write their raw bits (tex_desc_for). A cross-class list may make Adreno / Turnip drop UBWC on those images, which was not
 // measured, so only a profile that needs it turns it on (DM_VK_UBWC=7); without it such a view falls back to the image's own format (vk_tex_view_as)
 static int ubwc_mode(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_UBWC"); v = e ? atoi(e) : 3; } return v; }
+// Some titles bind display or uncompressed colour textures as storage images without setting NVN_TEXTURE_FLAGS_IMAGE.
+static int display_storage(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_DISPLAY_STORAGE"); v = e && atoi(e); } return v; }
+static int storage_usage(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_STORAGE_USAGE"); v = e && atoi(e); } return v; }
 static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     vkimg_t *im = calloc(1, sizeof *im);
     const nvn_texdesc *d = &t->d;
@@ -247,7 +250,9 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    if ((d->flags & NVN_TEXTURE_FLAGS_IMAGE) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+    if (((d->flags & NVN_TEXTURE_FLAGS_IMAGE) || (display_storage() && (d->flags & NVN_TEXTURE_FLAGS_DISPLAY)) ||
+         (storage_usage() && !f->compressed && !f->dec && !f->depth && !f->stencil)) &&
+        (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
     // a block-compressed texture can be drawn into through a view in the uncompressed format of its block size (Mario Kart 8 Deluxe writes BC3 blocks into its
     // reflection cubemaps through RGBA32UI views): with EXTENDED_USAGE the image may carry a usage its own format lacks, and an attachment view needs it on the image
     if (f->compressed && !f->dec && (f->bpb == 16 || f->bpb == 8)) { VkFormatProperties up; vkGetPhysicalDeviceFormatProperties(V.pd, f->bpb == 16 ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32_UINT, &up);
@@ -288,6 +293,26 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return im;
 }
+vkimg_t *vk_img_twin(const vkimg_t *im) {
+    vkimg_t *t = calloc(1, sizeof *t); if (!t) return NULL;
+    t->usage = im->usage; t->cflags = im->cflags; t->fmt = im->fmt; t->vtype = im->vtype; t->aspect = im->aspect;
+    t->w = im->w; t->h = im->h; t->d = im->d; t->layers = im->layers; t->levels = im->levels; t->samples = im->samples; t->target = im->target; t->nvn_format = im->nvn_format;
+    t->fixed_fmt = im->fixed_fmt; t->fmt2 = im->fmt2; t->fmt_cls[0] = im->fmt_cls[0]; t->fmt_cls[1] = im->fmt_cls[1];
+    VkFormat fl[4] = {im->fmt}; uint32_t nfl = 1;
+    if (im->fmt2) fl[nfl++] = im->fmt2;
+    if (im->fmt_cls[0]) fl[nfl++] = im->fmt_cls[0];
+    if (im->fmt_cls[1]) fl[nfl++] = im->fmt_cls[1];
+    VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, nfl, fl};
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, im->fixed_fmt ? &fli : NULL, im->cflags,
+        im->target == 2 ? VK_IMAGE_TYPE_3D : im->target == 0 || im->target == 3 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, im->fmt, {im->w, im->h, im->d}, im->levels, im->layers,
+        (VkSampleCountFlagBits)im->samples, VK_IMAGE_TILING_OPTIMAL, im->usage, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+    if (vkCreateImage(V.dev, &ci, NULL, &t->img)) { free(t); return NULL; }
+    VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, t->img, &req); VkDeviceSize moff;
+    if (!(t->mem = vk_image_memory(&req, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &moff, &t->sub))) { vkDestroyImage(V.dev, t->img, NULL); free(t); return NULL; }
+    VKCHK(vkBindImageMemory(V.dev, t->img, t->mem, moff));
+    t->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return t;
+}
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im) {
     if (im->layout == VK_IMAGE_LAYOUT_GENERAL) return;
     VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
@@ -313,19 +338,22 @@ int nvn_sparse_pool(const void *pool); uint64_t nvn_sparse_gen(void); uint64_t n
 int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp); void nvn_sparse_protect(const void *pool, uint64_t a, uint64_t n);
 static int sparse_tex(const tex_t *t) { return t->pool && nvn_sparse_pool(t->pool); }
 uint64_t g_pkg_n, g_pkg_bytes, g_pkg_ns;   // packaged texture uploads: count, bytes, CPU time (the replay's per-frame line)
-static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes);
+static uint64_t g_pkg_raced;   // uploads during which the game wrote the texture (vk_tex_sweep's line)
+static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since);
 static uint64_t pkg_hash(const uint8_t *m, size_t n) {   // FNV-1a over 8-byte words
     uint64_t h = 1469598103934665603ull; size_t i = 0;
     for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, m + i, 8); h = (h ^ w) * 1099511628211ull; }
     for (; i < n; i++) h = (h ^ m[i]) * 1099511628211ull;
     return h;
 }
-static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes) {
+// since: only the levels and layers with a page written after that stamp (an upload again of an image that holds every earlier one), or NULL for all of them
+static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
-    pkg_upload_(im, t, f, track_writes);
-    clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += t->L.size;
+    size_t n = pkg_upload_(im, t, f, track_writes, since);
+    clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += n;
 }
-static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes) {
+// → the bytes of guest storage taken: all of it, or the levels and layers written since
+static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     { static int n; const char *e = getenv("DM_VK_LOG_UPLOADS"); if (e && atoi(e) && n < 60) { n++;   // which packaged textures are (re-)uploaded
         VKLOG("upload: serial %llu %ux%ux%u nvn format %#x (vk %d) target %d levels %u layers %u flags %#x stride %u size %llu mem %p, tileH*100+pkg_block_h %d%s",
               (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, f->vk, t->d.target, im->levels, im->layers, t->d.flags, t->d.stride, (unsigned long long)t->L.size,
@@ -334,38 +362,57 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track
     VkCommandBuffer cb = vk_upload_cmd();
     if (im->layout != VK_IMAGE_LAYOUT_GENERAL) vk_tex_prepare(cb, im);
     const uint8_t *mem = t->mem; uint8_t *copy = NULL;
+    // The stamp is taken before the pages are made read-only: a write by another thread that lands while they are (its fault or preparation stamps it) is then newer than
+    // the stamp, and the next lookup uploads it. Taken after, a write stamped in between was older than the stamp and never uploaded: the image kept what the deswizzle
+    // read, maybe half of it. With a whole upload the game's next write anywhere in the texture made up for it; with a partial one (below) only a write into the same
+    // level and layer does
+    uint64_t s0 = nvn_dirty_now();
     if ((im->pkg_sparse = sparse_tex(t))) {   // through the page table (see above); its physical pages stay protected, so no sweep releases them (pkg_mem NULL)
-        im->pkg_vgen = nvn_sparse_gen(); nvn_sparse_protect(t->pool, (uint64_t)(uintptr_t)t->mem, t->L.size); im->pkg_stamp = nvn_dirty_now(); im->pkg_seen = im->pkg_stamp;
+        im->pkg_vgen = nvn_sparse_gen(); nvn_sparse_protect(t->pool, (uint64_t)(uintptr_t)t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_seen = im->pkg_stamp;
         im->pkg_span = NULL; im->pkg_mem = NULL; im->pkg_len = 0; im->pkg_released = 0;
-        if (!(copy = malloc(t->L.size))) return;
+        if (!(copy = malloc(t->L.size))) return 0;
         uint64_t miss = nvn_sparse_copy(t->pool, copy, (uint64_t)(uintptr_t)t->mem, t->L.size); mem = copy;
         { static int n; const char *e = getenv("DM_VK_LOG_SPARSE"); if (e && atoi(e) && n < 400) { n++;   // which sparse textures are read, and how much of them was not mapped yet
             VKLOG("sparse upload: serial %llu %ux%ux%u format %#x levels %u flags %#x size %#llx mem %p pool %p tileH %u: %#llx bytes not mapped%s", (unsigned long long)t->serial, t->d.width, t->d.height,
                   t->d.depth, t->d.format, im->levels, t->d.flags, (unsigned long long)t->L.size, (const void *)t->mem, t->pool, t->L.tileH, (unsigned long long)miss, im->packaged > 1 ? " (again)" : ""); } }
-    } else if (track_writes) {
-        nvn_dirty_protect(t->mem, t->L.size);
-        im->pkg_stamp = nvn_dirty_now(); im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
-        im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0; im->pkg_hash = pkg_hash(t->mem, t->L.size);
     }
     int linear = (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
+    // An upload again of a block-linear image with more than one level or layer: only the levels and layers with a page written after `since` are deswizzled
+    // and copied, the rest of the image holding the storage as of then. NieR:Automata writes regions of 512x512 arrays of 16 and 32 MB with WriteTexels about
+    // 70 times a frame (hle_nvn.c marks only the level and layers written): uploaded whole, they took 7-9 MB of deswizzling a frame in the City Ruins and 2.5-3 ms
+    // of the replay (up to 33 MB and 12.8 ms in a fight); level by level it was 0.4-1 MB and 0.4-0.6 ms. The pages are protected and stamped before the check,
+    // so a write racing it is seen either now or at the next lookup
+    int part = since && track_writes && !im->pkg_sparse && !linear && !f->dec && t->L.layers == im->layers && (im->levels > 1 || im->layers > 1);
+    if (!im->pkg_sparse && track_writes) {
+        nvn_dirty_protect(t->mem, t->L.size);
+        im->pkg_stamp = s0; im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
+        im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
+        // (a hash of all of it would cost about what the partial upload saves; the GPU-written check below uploads an image whose hash is not its storage's)
+        if (part) im->pkg_nohash = 1; else { im->pkg_hash = pkg_hash(t->mem, t->L.size); im->pkg_nohash = 0; }
+    }
+    size_t took = 0;
     unsigned bw = f->bw ? f->bw : 1, bh = f->bh ? f->bh : 1, bpb = f->bpb;
-    if (!bpb) { free(copy); VKRED_ONCE(12, "packaged texture format %#x has no block size", t->d.format); return; }
+    if (!bpb) { free(copy); VKRED_ONCE(12, "packaged texture format %#x has no block size", t->d.format); return 0; }
     for (unsigned lv = 0; lv < im->levels; lv++) {
         uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1, z = im->d >> lv ? im->d >> lv : 1;
         uint32_t bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh; size_t pitch = (size_t)bx * bpb, slab = pitch * by * z;
         for (unsigned ly = 0; ly < im->layers; ly++) {
+            uint64_t sl_off, sl_len;
+            if (part) { if (!nvn_tex_level_slice(&t->d, &t->L, lv, ly, &sl_off, &sl_len)) took += slab; else if (nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) took += sl_len; else continue; }
             VkBuffer sb; VkDeviceSize so; uint8_t *blocks = f->dec ? malloc(slab) : NULL, *dst = blocks ? blocks : vk_scratch(slab, 16, &sb, &so);
-            if (f->dec && !blocks) { free(copy); return; }
+            if (f->dec && !blocks) { free(copy); return took; }
             if (linear) {   // linear storage: rows of the texture's stride, one level, one layer
                 size_t stride = t->d.stride ? t->d.stride : pitch;
                 for (uint32_t y = 0; y < by * z; y++) memcpy(dst + y * pitch, mem + (size_t)y * stride, pitch);
-            } else if (nvn_deswizzle(&t->d, lv, ly, mem, dst, pitch)) { free(blocks); free(copy); VKRED_ONCE(13, "deswizzle refused texture format %#x target %d", t->d.format, t->d.target); return; }
+            } else if (nvn_deswizzle(&t->d, lv, ly, mem, dst, pitch)) { free(blocks); free(copy); VKRED_ONCE(13, "deswizzle refused texture format %#x target %d", t->d.format, t->d.target); return took; }
             if (blocks) { dst = vk_scratch((size_t)w * h * z * f->dbpp, 16, &sb, &so); bc_decode(f, blocks, pitch, w, h, z, dst); free(blocks); }   // (BC the device lacks)
             VkBufferImageCopy r = {so, 0, 0, {im->aspect & VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
             vkCmdCopyBufferToImage(cb, sb, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         }
     }
     free(copy);
+    if (!im->pkg_sparse && track_writes && nvn_dirty_now() != s0 && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, s0)) __atomic_fetch_add(&g_pkg_raced, 1, __ATOMIC_RELAXED);
+    return part ? took : t->L.size;
 }
 static int packaged_tex(const tex_t *t);
 enum { TEX_CONTENT_NONE, TEX_CONTENT_TRACKED, TEX_CONTENT_INITIAL };
@@ -402,6 +449,7 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
 static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+    if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     akey ks[64]; int n = 0;
@@ -451,21 +499,24 @@ static vkimg_t *vk_tex_(const tex_t *t) {
         if (packaged_tex(t) || (im->packaged && !im->gpu_w) || (first && nvn_ft_written(t))) content = TEX_CONTENT_TRACKED;
         else if (first) content = cpu_content_tex(t, f);
     }
-    if (content == TEX_CONTENT_INITIAL) pkg_upload(im, t, f, 0);
+    if (content == TEX_CONTENT_INITIAL) pkg_upload(im, t, f, 0, NULL);
     else if (content == TEX_CONTENT_TRACKED) {
         im->pkg_used = g_tex_frame;
-        if (!im->packaged) { im->packaged = 1; pkg_upload(im, t, f, 1); }
+        if (!im->packaged) { im->packaged = 1; pkg_upload(im, t, f, 1, NULL); }
         else {
             uint64_t now = nvn_dirty_now();
-            if (im->pkg_sparse) { if (nvn_sparse_since(t->pool, (uint64_t)(uintptr_t)t->mem, t->L.size, im->pkg_vgen, im->pkg_stamp)) pkg_upload(im, t, f, 1); }   // mapped or written since
+            if (im->pkg_sparse) { if (nvn_sparse_since(t->pool, (uint64_t)(uintptr_t)t->mem, t->L.size, im->pkg_vgen, im->pkg_stamp)) pkg_upload(im, t, f, 1, NULL); }   // mapped or written since
             else if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) {   // pages written since the upload
                 // The GPU wrote the image since (a compute shader's image stores, a copy, a render) and its storage still holds the bytes of the upload: the writes were around
                 // it on shared pages, and an upload would put the CPU's bytes over the GPU's. Monster Hunter Rise's spot light profiles (512x1x64 R16F, written by a compute
                 // shader into memory the game had zeroed) were uploaded again as zeros at presents 60 and 1079: every spot light's profile read 0 and the faces lit only by
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
-                if (im->gpu_w && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = nvn_dirty_now(); im->pkg_released = 0;
+                if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
-                else pkg_upload(im, t, f, 1);
+                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
+                    const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
+                    pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
+                }
             }
             im->pkg_seen = now;
         }
@@ -511,6 +562,8 @@ void vk_tex_sweep(void) {
     free(v);
     static uint64_t total; total += idle + lru;
     if (g_tex_frame % 3000 == 0) VKLOG("images: %llu live, %.0f MB of textures, %llu evicted so far (a newer texture over their memory)", (unsigned long long)g_img_n, g_img_bytes / 1048576.0, (unsigned long long)g_img_evicted);
+    { static uint64_t said; uint64_t r = __atomic_load_n(&g_pkg_raced, __ATOMIC_RELAXED);
+        if (r != said) { said = r; VKLOG("packaged textures written by the game during their own upload: %llu so far (each uploaded again at its next draw)", (unsigned long long)r); } }
     if ((idle || lru) && (g_tex_frame % 3000 == 0 || lru)) VKLOG("packaged textures: %llu not drawn for %d presents and %llu least recently drawn released their write protection (%llu pages; %llu so far); %d protected runs",
                     (unsigned long long)idle, PKG_IDLE, (unsigned long long)lru, (unsigned long long)(nvn_dirty_released() - before), (unsigned long long)total, runs);
 }
@@ -591,10 +644,21 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     if (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) return 0;
     // A BC format decoded on the CPU (f->dec != 0, f->compressed == 0) is still block-compressed in guest memory.
     int guest_comp = f->compressed || f->dec;
+    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
+    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
+    // final colour pass consequently erased an otherwise correct title image.
+    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
+    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     // COMPRESSIBLE leaves out what the GPU may render into, which a block-compressed format never is: there the flag says nothing about who wrote the storage. With the
     // profile's tex_cpu_uncached it does not leave such a texture out: Cardfight!! Vanguard Dear Days 2 sets the flag on every texture and copies its BC7 font arrays
     // (1024x1024, 4 to 18 layers) into CPU-uncached pools with no flush; left out, they were images of zeros and no text was drawn anywhere
-    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
+    // SPARSE on a physical pool (virtual ones returned above) maps nothing: the storage is the pool's bytes in the ordinary layout. Refunct (UE4.20) sets it on its
+    // 256x16 B8G8R8A8 grading strip and on its block-compressed 2D tables; excluded, the GPU sampled a black strip (the 32³ colour-grading LUT baked from it was black,
+    // and so was the whole screen over a correct scene) and the compressed tables came out as flat colours. Its profile's tex_sparse_upload row, with
+    // DM_NVN_CPU_TEX2D_FIRST_USE, uploads a SPARSE 2D table like any other, compressed or not (a block-compressed one's guest storage is uploaded as it is). Its own
+    // row: Rune Factory 5 and both NieR:Automata profiles set the 2D switch and leave this row off, so their textures do not change
+    if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
+                      (t->d.target == NVN_TEXTURE_TARGET_2D && tex2d && DM_GAME_TEX_SPARSE_UPLOAD ? 0 : NVN_TEXTURE_FLAGS_SPARSE))) return 0;
     int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0;
     int initial_only = 0;
     // IMAGE (a render target or storage image) does not exclude a compressed texture: BC and ASTC are neither, so its bytes at first use are the CPU's.
@@ -607,11 +671,6 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
         if (!enabled) return 0;
         initial_only = 1;
     }
-    // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
-    // 256x16 RGBA8 LUT had 16,384 nonzero storage bytes but an all-black GPU image; its
-    // final colour pass consequently erased an otherwise correct title image.
-    // CPU-accessible 2D storage has its own opt-in and uses the tracked upload path.
-    static int tex2d = -1; if (tex2d < 0) { const char *e = getenv("DM_NVN_CPU_TEX2D_FIRST_USE"); tex2d = e && atoi(e) != 0; }
     if (!guest_comp && t->d.target != 2 &&
         ((!initial_only && (!tex2d || no_cpu)) || f->depth || f->stencil ||
          (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) || cpu_storage_gpu_written(t))) return 0;
@@ -698,7 +757,7 @@ static VkComponentMapping sample_swizzle(const VkComponentMapping *format, const
         apply(swz_comp(sw[2]),format,VK_COMPONENT_SWIZZLE_B),
         apply(swz_comp(sw[3]),format,VK_COMPONENT_SWIZZLE_A)};
 }
-__thread VkFormat vk_view_fmt; __thread uint32_t vk_view_layers; __thread VkImageUsageFlags vk_view_usage;
+__thread VkFormat vk_view_fmt; __thread uint32_t vk_view_layers, vk_view_lv0, vk_view_nlv, vk_view_ly0; __thread VkImageUsageFlags vk_view_usage;
 VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, int as_attachment, vkimg_t **img_out) {
     return vk_tex_view_as(t, vw, dim, arrayed, as_attachment, img_out, 0);
 }
@@ -721,6 +780,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     if (as_attachment) { im->wseq = ++g_wseq; im->gpu_w = 1; } else if (im->novl) alias_check(im);
     vk_watch(im, as_attachment ? "attachment" : "sampled or image");
     if (!as_attachment) { void vk_texdump_note(vkimg_t *im); vk_texdump_note(im); }
+    if (!as_attachment && im->fb_on && im->fb_twin) { im = im->fb_twin; if (img_out) *img_out = im; }
     const vkfmt_t *f = vk_fmt(vw && vw->set_format ? vw->format : t->d.format); if (!f) f = vk_fmt(t->d.format);
     uint32_t lv0 = vw && vw->set_levels ? vw->base_level : 0, nlv = vw && vw->set_levels ? vw->nlevels : im->levels - lv0;
     if (lv0 >= im->levels) lv0 = im->levels - 1; if (!nlv || lv0 + nlv > im->levels) nlv = im->levels - lv0;
@@ -779,6 +839,12 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
         }
         type = want;
     }
+    // DM_VK_CUBE_ATT_1LAYER (start-up, set by a game profile): a cube render target is drawn through a one-layer view of its first face instead of all six layers.
+    // Astral Chain's reflection pass binds 6-layer cube colour and depth targets but its vertex shaders write no Layer, so only face 0 is drawn; the layered
+    // framebuffer ended in a CCU write page fault and VK_ERROR_DEVICE_LOST on turnip (Odin 2, 2026-12-01)
+    if (as_attachment && nly > 1 && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {
+        static int one = -1; if (one < 0) { const char *e = getenv("DM_VK_CUBE_ATT_1LAYER"); one = e && atoi(e) != 0; }
+        if (one) nly = 1; }
     if (as_attachment) { type = im->layers > 1 && nly > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : (im->vtype == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D); nlv = 1; }
     if (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_1D || type == VK_IMAGE_VIEW_TYPE_3D) nly = 1;
     VkImageAspectFlags aspect = im->aspect;
@@ -800,19 +866,42 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     pthread_mutex_lock(&g_view_mu);
     vview *head = nvn_hm_get(&g_views, &im);
     for (vview *v = head; v; v = v->next)
-        if (v->type == type && v->fmt == fmt && v->lv0 == lv0 && v->nlv == nlv && v->ly0 == ly0 && v->nly == nly && v->aspect == aspect && v->attach == (as_attachment != 0) && !memcmp(&v->swz, &swz, sizeof swz)) { pthread_mutex_unlock(&g_view_mu); vk_view_fmt = fmt; vk_view_layers = nly; vk_view_usage = v->usage; return v->v; }
+        if (v->type == type && v->fmt == fmt && v->lv0 == lv0 && v->nlv == nlv && v->ly0 == ly0 && v->nly == nly && v->aspect == aspect && v->attach == (as_attachment != 0) && !memcmp(&v->swz, &swz, sizeof swz)) { pthread_mutex_unlock(&g_view_mu); vk_view_fmt = fmt; vk_view_layers = nly; vk_view_lv0 = lv0; vk_view_nlv = nlv; vk_view_ly0 = ly0; vk_view_usage = v->usage; return v->v; }
     VkImageViewUsageCreateInfo uci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, NULL, 0};
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);
     uci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (as_attachment) uci.usage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0) | (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
-    else if ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) uci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    else if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) &&
+             ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) ||
+              ((im->usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
+               ((display_storage() && (im->flags & NVN_TEXTURE_FLAGS_DISPLAY)) ||
+                (storage_usage() && !imf->compressed && !imf->dec && !f->compressed && !f->dec && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT))))) uci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &uci, 0, im->img, type, fmt, swz, {aspect, lv0, nlv, ly0, nly}};
     VkImageView view; VkResult r = vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { pthread_mutex_unlock(&g_view_mu); VKRED_ONCE(15, "vkCreateImageView failed (%d): type %d format %d levels %u+%u layers %u+%u of image %ux%ux%u", r, type, fmt, lv0, nlv, ly0, nly, im->w, im->h, im->layers); return VK_NULL_HANDLE; }
     vview *nv = calloc(1, sizeof *nv); *nv = (vview){view, type, fmt, lv0, nlv, ly0, nly, swz, aspect, as_attachment != 0, uci.usage, head};
     nvn_hm_put(&g_views, &im, nv);
     pthread_mutex_unlock(&g_view_mu);
-    vk_view_fmt = fmt; vk_view_layers = nly; vk_view_usage = uci.usage;
+    vk_view_fmt = fmt; vk_view_layers = nly; vk_view_lv0 = lv0; vk_view_nlv = nlv; vk_view_ly0 = ly0; vk_view_usage = uci.usage;
+    return view;
+}
+// A 2D view of one level and layer of a colour image in format fmt, with no swizzle: what a host draw that copies texels samples (attach 0) or draws into (attach 1;
+// gfx_vk_exec_copies.inc blit_draw). Kept in the image's view list, so it goes with the image. VK_NULL_HANDLE when the image cannot have a view in that format
+VkImageView vk_img_view(vkimg_t *im, VkFormat fmt, uint32_t lv, uint32_t ly, int attach) {
+    if (!im || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT || lv >= im->levels || ly >= im->layers || im->d > 1) return VK_NULL_HANDLE;
+    if (fmt != im->fmt && (im->fixed_fmt ? fmt != srgb_twin(im->fmt) : !(im->cflags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))) return VK_NULL_HANDLE;
+    VkImageUsageFlags want = attach ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_SAMPLED_BIT; if (!(im->usage & want)) return VK_NULL_HANDLE;
+    VkImageViewType type = im->layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D; VkComponentMapping swz = {0};
+    pthread_mutex_lock(&g_view_mu);
+    vview *head = nvn_hm_get(&g_views, &im);
+    for (vview *v = head; v; v = v->next)
+        if (v->type == type && v->fmt == fmt && v->lv0 == lv && v->nlv == 1 && v->ly0 == ly && v->nly == 1 && v->aspect == VK_IMAGE_ASPECT_COLOR_BIT && v->attach == (attach != 0) && !memcmp(&v->swz, &swz, sizeof swz) && (v->usage & want)) { pthread_mutex_unlock(&g_view_mu); return v->v; }
+    VkImageViewUsageCreateInfo uci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, NULL, want};
+    VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &uci, 0, im->img, type, fmt, swz, {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, ly, 1}};
+    VkImageView view; if (vkCreateImageView(V.dev, &ci, NULL, &view)) { pthread_mutex_unlock(&g_view_mu); return VK_NULL_HANDLE; }
+    vview *nv = calloc(1, sizeof *nv); *nv = (vview){view, type, fmt, lv, 1, ly, 1, swz, VK_IMAGE_ASPECT_COLOR_BIT, attach != 0, want, head};
+    nvn_hm_put(&g_views, &im, nv);
+    pthread_mutex_unlock(&g_view_mu);
     return view;
 }
 
@@ -1030,8 +1119,8 @@ VkBufferView vk_dummy_tbuf(int storage) {
 // allowing buffer views to be created directly on the live GPU pool buffer (zero copy, same as Metal on iOS/macOS).
 // Final Fantasy Resonance (Unreal Engine 5.6) binds its Niagara sprite particles' parameters (R32F, 44/36 elements: colours, sizes)
 // at offsets 36 bytes past a multiple of Adreno's 64, computed by GPU compute shaders into the pool buffer.
-// If the driver rejects the offset, a read-only view falls back to the CPU copy (vk_ubd_read) into aligned scratch, made per bind: it reads the bytes as last copied
-// back, so parameters a compute shader wrote earlier in the same submission are stale there; a storage one keeps the dummy (its writes would go to the copy).
+// If the driver rejects the offset, a read-only view falls back to a copy into aligned scratch, made per bind: a GPU copy recorded after the GPU writes over it when there are
+// some (gfx_vk_core.c vk_tbuf_land, #707), else a CPU copy (vk_ubd_read); a storage one keeps the dummy (its writes would go to the copy).
 typedef struct { uint64_t mem, pool; uint32_t fmt, n; } tbkey;   // pool: the chunk's serial (vkpool_t.serial)
 static nvn_hmap g_tbuf_cache = {.klen = sizeof(tbkey)}; static pthread_mutex_t g_tbuf_mu = PTHREAD_MUTEX_INITIALIZER;
 // A pool chunk goes (gfx_vk_core.c mtl_pool_del): the views over its buffer leave the cache and are destroyed once the GPU is past the submission open or next (vk_defer_free_bview,
@@ -1050,6 +1139,7 @@ void vk_tbuf_drop_pool(uint64_t serial) {
         pthread_mutex_unlock(&g_tbuf_mu);
         for (int j = 0; j < nv; j++) vk_defer_free_bview(vs[j]);
     }
+    vk_tbuf_gpu_forget(serial);   // (its GPU-copied tables)
 }
 unsigned g_tbuf_copies;   // views over a per-bind copy in scratch memory (gfx_vk_exec.c stage_set: such a stage is not kept for later draws, rmemo)
 VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
@@ -1111,7 +1201,10 @@ VkBufferView vk_tbuf_view(const tex_t *t, int storage) {
             // The bind is already inside a render pass (prepare_draw begins it before stage_set): record no copy there, as Vulkan forbids it. The CPU copy the host used
             // before the direct views is what is left for a driver that does not allow this offset.
             VkDeviceSize n = (VkDeviceSize)t->d.width * f->bpb, so; VkBuffer sb; void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst);
+            // a table the GPU wrote and copied on the GPU after it (#707: gfx_vk_core.c vk_tbuf_land), else a CPU copy of its bytes now
+            if ((v = vk_tbuf_gpu_view((uint64_t)(uintptr_t)t->mem, n, t->d.format, f->vk, pl->serial, sa))) { g_tbuf_copies++; pthread_mutex_unlock(&g_tbuf_mu); return v; }
             uint8_t *p = vk_scratch(n, sa, &sb, &so); vk_ubd_read((uint64_t)(uintptr_t)t->mem, n, p);
+            if (vk_tbuf_probe_on()) vk_tbuf_probe_copy((uint64_t)(uintptr_t)t->mem, n, t->d.format, p);   // DM_VK_X_TBUF_PROBE (gfx_vk_core.c, #707)
             VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, sb, f->vk, so, n};
             if (vkCreateBufferView(V.dev, &ci, NULL, &v)) v = VK_NULL_HANDLE; else { vk_defer_free_bview(v); g_tbuf_copies++; }
             static unsigned nc; if (nc++ < 4) VKLOG("buffer texture at a misaligned offset (%llu, not a multiple of %llu; format %#x, %u elements): read from a copy", (unsigned long long)off, (unsigned long long)sa, t->d.format, t->d.width);

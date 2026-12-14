@@ -57,5 +57,7 @@ void dm_focus_set(int st);
 // Audio pause / resume following the lifecycle (called by the front end on going to background / returning to foreground)
 extern uint8_t *dm_fps_state;   // frame step state page (loader.c install_fps_state): +0 float target fps, +4 movie flag, +0x10 float render scale, +0x18 double game seconds stepped; NULL when the build has none
 void dm_audio_suspend(int on);
+void dm_thread_background(int on);   // the app in the background (front end): guest sleeps, yields and spin waits nap (hle_thread.c, DM_BG_SLEEP_MS)
+int dm_thread_in_background(void);   // 1 while it is (with DM_BG_SLEEP_MS=0 too: 0)
 uint64_t dm_audio_render_calls(void);   // Cumulative sound card callback count (the silent sink is not counted)
 void dm_audio_reset(void);   // iOS media services reset: recreate the AudioUnits (hle_audio.c)

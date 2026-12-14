@@ -47,6 +47,7 @@ DM_ENV_FILE = ''                        # optional: environment switches for a d
 SHOW_FPS = True                         # True shows the game's frame rate on the iPhone (frames on screen per second, top left); DM_SHOW_FPS=0 / 1 in the app's Documents/env.txt changes it without a rebuild
 SURVEY_ONLY = False                     # a game with no profile in dm/games: only write the survey, no provisional profile and no IPA
 PROFILE_OUT = ''                        # where a provisional profile goes (empty = <NSP folder>/<title ID>_build/profile; the profile is <this>/<title ID>/)
+PROGRAM = 0                             # program N of a multi-program application (nx_extract --program; porter --program): 0 = program 0, the ordinary game
 ALLOW_DAMAGED = False                   # a damaged NSP (files failing the NCA's hash check: an incomplete copy or a broken download) stops the build; True writes those files as read and goes on
 PROVISIONAL = False                     # build from a provisional profile even when dm/games has one for the game (to test the guesses; the profile goes to PROFILE_OUT / <id>_build/profile)
 HEAP_CHECK = True                       # a provisional profile whose game has virtual address memory and sets a heap: boot it on the Mac until its heap request (a few seconds) to size the heap region
@@ -604,7 +605,7 @@ def survey(nsp_dir, app, fam, keys, repo, py, env):
         args = merged_args(nx, keys, fam['base'], tmp, ups[-1][0])
     else:
         args = [nx, keys, fam['base'], upd or '-', tmp]
-    run(args + ['--manifest'] + (['--allow-damaged'] if ALLOW_DAMAGED else []), logs / 'extract.log')
+    run(args + ['--manifest'] + (['--allow-damaged'] if ALLOW_DAMAGED else []) + (['--program', str(PROGRAM)] if PROGRAM else []), logs / 'extract.log')
     swap_in(tmp, ex)
     require_64bit(ex / 'ExeFS', f'{nacp.name(ex / "control.nacp") or "the game"} ({app:016X})')
     PROG.stage('survey: code modules', step='reading')
@@ -863,12 +864,34 @@ def extracted(log):   # (files, bytes) from the summary lines nx_extract wrote t
     return (sum(int(n) for n, _ in rows), int(sum(float(mb) for _, mb in rows) * 2**20)) if rows else None
 
 
+def merged_patches(log, tid):
+    """The update versions a merged dump holds for title ID tid (its update's title is tid | 0x800), from nx_extract --merged's "content meta <title ID> type Patch version <N>"
+    lines in log; None without the log"""
+    try: text = log.read_text(encoding='utf-8', errors='replace')
+    except OSError: return None
+    return sorted({int(v) for t, v in re.findall(r'content meta ([0-9a-f]{16}) type Patch version (\d+)', text) if int(t, 16) == tid | 0x800})
+
+
+def merged_note(base, name, log, g):
+    """An untagged merged dump is taken for the newest update the profile registers on its name alone (nsp_versions): say which update it really holds when that is
+    another one, so a build mismatch names its cause. Issue #699: an OCTOPATH TRAVELER 0 card dump holds update 1.0.1, the profile registers 1.0.5 (v327680), and
+    the port went on from a derived profile without the game's patches and failed on the device"""
+    if name == 'v0' or merged_version(base, name) is not None: return
+    try: tid = int(str(g.get('title_id') or ''), 16)
+    except ValueError: return
+    held = merged_patches(log, tid)
+    if held is None or (held and f'v{held[-1]}' == name): return   # no log, or the update it was taken for
+    why = (f'holds update v{held[-1]}' if held else 'holds no update') + f', not {name}: its name has no [v<N>] tag, so it was taken for {name}, the newest update the game profile registers'
+    say(f'[RED] {base.name} {why}. Put the {name} update NSP beside it (named with its [v<N>] tag) to port {name}')
+
+
 def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs are checked by the caller (build_mismatch)
     dst, marker, log = ex / name, g.get('romfs_marker'), logs / f'extract_{name}.log'
     if (dst / 'ExeFS' / 'main').exists() and (dst / 'RomFS' / marker).exists():
         PROG.stage(f'extract {name}')
         say(f'reusing the extracted {name}: {dst}')
         PROG.end('reused')
+        if upd == base: merged_note(base, name, log, g)
         return dst
     tmp = ex / (name + '.partial'); rmtree(tmp)
     last = extracted(log)   # the last extraction of this version (its log is about to be overwritten) has the exact size; without one, the NSPs' size is the estimate
@@ -878,9 +901,11 @@ def extract(nx, keys, ex, name, base, upd, cmp_dir, logs, g):   # the build IDs 
     if upd == base:   # a merged dump: one file holds the base game and its update (scan_nsps filed both entries beside the base's). Its content metas (CNMT) pick the NCAs — an
                       # update's program and control NCAs carry the base game's title ID, so the ordinary pick could not tell them apart — and the version number selects the patch
                       # (0: none; an untagged dump: none passed, the newest patch in the dump, the build-ID check decides — merged_version)
+        if PROGRAM: raise BuildError(f'{base.name}: --program reads separate base and update dumps only, not a merged dump')
         run(merged_args(nx, keys, base, tmp, merged_version(base, name)) + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        merged_note(base, name, log, g)
     else:
-        run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []), log)
+        run([nx, keys, base, upd or '-', tmp] + ([cmp_dir] if cmp_dir else []) + (['--allow-damaged'] if ALLOW_DAMAGED else []) + (['--program', str(PROGRAM)] if PROGRAM else []), log)
     swap_in(tmp, dst)
     n, b = extracted(log) or (0, 0)
     PROG.end(f'{n:,} files, {amount(b, "B")}')
@@ -1360,7 +1385,8 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
     kf = pkg.with_name(pkg.name + '.key')
     key = None if provisional or ALLOW_DAMAGED else fingerprint(('files', tool_files(repo)), ('files', profile_files(g)),
         *[x for r, m in zip(roms, mains) for x in (('files', [m]), ('tree', r), ('files', sorted((r.parent / 'glslc_capture').glob('*.glslc'))),
-                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))))], *([('tree', aoc)] if aoc else []))
+                                                   ('files', sorted((r.parent / 'ue_shaders').glob('*.ushaderbytecode'))),
+                                                   ('tree', r.parent / 'ue3_shader_cache'))], *([('tree', aoc)] if aoc else []))
     if key and pkg.is_dir() and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return package_key(pkg)
     if oodle:   # the packs are decoded by the game's own Oodle in the Mac host (dm/host/hle_oodle.c)

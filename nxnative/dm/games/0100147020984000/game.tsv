@@ -1,0 +1,36 @@
+# Piczle Cross: Rune Factory (0100147020984000): Jupiter's engine on NVN, SDK 16, update 1.04 (v262144). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100147020984000
+program_id	0100147020984000
+
+# ---- App ----
+name	Piczle Cross: Rune Factory
+ipa	PiczleCrossRuneFactory.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	1.04	main=1ad16d8417120786b850f60a59732f18	subsdk0=7c1a58cac01c4aa3935c6243f69cf0d3	sdk=835c229763ce5c1816a70f875bd70ccd
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	PiczleCross_RF/Content/Paks/PiczleCross_RF-Switch.ucas
+zip_store	.mp4:.pak:.ucas:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 20 MB of system resource
+sys_resource	0x1400000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Piczle Cross: Rune Factory shaders

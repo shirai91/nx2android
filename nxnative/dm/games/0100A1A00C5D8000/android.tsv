@@ -1,0 +1,11 @@
+# Picture Painting Puzzle 1000 on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity, NVN, SDK 4, update 1.0.2. Unity 2017.4.0f1: the game also ships its Windows bundles, whose Direct3D 11 shader programs stopped the shader split (core fix 22778b2cc); otherwise porter's provisional profile as generated
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.picturepaintingpuzzle
+orientation	landscape
+readme_image	docs/images/picture-painting-puzzle-1000.jpg
+readme_tag	v0.5.1

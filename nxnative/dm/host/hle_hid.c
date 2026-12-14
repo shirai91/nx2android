@@ -171,7 +171,7 @@ static void *ctl_main(void *arg) {
             }
         }
         if (f) fclose(f);
-        usleep(100000);
+        usleep(dm_thread_in_background() ? 1000000 : 100000);   // (once a second in the Android app's background: each look opens a file on shared storage)
     }
     return NULL;
 }

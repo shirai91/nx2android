@@ -810,7 +810,17 @@ HLE_FORCE("_ZN2nn2fs10CreateFileEPKcl", "fsp-srv → open(O_CREAT|O_EXCL)+ftrunc
     if (rc) unlink(hp);
     errno = e; return rc ? err_res("create", hp) : RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs10DeleteFileEPKc", "fsp-srv → unlink(2)", Result, h_fs_DeleteFile, const char *path) { HP(path); RW(); return unlink(hp) ? err_res("unlink", hp) : RES_OK; }
+// DeleteFile on a directory: Horizon's file system keeps files and directories apart, so there is no such file to delete: "path not found" (2-1001), as for a missing file.
+// unlink(2) answers EISDIR (Linux) or EPERM (Apple) there, which came back as a generic failure: Pic-a-Pix Deluxe (Unity) deletes "saveData:/", its save mount itself, right
+// after its first Commit and aborted on that failure (main+0x4ef8b0)
+HLE_FORCE("_ZN2nn2fs10DeleteFileEPKc", "fsp-srv → unlink(2)", Result, h_fs_DeleteFile, const char *path) {
+    HP(path); RW(); if (!unlink(hp)) return RES_OK;
+    struct stat st; if ((errno == EISDIR || errno == EPERM) && !stat(hp, &st) && S_ISDIR(st.st_mode)) {
+        static int said; if (said++ < 4) LOG("fs DeleteFile %s: a directory, not a file: path not found", path);
+        return RES_PATH_NOT_FOUND;
+    }
+    return err_res("unlink", hp);
+}
 HLE_FORCE("_ZN2nn2fs15CreateDirectoryEPKc", "fsp-srv → mkdir(2)", Result, h_fs_CreateDirectory, const char *path) { HP_EX(path, 1); RW_CREATE();
     if (mkdir(hp, 0755)) return err_res("mkdir", hp);
     if (set_guest_name(hp, path)) { int e = errno; rmdir(hp); errno = e; return err_res("mkdir name", hp); }

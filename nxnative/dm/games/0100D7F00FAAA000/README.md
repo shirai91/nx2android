@@ -7,7 +7,7 @@
 |---|---|
 | Status | **wip** |
 | Title ID | `0100D7F00FAAA000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v0 OPPO Pad OPD2101 (Snapdragon 870, Adreno 650, Android 15) |
 | App package | `org.nx2a.t0100d7f00faaa000` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
@@ -17,6 +17,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_VK_DEFER_CLEAR=1` | opt-in (default 0): on 0-draw deferred clear passes, drop unmodified attachments (loadOp != CLEAR) and forward full-image cleared depth copies as … |
+| `DM_TOUCH_DOCKED=pixels` | touch in docked mode: "screen" = the screen's points, "pixels" = the game's pixels; unset = no touch when docked |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

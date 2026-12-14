@@ -566,6 +566,39 @@ static uint8_t *slurp(const char *path, size_t *n) {
     close(fd); *n = st.st_size; return p;
 }
 
+// DM_CUTS_OFF=<word,...> (start-up): puts the original bytes back for the registered cuts (the module's <name>.cuts.tsv, patch_nso.py) whose reason contains one of the
+// words (case-insensitive), so a game-side patch set tagged in its reasons (the 20:9 patches say "ultrawide") can be switched off without porting again. Only a cut whose
+// new bytes are still in place is reverted; a patch that rewrote the same site is left as it is.
+// Limit: the rewriter ran over the new bytes, not the original ones, so this only suits cuts whose original bytes are plain instructions (mov, ldp, cmp, ldrh, movk ...) or data;
+// an original the rewriter would have changed (svc, system register reads ...) would run untranslated. Check that when you tag a patch set for this key
+static int cut_word(const char *why, const char *list) {
+    for (const char *q = list; *q;) {
+        const char *e = strchr(q, ','); size_t n = e ? (size_t)(e - q) : strlen(q);
+        if (n) for (const char *w = why; *w; w++) if (!strncasecmp(w, q, n)) return 1;
+        q += n + (e != NULL);
+    }
+    return 0;
+}
+static int cut_hex(const char *h, uint8_t *out, size_t n) {
+    for (size_t i = 0; i < n; i++) { unsigned v; if (sscanf(h + 2 * i, "%2x", &v) != 1) return 0; out[i] = (uint8_t)v; }
+    return 1;
+}
+static void revert_cuts(module_t *m, const char *dir) {
+    const char *words = getenv("DM_CUTS_OFF"); if (!words || !*words) return;
+    char path[1024]; snprintf(path, sizeof path, "%s/%s.cuts.tsv", dir, m->name);
+    FILE *f = fopen(path, "r"); if (!f) { LOG("DM_CUTS_OFF=%s: no %s", words, path); return; }
+    char line[4096]; int done = 0, kept = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        char *sp = NULL, *off = strtok_r(line, "\t", &sp), *ob = strtok_r(NULL, "\t", &sp), *nb = strtok_r(NULL, "\t", &sp), *why = strtok_r(NULL, "\r\n", &sp);
+        if (!off || !ob || !nb || !why || !cut_word(why, words)) continue;
+        size_t n = strlen(ob) / 2; uint64_t o = strtoull(off, NULL, 16); uint8_t a[64], b[64];
+        if (!n || n > sizeof a || strlen(nb) != 2 * n || o > m->size || n > m->size - o || !cut_hex(ob, a, n) || !cut_hex(nb, b, n) || memcmp(m->base + o, b, n)) { LOG("[RED] %s: cut %s (%s) not reverted", m->name, off, why); kept++; continue; }
+        memcpy(m->base + o, a, n); done++;
+    }
+    fclose(f); LOG("%s: DM_CUTS_OFF=%s: %d cut(s) reverted%s", m->name, words, done, kept ? " (some kept: see [RED])" : "");
+}
+
 // Seal the code area immediately after copying into anonymous pages (16 KB pages): [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
 // what lies between (ro and data on the same page can only go together) is writable
 
@@ -593,7 +626,7 @@ static void map_image(module_t *m, const char *dir) {
         uint8_t *a = mmap(NULL, pre + m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre; module_slack(m);
-        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); install_key_page(m);
+        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); revert_cuts(m, dir); install_key_page(m);
         uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
@@ -604,7 +637,7 @@ static void map_image(module_t *m, const char *dir) {
     m->base = mmap(NULL, m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     module_slack(m);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m);
+    memcpy(m->base, raw, sz); free(raw); revert_cuts(m, dir); install_key_page(m);
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;

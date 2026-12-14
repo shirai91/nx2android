@@ -47,6 +47,9 @@ class TextureTransfers(unittest.TestCase):
         p = subprocess.run([str(self.program), name], capture_output=True, text=True, timeout=15)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_transfer_images_are_kept(self):
+        self.check_case('keep')
+
     def test_raw_copy_between_srgb_backings(self):
         self.check_case('copy')
 
@@ -70,3 +73,6 @@ class TextureTransfers(unittest.TestCase):
 
     def test_temporary_allocation_failures_skip_transfers(self):
         self.check_case('memory_failure')
+
+    def test_depth_stencil_copies_retain_logical_aspects(self):
+        self.check_case('depth_stencil')

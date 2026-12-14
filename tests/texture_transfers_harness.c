@@ -7,6 +7,13 @@
 #include <string.h>
 #include <math.h>
 #include "nxnative/dm/gfx/nvn/nvn_obj.h"
+// setenv is POSIX, not C11: -std=c11 hides it on glibc, and mingw has none (its CRT's _putenv instead)
+#ifdef _WIN32
+int _putenv(const char *);
+static int setenv(const char *k, const char *v, int o) { (void)o; char b[256]; snprintf(b, sizeof b, "%s=%s", k, v); return _putenv(b); }
+#else
+int setenv(const char *, const char *, int);
+#endif
 /* TYPES */
 #define VKCHK(x) assert((x)==VK_SUCCESS)
 static int red_calls;
@@ -25,9 +32,10 @@ static VkImageBlit last_blit;
 static VkClearColorValue last_clear;
 static VkImage last_copy_src, last_copy_dst, last_resolve_src, last_resolve_dst;
 static VkFormat blit_src_fmt, blit_dst_fmt;
+static VkFilter last_blit_filter;
 static vkimg_t *by_handle(VkImage h) { uintptr_t n=(uintptr_t)h; assert(n>0 && n<=(uintptr_t)nimages); return &images[n-1]; }
 static const vkfmt_t *vk_fmt(int n) {
-    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT},{.vk=VK_FORMAT_D16_UNORM}};
+    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT,.depth=1},{.vk=VK_FORMAT_D16_UNORM,.depth=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.depth=1,.stencil=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.stencil=1}};
     switch(n) {
     case NVN_FORMAT_RGBA8: case NVN_FORMAT_RGBX8:return &f[0];
     case NVN_FORMAT_RGBA8_SRGB:case NVN_FORMAT_RGBX8_SRGB:return &f[1];
@@ -35,6 +43,8 @@ static const vkfmt_t *vk_fmt(int n) {
     case NVN_FORMAT_BGRA8_SRGB:case NVN_FORMAT_BGRX8_SRGB:return &f[3];
     case NVN_FORMAT_DEPTH32F:return &f[4];
     case NVN_FORMAT_DEPTH16:return &f[5];
+    case NVN_FORMAT_DEPTH24_STENCIL8:return &f[6];
+    case NVN_FORMAT_STENCIL8:return &f[7];
     default:abort();
     }
 }
@@ -76,12 +86,12 @@ static void vkCmdResolveImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkIm
     resolves++;last_resolve=*r;last_resolve_src=s;last_resolve_dst=d;
 }
 static void vkCmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit *r,VkFilter filter) {
-    (void)cb;(void)sl;(void)dl;(void)filter;assert(n==1);blits++;last_blit=*r;blit_src_fmt=by_handle(s)->fmt;blit_dst_fmt=by_handle(d)->fmt;
+    (void)cb;(void)sl;(void)dl;assert(n==1);blits++;last_blit=*r;blit_src_fmt=by_handle(s)->fmt;blit_dst_fmt=by_handle(d)->fmt;last_blit_filter=filter;
 }
 static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearColorValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)r;assert(n==1);last_clear=*v;}
 static void vkCmdClearDepthStencilImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearDepthStencilValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)v;(void)n;(void)r;abort();}
-// t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so these are never reached
-#define VKLOG(...) abort()
+// t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so vk_buf_at and the rest are never reached (transfer_image logs the images it makes)
+#define VKLOG(...) ((void)0)
 static int vk_buf_at(uint64_t a,uint64_t n,VkBuffer *b,VkDeviceSize *o) {(void)a;(void)n;(void)b;(void)o;abort();}
 static void vk_readback_unknown(void) {abort();}
 void vk_gpu_wrote(uint64_t a,uint64_t n) {(void)a;(void)n;abort();}
@@ -91,6 +101,8 @@ static int g_defer_clear, P_cleared;
 static struct { int pass_open; uint32_t pass_w, pass_h; } S;
 static struct { vkimg_t *im; } P_att[9];
 static VkRenderingAttachmentInfo P_da, P_sa;
+// blit_draw (a blit drawn instead of transfer images) is the Vulkan device's: here every blit takes the transfer path, which these cases check
+static int blit_draw(VkCommandBuffer cb,vkimg_t *s,vkimg_t *d,const vkfmt_t *sf,const vkfmt_t *df,VkImageSubresourceLayers ss,VkImageSubresourceLayers ds,const p_copy_t2t *c,int mir) {(void)cb;(void)s;(void)d;(void)sf;(void)df;(void)ss;(void)ds;(void)c;(void)mir;return 0;}
 /* FUNCTIONS */
 static p_copy_t2t setup(int fmt,VkFormat sf,VkFormat df) {
     src=(tex_t){.d={.format=fmt}};dst=src;nimages=2;copies=blits=resolves=retired=barriers=same_image=red_calls=0;fail_alloc=dedicated=direct_allocs=pool_calls=pooled_retired=direct_retired=destroyed=0;bound_offset=0;create_calls=0;fail_n=1;
@@ -100,6 +112,16 @@ static p_copy_t2t setup(int fmt,VkFormat sf,VkFormat df) {
 }
 int main(int argc,char **argv) {
     assert(argc==2);
+    // the other cases check transfer images made and retired per copy (DM_VK_XFER_KEEP=0); "keep" checks the kept ones
+    if(strcmp(argv[1],"keep"))setenv("DM_VK_XFER_KEEP","0",1);
+    if(!strcmp(argv[1],"keep")) {
+        setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UNORM);
+        VkImage a=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8),b=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8);
+        assert(a && a==b && create_calls==1 && !retired && barriers==2);   // the same image again, a layout barrier before each use
+        VkImage c=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8),d=transfer_image(vk_cmd(),VK_FORMAT_B8G8R8A8_SRGB,8,8);
+        assert(c!=a && d!=a && d!=c && create_calls==3 && !retired);   // another size or format: an image of its own
+        assert(transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8)==c && create_calls==3);
+    }
     if(!strcmp(argv[1],"memory")) for(int own=0;own<2;own++) {
         setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UNORM);dedicated=own;
         assert(transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,8,8));
@@ -172,6 +194,27 @@ int main(int argc,char **argv) {
             c=setup(fmt[f],unorm[f/2],unorm[f/2]);dst.d.format=f<2?NVN_FORMAT_RGBA8:NVN_FORMAT_BGRA8;
             same_image=1;c.dr=c.sr;copy_t2t(&c);assert(blits==1 && copies==1 && retired==1);
         }
+    }
+    if(!strcmp(argv[1],"depth_stencil")) {
+        const VkImageAspectFlags ds_both=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+        p_copy_t2t c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;copy_t2t(&c);
+        assert(copies==1 && !blits && !resolves);
+        assert(last_copy.srcSubresource.aspectMask==ds_both && last_copy.dstSubresource.aspectMask==ds_both);
+
+        c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;same_image=1;c.dr=c.sr;c.dv=c.sv;copy_t2t(&c);
+        assert(copies==0 && !blits && !resolves);
+
+        c=setup(NVN_FORMAT_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;copy_t2t(&c);
+        assert(copies==1 && !blits && !resolves);
+        assert(last_copy.srcSubresource.aspectMask==VK_IMAGE_ASPECT_STENCIL_BIT && last_copy.dstSubresource.aspectMask==VK_IMAGE_ASPECT_STENCIL_BIT);
+
+        c=setup(NVN_FORMAT_DEPTH24_STENCIL8,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D24_UNORM_S8_UINT);
+        images[0].aspect=images[1].aspect=ds_both;c.flags=CF_MIRROR_Y|1u;copy_t2t(&c);
+        assert(blits==1 && !copies && last_blit_filter==VK_FILTER_NEAREST);
+        assert(last_blit.srcSubresource.aspectMask==ds_both && last_blit.dstSubresource.aspectMask==ds_both);
     }
     puts("texture transfer command contract passed");
 }

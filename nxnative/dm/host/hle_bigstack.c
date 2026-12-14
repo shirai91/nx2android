@@ -81,3 +81,16 @@ __asm__(
     "    ldp x29, x30, [sp, #0x90]\n"
     "    add sp, sp, #0xa0\n"
     "    br x16\n");
+
+// dm_bigstack_call(fn, arg): fn(arg) on this thread's big host stack, for host code that a guest thread reaches on its own stack and that needs more than a few hundred bytes
+// (hle_thread.c: the same-core yield after every thread SVC). x16 = fn and x0 = arg, then the same entry as the take-over stubs: no switch on a host thread or on the big stack already
+uint64_t dm_bigstack_call(uint64_t (*fn)(void *), void *arg);
+__asm__(
+    ".text\n"
+    ".p2align 2\n"
+    ".globl " DM_ASM_SYM("dm_bigstack_call") "\n"
+    DM_ASM_PRIVATE " " DM_ASM_SYM("dm_bigstack_call") "\n"
+    DM_ASM_SYM("dm_bigstack_call") ":\n"
+    "    mov x16, x0\n"
+    "    mov x0, x1\n"
+    "    b " DM_ASM_SYM("dm_bigstack_enter") "\n");

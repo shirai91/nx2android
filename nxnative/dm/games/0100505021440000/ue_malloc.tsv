@@ -4,3 +4,4 @@
 #	build	what	layout	obj	vtable	cut
 # DRAGON QUEST VII Reimagined 1.1.0: FMallocBinned3 made by GCreateMalloc at main+0x3275590 (37 GB of address space), its vtable main+0x5e4c018 (21 slots), the constructor call main+0x32755bc
 ab06020960edd8285b7ff5fad2e3224b	DRAGON QUEST VII Reimagined 1.1.0	UE4_27	0x0	0x5e4c018	0x32755bc
+2af81ff85004a975d22f43414e582aac	DRAGON QUEST VII Reimagined Asia 1.2.0	UE4_27	0x0	0x5e4c0e8	0x32758dc

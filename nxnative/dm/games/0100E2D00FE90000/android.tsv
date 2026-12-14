@@ -1,0 +1,23 @@
+# Trials of Mana (성검전설3, the Korean release, 0100E2D00FE90000) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine 4 on SDK 8.2.0, NVN; update 1.1.1 (v196608) with 1 DLC, 15,192 shaders, 15,280 Vulkan modules, all translated.
+# The game keeps its shaders inline in its one version 8 pak (the engine's GlobalShaderCache-GLSL_SWITCH.bin and each material's .uexp) and ships no
+# .ushaderbytecode: shader_split.py's v8 legacy pak path now reads those files as UE 4.18's packages are read (uepak.py legacy_shader_entries).
+# What it needed: Turnip (on the Y700's Adreno system driver the first pipelines crashed in the driver's compiler, libllvm-qgl.so+0x463ed4);
+# small_vpool_sparse (Unreal gives each streamed texture a virtual pool of its own and maps it in parts; aliased, the textures had no storage and the
+# logos, the title and the character select were black) and tex_flush_upload + tex_dirty_upload (its UI images are written from the CPU without an NVN
+# flush: without them the same screens were black). In play, Unreal commits and releases its 37 GB virtual address memory in 64 KB steps until 52 GB of
+# the 64 GB alias region were cut into rw-p / ---p pieces and the process reached the kernel's 65,530 mappings (SVC 0x2C failed with ENOMEM at 66,049,
+# about five minutes in): the profile's alias_writable row (game.tsv) has the host keep the whole alias region writable and track which pages are mapped in its
+# bitmap (hle_svc.c), so the guest's map and unmap calls no longer leave a mapping per boundary; without the row the kernel's PROT_NONE unmap and the crash stay as before.
+# Brought up 2026-11-29 on the Legion Y700 (TB321FU, Adreno 750, Android 16, Turnip 26.2.3), docked 1920x1080, zh-Hans with --language zh-Hans (the
+# paks carry ZH_CN text): the logos, the prologue, the title, a new game through the character select into battles, and a save; 60 fps in play
+# (frame work p50 16.7 ms, GPU busy 3-8 ms over 300-frame windows), no red log line. Handheld, later areas and the DLC content are not tested.
+status	playable
+tested	1.1.1 Lenovo Legion Y700 TB321FU (Snapdragon 8 Gen 3, Adreno 750, Android 16, Turnip 26.2.3)
+package	org.nx2a.trialsofmana
+orientation	landscape
+# Turnip: the system Adreno driver crashed in its shader compiler (libllvm-qgl.so) at the first pipelines after the swapchain came up
+vulkan_driver	turnip
+readme_name	Trials of Mana
+readme_image	docs/images/trials-of-mana.jpg
+readme_tag	v0.5.0

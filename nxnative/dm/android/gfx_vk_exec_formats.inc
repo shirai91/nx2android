@@ -1,5 +1,13 @@
 // ---------------- formats and enums ----------------
+// DM_VK_INT_ATTR_FLOAT_FETCH=1 (profile, start): an integer-declared vertex input whose format is not a 32-bit float or an integer format keeps that format
+// (UNORM, SNORM, half float...) and the vertex shader gets a variant that reads it as float and bitcasts it to the declared integer type (vk_spv_vertex.h,
+// mask bits 48..63). Maxwell converts by the format and the guest shader bitcasts the register back: Crash Team Racing Nitro-Fueled's UI vertex shader
+// 4965aa6de476ebdb reads its RGBA8 UNORM colour as an ivec4 and bitcasts it to float; fetched as R8G8B8A8_SINT the colour was 0..1 as integers, all text black.
+// Unset: such inputs are fetched as UINT / SINT of the same layout. Read in vertex_format() itself (and again in build_pipeline()), as DM_VK_SCALED_FETCH is,
+// so the two functions stand alone (tests/test_vk_vertex_format_support.py compiles only them)
 static VkFormat vertex_format(int f, int want_int, int want_sint) {
+    static _Atomic int float_fetch_on = -1; int float_fetch = atomic_load(&float_fetch_on);
+    if (float_fetch < 0) { const char *e = getenv("DM_VK_INT_ATTR_FLOAT_FETCH"); float_fetch = e && atoi(e) > 0; atomic_store(&float_fetch_on, float_fetch); }
     static const uint16_t rgb[] = {VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16B16_UNORM,
         VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32_SINT};
     static const uint16_t rgb_scaled[] = {VK_FORMAT_R8G8B8_USCALED, VK_FORMAT_R8G8B8_SSCALED, VK_FORMAT_R16G16B16_USCALED, VK_FORMAT_R16G16B16_SSCALED, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32_SINT};
@@ -13,6 +21,10 @@ static VkFormat vertex_format(int f, int want_int, int want_sint) {
         case VK_FORMAT_R32G32_SFLOAT: return want_sint ? VK_FORMAT_R32G32_SINT : VK_FORMAT_R32G32_UINT;
         case VK_FORMAT_R32G32B32_SFLOAT: return want_sint ? VK_FORMAT_R32G32B32_SINT : VK_FORMAT_R32G32B32_UINT;
         case VK_FORMAT_R32G32B32A32_SFLOAT: return want_sint ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
+        default: break;
+        }
+        if (float_fetch) return v;   // the fetch converts, the shader variant bitcasts (DM_VK_INT_ATTR_FLOAT_FETCH)
+        switch (v) {
         case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_USCALED: return want_sint ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT;
         case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_USCALED: return want_sint ? VK_FORMAT_R16G16_SINT : VK_FORMAT_R16G16_UINT;
         case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_USCALED: return want_sint ? VK_FORMAT_R16G16B16A16_SINT : VK_FORMAT_R16G16B16A16_UINT;

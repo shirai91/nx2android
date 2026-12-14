@@ -79,4 +79,27 @@ class ComputeVariants(unittest.TestCase):
             list(unityfs.serialized_objects(serialized(compute_object(), bytes(16)), {}, {72}, {(72, COMPUTE_HASH): tree}))
 
 
+    def test_shader_2019_1_layout(self):
+        # Unity 2019.1 (Depixtion): 2018.3's Shader with the keyword indices split into global and local, without 2019.3's ray tracing program
+        def names(n): return [n.name] + [x for k in n.kids for x in names(k)]
+        seen = names(unityfs.known_tree(48, bytes.fromhex('ba38e7fa8c2561e09fad219bd4b98f3b')))
+        self.assertIn('m_GlobalKeywordIndices', seen); self.assertIn('m_LocalKeywordIndices', seen)
+        self.assertNotIn('m_KeywordIndices', seen); self.assertNotIn('progRayTracing', seen)
+
+
+    def test_shader_2021_3_layout(self):
+        # Unity 2021.3.3 (Nono Adventure): the keyword state mask on the pass, no player subprograms, parameter blob indices or stage counts
+        def path(n, pre=''): return [pre + n.name] + [x for k in n.kids for x in path(k, pre + n.name + '/')]
+        seen = path(unityfs.known_tree(48, bytes.fromhex('d8236c9bd87d85edb203acf352348124')))
+        self.assertTrue(any(p.endswith('m_Passes/Array/data/m_SerializedKeywordStateMask') for p in seen))
+        self.assertFalse(any(p.endswith(('m_PlayerSubPrograms', 'm_ParameterBlobIndices', 'stageCounts')) for p in seen))
+
+
+    def test_shader_2020_3_1_layout(self):
+        # Unity 2020.3.1 (Nonogram Minimal): no common parameters per program and no partial flag per constant buffer (both from 2020.3.2)
+        def names(n): return [n.name] + [x for k in n.kids for x in names(k)]
+        seen = names(unityfs.known_tree(48, bytes.fromhex('472bfa4c1a5c40f3919aaa36ff509188')))
+        self.assertIn('m_LocalKeywordIndices', seen); self.assertNotIn('m_CommonParameters', seen); self.assertNotIn('m_IsPartialCB', seen)
+
+
 if __name__ == '__main__': unittest.main()

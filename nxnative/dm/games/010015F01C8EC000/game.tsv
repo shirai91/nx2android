@@ -1,0 +1,37 @@
+# Five Nights at Freddy's: Into the Pit (010015F01C8EC000): Unity on NVN, SDK 18, update 1.0.15 (v458752). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010015F01C8EC000
+program_id	010015F01C8EC000
+
+# ---- App ----
+name	Five Nights at Freddy's: Into the Pit
+ipa	FiveNightsAtFreddysIntoThePit.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v458752	1.0.15	main=2c9c22d3ca9e17634ddaad04e2086776	subsdk0=ca1378cdd05a63438ef12ee7fbd5ca9c	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets.resS
+zip_store	.bundle:.csv:.dat:.onnx:.png:.resource:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at 33 s on the title, 94 regions held 4.05 GB with
+# 1.05 GB mapped and the guessed 4.375 GB alias region refused the next (0x1803). A 16 GB alias region; the heap region
+# is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Five Nights at Freddy's: Into the Pit shaders
