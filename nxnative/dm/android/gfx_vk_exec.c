@@ -8,6 +8,7 @@
 #include "gfx_vk_gs_batch.h"
 #include "nvn_hmap.h"
 #include "game_profile.h"
+#include <fcntl.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>

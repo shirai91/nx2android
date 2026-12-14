@@ -37,6 +37,7 @@ static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3], g_coll_st = -1, g_fb_red
 static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }
 static nvn_hmap g_cpipes = {.klen = 24};
 static pthread_mutex_t g_cpipe_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_ncskip; static int cskip_has(uint64_t key) { (void)key; return 0; }   // (gfx_vk_exec_pipelines.inc: no compute shader crashed the driver here)
 static uint64_t tick(void) { return 0; }
 static VkPipeline compute_build(vkshader_t *s, uint64_t u, uint64_t i) { return (VkPipeline)2; }
 VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout a[5], int n) { return (VkPipelineLayout)2; }

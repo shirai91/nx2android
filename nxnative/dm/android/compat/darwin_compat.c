@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <limits.h>
 #include <linux/futex.h>
 #include <signal.h>
@@ -19,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -308,7 +310,38 @@ int clonefile(const char *src, const char *dst, uint32_t flags) {
     }
     int er = errno; closedir(d); errno = er; return r;
 }
+// The swap of two directories. renameat2(RENAME_EXCHANGE) is one step, and it is what every device but the oldest uses. On a kernel before 4.14 it is not used: a Snapdragon 845
+// phone (Android 12L on a 4.9 kernel) froze as a whole, with a black screen until a hard reboot, at the first save commit of South Park: The Stick of Truth, and its log
+// ends with no error line before that commit (GitHub issue #664). There the swap is three plain renames through "<to>.swp", which is not one step: dm_swap_recover puts
+// right what a power cut between them leaves. DM_FS_PLAIN_SWAP=1 chooses the three renames on any kernel, 0 the exchange
+int dm_swap_plain(void) {
+    static int plain = -1;
+    if (plain < 0) {
+        const char *e = getenv("DM_FS_PLAIN_SWAP"); struct utsname u; int maj = 0, min = 0;
+        if (e) plain = atoi(e) != 0;
+        else plain = !uname(&u) && sscanf(u.release, "%d.%d", &maj, &min) == 2 && (maj < 4 || (maj == 4 && min < 14));
+    }
+    return plain;
+}
+static int swp_rm_one(const char *p, const struct stat *st, int flag, struct FTW *f) { (void)st; (void)flag; (void)f; return remove(p); }
+static int swp_rm(const char *p) { return nftw(p, swp_rm_one, 16, FTW_DEPTH | FTW_PHYS); }
+// What a cut plain swap of dir left: with dir gone, "<dir>.swp" is the last whole version and takes its place again; with dir there, it is the version dir replaced and goes.
+// A no-op where no .swp is. Called before dir is used (the save mount) and before each plain swap. → 1 the old version was put back, 0 otherwise, -1 it could not be put right
+int dm_swap_recover(const char *dir) {
+    char swp[PATH_MAX]; struct stat st; if (snprintf(swp, sizeof swp, "%s.swp", dir) >= (int)sizeof swp || lstat(swp, &st)) return 0;
+    if (lstat(dir, &st)) return rename(swp, dir) ? -1 : 1;
+    return swp_rm(swp) ? -1 : 0;
+}
+static int swap_plain(const char *from, const char *to) {
+    char swp[PATH_MAX]; if (snprintf(swp, sizeof swp, "%s.swp", to) >= (int)sizeof swp) { errno = ENAMETOOLONG; return -1; }
+    if (dm_swap_recover(to) < 0) return -1;
+    if (rename(to, swp)) return -1;
+    if (rename(from, to)) { int e = errno; rename(swp, to); errno = e; return -1; }
+    rename(swp, from);   // if this one fails, to still holds the new tree: the old one stays as .swp, which dm_swap_recover removes
+    return 0;
+}
 int renamex_np(const char *from, const char *to, unsigned flags) {
+    if ((flags & RENAME_SWAP) && dm_swap_plain()) return swap_plain(from, to);
     unsigned lf = (flags & RENAME_SWAP ? 2u /* RENAME_EXCHANGE */ : 0) | (flags & RENAME_EXCL ? 1u /* RENAME_NOREPLACE */ : 0);
     return (int)syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, lf);
 }

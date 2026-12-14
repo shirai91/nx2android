@@ -45,6 +45,9 @@ DM_FPS_TARGET	int		profile	?	hle_fpslock.c loader.c	the frame rate the game is h
 DM_FS	str		debug	?	main.c	
 DM_FSLOG	str		debug	?	hle_fs.c	line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
 DM_FSLOG_HASH	str		debug	?	hle_fs.c	DM_FSLOG_HASH=1: append a column with the FNV-1a 64 of the content read (to compare whether the bytes read from two resource packs match)
+DM_FS_PLAIN_SWAP	bool		debug	start	darwin_compat.c	how two directories are swapped (a save commit, a save import): `1` three plain renames through `<to>.swp`, `0` renameat2's exchange in one step; unset, the exchange but on a kernel before 4.14 (GitHub issue #664: a Snapdragon 845 phone froze as a whole at its first save commit)
+DM_FS_RO_DIRCOUNT_ONCE	bool	0	profile	start	hle_fs.c	1 = GetDirectoryEntryCount counts a directory handle of a read-only mount once and keeps the answer (a game that asks before every entry it reads: Atelier Ryza 1 and 2 from an SD card RomFS); 0 (default) = count on every call
+DM_FS_RO_DIRFD	bool	0	profile	start	hle_fs.c	1 = on a read-only mount, OpenFile (read-only) and OpenDirectory open the name relative to its directory kept open, GetEntryType answers from the name index's d_type, GetDirectoryEntryCount uses d_type or fstatat: no host path walk per call (Atelier Ryza 1 and 2 from an SD card RomFS, where each path component is a FUSE lookup); 0 (default) = whole host paths
 DM_FULLSCREEN	str		debug,ios	?	front_mac.m	start in fullscreen
 DM_GAME_ARGS_ADD	str		debug	start	main.c	more arguments after the profile's `game_args`, split at spaces: an engine's own options tried without a new port. A shipping Unreal build ignores `-dpcvars=` and `-ini:` (Final Fantasy Resonance: `r.ScreenPercentage=25` changed nothing)
 DM_GAME_ENV	str		debug	?	hle_os.c	
@@ -177,6 +180,7 @@ DM_NVN_UB_LAZY	int		debug,ios	?	nvn_mtl.m	the most updates kept across a pass en
 DM_NVN_UB_N	bool		debug,ios	?	nvn_mtl.m	
 DM_NVN_UB_PARTIAL	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_UDC_AB	str		debug,ios	?	nvn_mtl.m	
+DM_NVN_UNFENCED_SIGNALLED	bool	0	profile	start	hle_nvn.c	a sync that was never fenced counts as already signaled instead of timing out: KTGL (ROTK XIV) parks its queue before the first frame on the system driver (issue #756; the treatment PR #436 documented for KTGL, kept out of the global build)
 DM_NVN_UNWRITTEN_DC	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_VBUF_CACHE	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_VCONV_CHECK	bool		debug,ios	?	nvn_mtl.m	
@@ -277,12 +281,13 @@ DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the
 DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_ALPHA_TEST	bool	0	profile	start	gfx_vk_exec_draws.inc	1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded
 DM_VK_ASYNC_PIPE	bool	1	profile	live	gfx_vk_exec.c	0 = new pipelines are built on the replay thread, not in the background
-DM_VK_BC_DRAW	int	0	profile	start	gfx_vk_tex.c	BC texture stand-in mode for drivers without BC: 0 = off
+DM_VK_BC_DRAW	int	0	profile	start	gfx_vk_tex.c	a BC texture the game draws blocks into through an uncompressed view (one texel a block, as a GPU encoder writes) gets a stand-in image in that view's format, sized in blocks, that its passes draw into: 0 = off (draws go into the image itself), 1 = 3D textures only, 2 = every BC texture. Blocks go back into the image after each pass; on a device without BC textures (PowerVR) BC1-BC5 are decoded into its CPU-decoded image on the GPU (shaders/bcdec.comp), with the stand-in seeded once from guest memory, so a GPU copy into the image (at any time) or a CPU upload after its first pass is undone where a pass leaves blocks uncovered. BC6H and BC7 there keep the direct path. Breath of the Wild's teleport noise needs it
 DM_VK_BIND_DUMP	str		debug	start	gfx_vk_exec.c	writes the storage of the texture that binding of that pixel shader really resolved to (at most 8 files) to `$DM_ROOT/bind_<fs>_b<binding>_<w>x<h>_f<format>_s<serial>.bin` (the current folder when `DM_ROOT` is unset); slots alone are polluted by stale entries of earlier draws
 DM_VK_BLIT_DRAW	bool		debug	live	gfx_vk_exec_copies.inc	0: a texture blit between formats that needs a transfer image (an sRGB texture over a UNORM image) goes through transfer images, as before (default: drawn into a view of the destination in its texture's format, blit_draw; Link's Awakening's per-frame scene blit)
 DM_VK_C2_FAST	bool	1	debug	live	gfx_vk_exec.c	c2 driver segments found by the hash of their slots instead of built and hashed for every draw whose bindings changed (drv_shared; docs/ARCHITECTURE.md, Descriptor cache hashing); 0 = built every time (A/B)
 DM_VK_CAPTURE	str		debug,ios	?	hle_vk.m	
 DM_VK_CB_DRAWS	int	128	profile	live	gfx_vk_exec.c	split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never
+DM_VK_COMPUTE_CRASH_SKIP	bool		debug	start	gfx_vk_exec.c	`0`: the list of compute shaders whose pipeline compile crashed the driver in an earlier run (DM_ROOT/vk_compute_crashed.txt, written by the crash handler; GitHub issue #64) is not read, so each is compiled again; default: a listed shader is not made ahead and its dispatches are left out
 DM_VK_COMPUTE_WARM_MAX	int	256	profile	start	gfx_vk_exec.c	the most compute shaders a bundle may have for their pipelines (without integer-texel variants) to be made ahead on a background thread at the first submission; a bundle with more gets none (Monster Hunter Rise's 4096 held ~550 MB more and ran a Retroid Pocket 5 out of GPU memory)
 DM_VK_CPU_READY	bool		debug	?	gfx_vk_exec.c	
 DM_VK_CROSS_BRIDGE	bool	0	profile	live	gfx_vk_exec.c	1 = bridge cross-chunk vertex, index and indirect buffers across pool chunks (gfx_vk_core.c vk_cross_buf); 0 = off

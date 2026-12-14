@@ -19,6 +19,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/clonefile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -79,7 +80,7 @@ static void tree_size(const char *p, long *files, long long *bytes) {
 }
 static int swap_in(const char *neu, const char *dst) {   // neu takes dst's place in one step; the old tree goes
     if (!is_dir(dst)) return rename(neu, dst) ? -errno : 0;
-    if (syscall(SYS_renameat2, AT_FDCWD, neu, AT_FDCWD, dst, 2 /* RENAME_EXCHANGE */)) return -errno;
+    if (renamex_np(neu, dst, RENAME_SWAP)) return -errno;   // (three plain renames on a kernel before 4.14: darwin_compat.c dm_swap_plain)
     rm_tree(neu); return 0;
 }
 static void result(const char *req, const char *fmt, ...) {   // saves/result.txt: this request's outcome (also the log's)
