@@ -35,7 +35,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Android 13) | Adreno 740 | Mesa Turnip KIMCHI v26.0.0_R8 (`--vulkan-driver`) | 1.8.7 (v1179648) | `v0.5.0` | plays: the title, the story, the street fights and the desert battles |
+| AYN Odin 2 (Android 13) | Adreno 740 | Mesa Turnip KIMCHI v26.0.0_R8 (`--vulkan-driver`) | 1.8.7 (v1179648) | `v0.5.0` | plays: the title, the story through the Enies Lobby arc (about 6 hours), the street fights and the desert battles |
 
 ## Options
 
