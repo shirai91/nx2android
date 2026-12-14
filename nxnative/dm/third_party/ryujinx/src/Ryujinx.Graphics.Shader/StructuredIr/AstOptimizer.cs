@@ -40,7 +40,12 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                         // exclusive prefix over the counts they read, then read the last count back from the word just stored: the 32nd lane's prefix came out
                         // twice the 31st's, keys of the same digit took one slot and others none, and the fog boxes drawn from the sorted list blinked
                         // (both Adreno drivers; the Apple chain translates with DebugMode, which propagates nothing)
-                        if (propVar.Defs.Count == 1 && isWorthPropagating && !UsedByCall(propVar) && !HasSideEffects(assignment.Source) && !ReadsWritableMemory(assignment.Source))
+                        // nxnative: nor a warp operation (ballot, vote, shuffle): its result depends on the lanes active where it runs. Moved into an if at its use,
+                        // the lanes that took the other branch dropped out of it. Monster Hunter Rise's terrain culling (compute eeeb02284c2a5054) ballots a
+                        // "run ends here" predicate of every chunk, culled or not, then counts runs inside if (visible): the culled chunks no longer split a run,
+                        // each draw group came out as one run with the wrong range (count only 0 or 1), and village ground near the camera was not drawn
+                        if (propVar.Defs.Count == 1 && isWorthPropagating && !UsedByCall(propVar) && !HasSideEffects(assignment.Source) && !ReadsWritableMemory(assignment.Source) &&
+                            !DependsOnActiveLanes(assignment.Source))
                         {
                             PropagateExpression(propVar, assignment.Source);
                         }
@@ -67,6 +72,16 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                 Instruction.AtomicAdd or Instruction.AtomicAnd or Instruction.AtomicCompareAndSwap or Instruction.AtomicMaxS32 or Instruction.AtomicMaxU32 or
                 Instruction.AtomicMinS32 or Instruction.AtomicMinU32 or Instruction.AtomicOr or Instruction.AtomicSwap or Instruction.AtomicXor or
                 Instruction.Call or Instruction.ImageAtomic => true,
+                _ => false,
+            };
+        }
+
+        private static bool DependsOnActiveLanes(IAstNode source)
+        {
+            return source is AstOperation operation && (operation.Inst & Instruction.Mask) switch
+            {
+                Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny or
+                Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or Instruction.ShuffleXor => true,
                 _ => false,
             };
         }
