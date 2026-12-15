@@ -1,7 +1,7 @@
 # Written by porter for an experimental port: the game has not been brought up on Android
 status	playable
 tested	1.0.2 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13, StevenMX Turnip V39-patched)
-package	org.nx2a.t0100521017b2a000
-orientation landscape
-readme_image    docs/images/harvestella.jpg
+package	org.nx2a.harvestella
+orientation	landscape
+readme_image	docs/images/harvestella.jpg
 readme_tag	v0.5.0
