@@ -157,7 +157,10 @@ static int g_fb_redirect;   // a draw's sets made again with its sampled attachm
 // draw of its decal, transparent and effect passes on the 960x540 scene (B10G11R11 + R8 + D24S8), 98 of its 182 passes a frame begun again that way. With the key a barrier
 // of only ORDER_PRIMITIVES / ORDER_FRAGMENTS / ORDER_FRAGMENTS_TILED leaves the pass open and is decided at the next draw (prepare_draw): the pass ends there, with the
 // barrier, when that draw samples one of the pass's attachments, or a shader of it or of an earlier draw of the pass writes memory (shader_wmem). Attachment writes
-// themselves keep their order inside a pass (primitive order). Off by default: Xenoblade Chronicles 3's characters tore with such barriers kept
+// themselves keep their order inside a pass (primitive order). Off by default: Xenoblade Chronicles 3's characters tore with such barriers kept.
+// g_order_keep is the mask of barrier bits that may stay open: `on` / 1 = the order bits 0x7; a hex mask may add INVALIDATE_SHADER (0x20), whose cache invalidation
+// only matters for memory a shader wrote, which the same next-draw check ends the pass for (shader_wmem). Stacklands (Unity 2022) puts a 0x20 barrier after every
+// sprite draw of its 8x MSAA 1080p scene: 41 of its 52 passes a frame were begun again on the multisampled targets, 26 ms of GPU time a frame on an Adreno 830
 static int g_order_keep, g_order_pending, g_order_check, g_pass_wmem; uint64_t g_order_kept, g_order_ended;   // (kept / ended: gfx_vk_present.c reports them)
 static void list_reads(const char *what) {
     if (!g_lst_nrd) return;
@@ -184,7 +187,7 @@ static void x_read(void) { cpu_ready_config(); prune_color_config(); { const cha
     { const char *e = getenv("DM_VK_C2_FAST"); g_c2fast = !(e && !atoi(e)); }   // c2 segments found by their slots' hash (drv_shared); on unless DM_VK_C2_FAST=0
     if (g_x_listpasses) { g_x_listpasses = 0; setenv("DM_VK_TRACE_PASS", "-1", 1); }
     const char *tp = getenv("DM_VK_TRACE_PASS"); g_x_tracepass = tp ? atoi(tp) : -1;
-    { const char *e = getenv("DM_VK_ORDER_KEEP"); g_order_keep = e ? atoi(e) != 0 : DM_GAME_ORDER_KEEP; g_order_pending = g_order_check = 0; }
+    { const char *e = getenv("DM_VK_ORDER_KEEP"); long m = e ? strtol(e, NULL, 0) : DM_GAME_ORDER_KEEP; g_order_keep = m == 1 ? 0x7 : (int)(m & 0x27); g_order_pending = g_order_check = 0; }   // 1 = on (0x7), else a mask within 0x27
     { static uint64_t until; static int done; const char *la = getenv("DM_VK_LIST_AT");   // DM_VK_LIST_AT=<present>[#n]: the pass list of every submission over n (2) presents from there; now[#n] from the current one
       if (la && !done && (!strncmp(la, "now", 3) || g_tex_frame >= (uint64_t)atoll(la))) { const char *h = strchr(la, '#'); done = 1; until = g_tex_frame + (h && atoi(h + 1) > 0 ? (uint64_t)atoi(h + 1) : 2); }
       if (until && g_tex_frame < until) { g_x_tracepass = -2; g_x_listpasses = 1; g_lst_nrd = 0; VKLOG("--- submission at present %llu", (unsigned long long)g_tex_frame); } }

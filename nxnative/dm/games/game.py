@@ -162,8 +162,10 @@ def header(g):
     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tex_dyn_slots must be on or off: {tds}')
     tsu = g.get('tex_sparse_upload', 'off')   # a SPARSE-flagged 2D texture on a physical pool is uploaded at its first use with DM_NVN_CPU_TEX2D_FIRST_USE, compressed or not (gfx_vk_tex.c): on / off
     if tsu not in ('on', 'off'): sys.exit(f'{g.id}: tex_sparse_upload must be on or off: {tsu}')
-    ok = g.get('order_keep', 'off')   # Android: NVN barriers of only ORDER_PRIMITIVES / ORDER_FRAGMENTS(_TILED) keep the pass open unless the next draw needs them (android/gfx_vk_exec.c g_order_keep): on / off
-    if ok not in ('on', 'off'): sys.exit(f'{g.id}: order_keep must be on or off: {ok}')
+    ok = g.get('order_keep', 'off')   # Android: NVN barriers of only these bits keep the pass open unless the next draw needs them (android/gfx_vk_exec.c g_order_keep): on (0x7) / off / a hex mask within 0x27
+    try: okm = {'on': 0x7, 'off': 0}[ok] if ok in ('on', 'off') else int(ok, 16)
+    except ValueError: okm = -1
+    if okm < 0 or okm & ~0x27 or okm == 1: sys.exit(f'{g.id}: order_keep must be on, off or a hex mask of bits within 0x27 (not 0x1): {ok}')
     t2r = g.get('android_tbuf_2d_row', 'off')   # Android: a 2D texture bound in a texture buffer slot is read as its row 0 (gfx_vk_tex.c vk_tex_row_view): on / off
     if t2r not in ('on', 'off'): sys.exit(f'{g.id}: android_tbuf_2d_row must be on or off: {t2r}')
     vcr = g.get('vconv_range', 'off')   # vertex attributes converted on the CPU only over the vertices each draw reads (nvn_mtl.m vc_draw_range): on / off
@@ -230,7 +232,7 @@ def header(g):
          f'#define DM_GAME_GPU_TS_SEGMENT {int(gts == "segment")}',
          f'#define DM_GAME_GPU_TICK_NUM {384 if gtr == "614.4" else 12}ull',   # counter ticks per 625 ns
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',
-         f'#define DM_GAME_ORDER_KEEP {int(ok == "on")}',
+         f'#define DM_GAME_ORDER_KEEP {okm:#x}',
          f'#define DM_GAME_TBUF_2D_ROW {int(t2r == "on")}',
          *build_table_defines(g, q),   # fps_locks.tsv, ue_malloc.tsv: only when the profile has one
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
