@@ -194,6 +194,66 @@ static uint32_t *spv_s2f_mask(const uint32_t *w, uint32_t nw, uint32_t *onw, uin
         i += k; }
     o[3] = bound; *onw = no; *sites = n; free(kind); free(cond); return o;
 }
+// VQ_UNORM_TRUNC: each GLSL.std.450 Trunc of a 32-bit float product p of the constant 255.0 and a texel component takes p moved 0.25 away from zero,
+// Fma(FSign(p), 0.25, p), and each Floor of one takes p + 0.25. A byte read exactly (k / 255 * 255 = k) still gives k; read at half precision it is within
+// 0.0625 of k, which no longer gives the integer next to k. A texel component is a 32-bit float extracted from what an image sample, fetch or read
+// returned (or a shuffle of such results), directly or through up to two function variables. Other products (uniforms, vertex inputs, arithmetic) are
+// not bytes read at half precision and stay. The translator converts to an integer only after Round, Floor, Ceil or Trunc (EmitF2I), so conversions
+// need no arm of their own. → NULL when the module has none
+static uint32_t *spv_unorm_trunc(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *sites) {
+    uint32_t bound = w[3], ftype = 0, glsl = 0, fbias = 0, first_fn = 0, nt = 0, nf = 0;
+    // 1: the constant 255.0, 2: its product with a texel component, 3: a texel vector, 4: a texel component, 5: a function variable without an
+    // initializer, 6: one every store to which is a texel value, 7: one written some other way
+    uint8_t *kind = calloc(bound, 1);
+    if (!kind) return NULL;
+    for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff; if (!k || i + k > nw) { glsl = 0; break; }
+        if (op == 54 && !first_fn) first_fn = i;   // OpFunction
+        if (op == 11 && k >= 6 && !memcmp(&w[i + 2], "GLSL.std.450", 13)) glsl = w[i + 1];   // OpExtInstImport
+        if (op == 22 && k == 3 && w[i + 2] == 32 && !first_fn) ftype = w[i + 1];   // OpTypeFloat
+        if (op == 43 && k == 4 && ftype && w[i + 1] == ftype && w[i + 2] < bound) { if (w[i + 3] == 0x437F0000u) kind[w[i + 2]] = 1; else if (w[i + 3] == 0x3E800000u) fbias = w[i + 2]; }   // OpConstant
+        if (op == 59 && k == 4 && w[i + 3] == 7 && w[i + 2] < bound) kind[w[i + 2]] = 5;   // OpVariable Function, without an initializer
+        if ((op == 87 || op == 88 || op == 91 || op == 92 || op == 95 || op == 98) && k >= 5 && w[i + 2] < bound) kind[w[i + 2]] = 3;   // OpImageSample{,Proj}{Implicit,Explicit}Lod, OpImageFetch, OpImageRead
+        if (op == 79 && k >= 5 && w[i + 2] < bound && w[i + 3] < bound && w[i + 4] < bound && kind[w[i + 3]] == 3 && kind[w[i + 4]] == 3) kind[w[i + 2]] = 3;   // OpVectorShuffle
+        i += k; }
+    // The translator keeps a texture instruction's result in a local vector and each component it uses in a local register (Breath of the Wild's flag
+    // unpack reads the register), so a texel value is followed through up to two variables: each round marks the variables whose every store is a
+    // texel value (8 while a store that is not one is seen, 9 while only such stores are), then the loads of them and what is extracted from those
+    for (int round = 0; round < 2 && glsl; round++) {
+        for (uint32_t i = 5; i < nw; i += w[i] >> 16) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+            if (op == 62 && k >= 3 && w[i + 1] < bound && w[i + 2] < bound && (kind[w[i + 1]] == 5 || kind[w[i + 1]] >= 8))   // OpStore
+                kind[w[i + 1]] = kind[w[i + 1]] == 8 || (kind[w[i + 2]] != 3 && kind[w[i + 2]] != 4) ? 8 : 9;
+            uint32_t from = 0, to = k;   // other ways to write a variable: an access chain into it, a function call given it, OpCopyMemory to it
+            if ((op == 65 || op == 66) && k >= 4) from = 3;
+            else if (op == 57 && k >= 4) from = 4;
+            else if (op == 63 && k >= 3) from = 1, to = 2;
+            for (uint32_t j = from; from && j < to; j++) if (w[i + j] < bound && kind[w[i + j]] >= 5) kind[w[i + j]] = 7; }
+        for (uint32_t v = 0; v < bound; v++) if (kind[v] >= 8) kind[v] = kind[v] == 9 ? 6 : 5;
+        for (uint32_t i = 5; i < nw; i += w[i] >> 16) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+            if (op == 61 && k >= 4 && w[i + 2] < bound && w[i + 3] < bound && kind[w[i + 3]] == 6) kind[w[i + 2]] = w[i + 1] == ftype ? 4 : 3;   // OpLoad
+            if (op == 81 && k == 5 && ftype && w[i + 1] == ftype && w[i + 2] < bound && w[i + 3] < bound && kind[w[i + 3]] == 3) kind[w[i + 2]] = 4; } }   // OpCompositeExtract
+    for (uint32_t i = 5; glsl && i < nw; i += w[i] >> 16) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff;
+        if (op == 133 && k == 5 && ftype && w[i + 1] == ftype && w[i + 2] < bound && w[i + 3] < bound && w[i + 4] < bound &&
+            ((kind[w[i + 3]] == 1 && kind[w[i + 4]] == 4) || (kind[w[i + 3]] == 4 && kind[w[i + 4]] == 1))) kind[w[i + 2]] = 2; }   // OpFMul
+    // one walk counts the sites, the next writes them, so both see the same kind[] (a product used before its definition is a site in both or neither)
+    uint32_t *o = NULL, no = 5, add_bias = !fbias;
+    for (int emit = 0; emit < 2 && glsl && first_fn; emit++) {
+        // a Trunc site adds FSign and Fma (6 + 8 words, 2 ids), a Floor site an FAdd (5 words, 1 id), a missing 0.25 its OpConstant (4 words, 1 id)
+        if (emit && (!(nt + nf) || !(o = malloc(((size_t)nw + 4 + 14 * (size_t)nt + 5 * (size_t)nf) * 4)))) break;
+        if (emit) { memcpy(o, w, 5 * 4); if (add_bias) fbias = bound++; }
+        for (uint32_t i = 5; i < nw;) { uint32_t k = w[i] >> 16, op = w[i] & 0xffff,
+                fn = op == 12 && k == 6 && w[i + 3] == glsl && w[i + 5] < w[3] && kind[w[i + 5]] == 2 && (w[i + 4] == 3 || w[i + 4] == 8) ? w[i + 4] : 0;   // OpExtInst Trunc / Floor
+            if (!emit) { nt += fn == 3; nf += fn == 8; i += k; continue; }
+            if (i == first_fn && add_bias) { o[no++] = 4u << 16 | 43; o[no++] = ftype; o[no++] = fbias; o[no++] = 0x3E800000u; }
+            uint32_t b = 0;
+            if (fn == 3) { uint32_t s = bound++; b = bound++;
+                o[no++] = 6u << 16 | 12; o[no++] = ftype; o[no++] = s; o[no++] = glsl; o[no++] = 6; o[no++] = w[i + 5];   // FSign
+                o[no++] = 8u << 16 | 12; o[no++] = ftype; o[no++] = b; o[no++] = glsl; o[no++] = 50; o[no++] = s; o[no++] = fbias; o[no++] = w[i + 5]; }   // Fma
+            else if (fn == 8) { b = bound++; o[no++] = 5u << 16 | 129; o[no++] = ftype; o[no++] = b; o[no++] = w[i + 5]; o[no++] = fbias; }   // OpFAdd
+            memcpy(&o[no], &w[i], (size_t)k * 4); if (b) o[no + 5] = b; no += k;
+            i += k; } }
+    if (o) { o[3] = bound; *onw = no; *sites = nt + nf; }
+    free(kind); return o;
+}
 // A vertex or tessellation evaluation shader may write ViewportIndex with the translator's capability (ShaderViewportIndexLayerEXT) only where the device has
 // VK_EXT_shader_viewport_index_layer; the translator writes it wherever Maxwell's shader does. Super Smash Bros. Ultimate's last draw of every frame, its copy into the window texture
 // (vertex shader 5d5d42775abf6b19), stores InstanceIndex − BaseInstance (0) there, and the PowerVR CXTP-48-1536 (Pixel 11 Pro), which lacks the feature, drew
@@ -452,6 +512,8 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           i += n; } }
     if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
         if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
+    if (vk_quirk(VQ_UNORM_TRUNC)) { uint32_t n2 = 0, sites = 0, *w2 = spv_unorm_trunc(w, nw, &n2, &sites);
+        if (w2) { free(w); w = w2; nw = n2; static int said; if (said++ < 24) VKLOG("shader %016llx: %u trunc / floor of texel * 255 biased by 0.25 (quirk unorm_trunc)", (unsigned long long)key, sites); } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;
