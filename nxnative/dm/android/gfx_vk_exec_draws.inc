@@ -17,6 +17,7 @@ static void bc_index(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType
     int fresh = bc_fresh(); if (!fresh && !(g_x_nobcm & BCM_IB) && g_bc.ib == b && g_bc.io == o && g_bc.it == t) return;
     vkCmdBindIndexBuffer(cb, b, o, t); g_bc.ib = b; g_bc.io = o; g_bc.it = t;
 }
+uint64_t g_vb_calls, g_vb_binds;
 static void set_dynamic(VkCommandBuffer cb) {
     int fresh = bc_fresh();
     float x = S.vp[0][0], y = S.vp[0][1], w = S.vp[0][2], h = S.vp[0][3];
@@ -447,6 +448,7 @@ static int prepare_draw(int prim, int indexed) {
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, (uint32_t)nsets, sets, ndofs, dall);
             g_bc.lay = layout; g_bc.nsets = (uint32_t)nsets; g_bc.ndofs = ndofs; memcpy(g_bc.sets, sets, sizeof *sets * (size_t)nsets); memcpy(g_bc.dofs, dall, sizeof *dall * ndofs); } }
     // vertex buffers
+    VkBuffer vbs[17]; VkDeviceSize vos[17]; uint32_t vset = 0;
     for (uint32_t i = 0; i < k.nbind; i++) {
         uint32_t b = k.bind[i].binding; VkBuffer buf; VkDeviceSize off;
         uint64_t vlookup = b < 16 && S.vbuf[b].size && nvn_sparse_address_pool(S.vbuf[b].address, 1) ? S.vbuf[b].size : 1;
@@ -456,8 +458,11 @@ static int prepare_draw(int prim, int indexed) {
         else if (S.vbuf[b].size) { vkpool_t *vp = vk_pool_of(S.vbuf[b].address, 1); if (vp && S.vbuf[b].address + S.vbuf[b].size > vp->hi && vp->hi < vp->end) vk_cross(2, S.vbuf[b].address, S.vbuf[b].size, vp); }
         if (g_var_now == 5) { buf = vk_zero_buffer(); off = 0; }
         if (!(dbg_draw() & 2) && b < 17) { int fresh = bc_fresh(); if (fresh || (g_x_nobcm & BCM_VB) || vk_quirk(VQ_VB_REBIND) || g_bc.vb[b] != buf || g_bc.vo[b] != off) {
-            vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
+            if (g_vb_coalesce) { vbs[b] = buf; vos[b] = off; vset |= 1u << b; } else { vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_vb_calls++; }
+            g_vb_binds++; g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
     }
+    while (vset) { uint32_t f = (uint32_t)__builtin_ctz(vset), n = (uint32_t)__builtin_ctz(~(vset >> f));
+        vkCmdBindVertexBuffers(cb, f, n, vbs + f, vos + f); g_vb_calls++; vset &= ~(((1u << n) - 1) << f); }
     (void)indexed;
     return 1;
 }
