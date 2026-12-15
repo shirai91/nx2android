@@ -382,6 +382,15 @@ class Misc(unittest.TestCase):
         self.assertIn('on = !(e && *e == \'0\')', ldn)   # on unless DM_LAN=0
         self.assertIn('static _Atomic int g_lan_held = 1;', ldn)   # held (Local Play off) at each launch
 
+    def test_local_play_follows_dm_lan(self):   # Port.local_play: the profile's last DM_LAN row, else settings.tsv's default; mkapk.py gets --wake-lock only then
+        from types import SimpleNamespace
+        from porter.upstream import settings_registry
+        port = pipeline.Port.__new__(pipeline.Port)
+        default = settings_registry.load()['DM_LAN'].default == '1'
+        for env, want in (([], default), (['DM_LAN=1'], True), (['DM_LAN=0'], False), (['DM_LAN=0', 'DM_LAN=1'], True), (['DM_LANG=ja'], default)):
+            port.ap = SimpleNamespace(env=env)
+            self.assertIs(port.local_play(), want, env)
+
     def test_no_menu_button_option(self):   # --no-menu-button (issue #397): off unless given; the port then writes DM_MENU_BUTTON=0 to env.txt (front_android.c g_menu_btn)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--no-menu-button']).no_menu_button)

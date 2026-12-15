@@ -16,6 +16,7 @@ _p.add_argument('--dex', help='optional classes.dex for a custom NativeActivity'
 _p.add_argument('--activity', default='android.app.NativeActivity', help='NativeActivity class name')
 _p.add_argument('--release', action='store_true', help='not debuggable')
 _p.add_argument('--game-mode-performance', action='store_true', help='declare Performance Game Mode (requires the native NVN pacing policy)')
+_p.add_argument('--wake-lock', action='store_true', help='ask for WAKE_LOCK: the Wi-Fi lock of local play over the LAN (porter passes it when the port has DM_LAN on)')
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
 PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label
@@ -54,7 +55,7 @@ MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.ver
     ('uses-permission', [(True, 'name', 'android.permission.ACCESS_NETWORK_STATE')], []),
     ('uses-permission', [(True, 'name', 'android.permission.ACCESS_WIFI_STATE')], []),
     ('uses-permission', [(True, 'name', 'android.permission.CHANGE_WIFI_MULTICAST_STATE')], []),
-    ('uses-permission', [(True, 'name', 'android.permission.WAKE_LOCK')], []),   # the Wi-Fi lock that turns power save off during local play (lan_android.c)
+] + ([('uses-permission', [(True, 'name', 'android.permission.WAKE_LOCK')], [])] if ARGS.wake_lock else []) + [   # the Wi-Fi lock that turns power save off during local play (lan_android.c): only in a port with DM_LAN on (--wake-lock)
     # A RomFS read from a folder outside the app's files folder (porter install --romfs-at: a game dump another app also reads, a folder on the SD card; env.txt's DM_ROMFS):
     # All files access from Android 11 (an appop, off until porter's `appops set` or the player's switch in Settings turns it on), and on Android 10, which has no
     # All files access, READ_EXTERNAL_STORAGE in the legacy storage view (requestLegacyExternalStorage below; `pm grant`). Neither is asked for at run time, so a port
