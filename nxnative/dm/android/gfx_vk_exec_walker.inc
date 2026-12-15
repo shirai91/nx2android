@@ -196,10 +196,11 @@ static void exec_ops(const uint8_t *p) {
             if (g_x_listpasses) VKLOG("    barrier %#x%s", bits,
                 S.pass_open == 2 && (!(bits & ~0x7) || !g_gs_qn) ? " (deferred pass: kept for loadOp clear)" :
                 g_order_keep && !g_gs_qn && S.pass_open == 1 && !(bits & ~g_order_keep) ? " (kept open: decided at the next draw)" : "");
-            // A deferred pass (pass_open == 2) has no draws yet, only folded loadOp=CLEARs, and is not begun: an order-only barrier is already satisfied before the first draw by
-            // Vulkan's loadOp ordering, and any other is recorded before the pass begins. Ending it instead ran its clears as a pass of their own, stored, then loaded again by the
-            // next: Stacklands puts 0x13 (orders + INVALIDATE_TEXTURE) between clearing its 8x MSAA RGBA16F + depth scene targets and the first draw, 2.35 ms a frame on an Adreno 830
-            if (S.pass_open == 2 && (!(bits & ~0x7) || !g_gs_qn)) { if (bits & ~0x7) vk_img_barrier_all(vk_cmd()); break; }
+            // A deferred pass (pass_open == 2) has no draws yet, only folded loadOp=CLEARs, and is not begun: the barrier is recorded before the pass begins (still a full one, as
+            // it orders the earlier passes' and dispatches' writes, indirect data included, against the pass's first draws), and the pass stays deferred. Ending it instead ran its
+            // clears as a pass of their own, stored, then loaded again by the next: Stacklands puts 0x13 (orders + INVALIDATE_TEXTURE) between clearing its 8x MSAA RGBA16F +
+            // depth scene targets and the first draw, 2.35 ms a frame on an Adreno 830
+            if (S.pass_open == 2 && (!(bits & ~0x7) || !g_gs_qn)) { vk_img_barrier_all(vk_cmd()); break; }
             if (g_order_keep && !g_gs_qn && S.pass_open == 1 && !(bits & ~g_order_keep)) { g_order_pending = 1; break; }   // (g_order_keep)
             vk_end_pass(); vk_img_barrier_all(vk_cmd()); g_order_pending = 0; break; }
         case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL: {   // bound handles were rebased when recorded (hle_nvn.c bind_handles); handles read from memory are rebased by these (mem_handle)
