@@ -29,7 +29,7 @@ mem_stack	0x10000000
 app_pool	0xCD500000
 # the NPDM declares 80 MB of system resource
 sys_resource	0x5000000
-# UE commits and releases its virtual memory in small steps; on Android the kernel then reaches its 65,530 mappings (SVC 0x2C fails with ENOMEM): keep the alias region writable whole (hle_svc.c)    <- NEU
+# UE commits and releases its virtual memory in small steps; on Android the kernel then reaches its 65,530 mappings (SVC 0x2C fails with ENOMEM): keep the alias region writable whole (hle_svc.c)
 alias_writable	on
 
 # ---- Shader split ----
