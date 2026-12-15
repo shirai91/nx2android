@@ -146,6 +146,8 @@ DM_NVN_PASSDUMP_ALL	str		debug,ios	?	nvn_mtl.m	Record on every new encode (other
 DM_NVN_PASSGPU	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_PASSGPU_SERIAL	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_PROF	str		debug	?	hle_nvn.c	
+DM_NVN_PROG_KEYS	int		debug	start	hle_nvn.c	test: the program key table starts at this many records (64 to 16384, on the heap) instead of 16,384, so a run fills it in minutes; it then grows or replaces finalized programs' records as usual. Super Smash Bros. Ultimate with 4096 reaches a full table during start-up (#782)
+DM_NVN_PROG_KEYS_OLD	bool	0	debug	start	hle_nvn.c	test: the program key table's old policy, for an A/B with `DM_NVN_PROG_KEYS`: its size fixed, a new record takes the place of the program bound least recently, finalized or not. Super Smash Bros. Ultimate with 4096: start-up programs keyed again from freed control sections, "[RED] shader ... is not in the bundle", a black screen (#782)
 DM_NVN_REGLUM	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_RT_RANGE	str		debug,ios	?	nvn_mtl.m	Narrow candidate, off by default
 DM_NVN_RT_RANGE_CHECK	str		debug	?	rt_range_check.inc	

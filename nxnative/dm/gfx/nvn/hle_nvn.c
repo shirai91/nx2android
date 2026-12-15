@@ -665,29 +665,42 @@ NVN(nvnSamplerInitialize, NVNboolean, NVNsampler *s, const NVNsamplerBuilder *b)
 NVN(nvnSamplerFinalize, void, NVNsampler *s) { ((samp_t *)s)->magic = 0; }
 
 // ---------- Programs ----------
+static void pk_finalized(uint64_t serial);
 NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
-    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
+    (void)d; if (((prog_t *)p)->magic == MAGIC('P', 'R', 'O', 'G')) pk_finalized(((prog_t *)p)->serial);   // initialized again without a Finalize: its record is a finalized program's
+    memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
 }
-NVN(nvnProgramFinalize, void, NVNprogram *p) { mtl_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; }
+NVN(nvnProgramFinalize, void, NVNprogram *p) { pk_finalized(((prog_t *)p)->serial); mtl_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; }
 // A program's per-stage keys, one record per SetShaders, found by prog_t.serial. A game may copy an NVNprogram after SetShaders and draw with the copy, as on the console the
 // struct holds the whole program: Unity does (Ori and the Will of the Wisps: about 140 single-stage programs a boot). The copy carries the serial but not the address; looked up
 // by address, a copy had no record, so its stages were keyed at the first draw from the control section, which the game had freed by then: random keys, "[RED] shader ... is not
 // in the bundle", draws skipped, the window texture never drawn and a black screen. A copy can outlive the program it was made from and the host cannot see when the last copy
-// goes, so Finalize does not drop a record (seedds/nxnative e5f03403bf, MIT, from which this is adapted, keeps every record for the life of the process). The table is bounded
-// instead: at most PK_CAP records of 128 bytes (2 MB), and when it is full a new record takes the place of the one whose program was bound least recently. A program bound again
-// after its record went is keyed from its own control sections, as before there was a table, and that is counted and logged, so a soak shows whether the bound was ever reached
-enum { PK_CAP = 16384, PK_NB = 4096 };   // records at most; hash buckets (serials are handed out in order, so their low bits spread them)
+// goes, so Finalize does not drop a record (seedds/nxnative e5f03403bf, MIT, from which this is adapted, keeps every record for the life of the process); it only marks it.
+// The table starts at PK_CAP0 records of 128 bytes (2 MB). When it is full, a new record takes the place of the finalized one bound least recently, found within PK_WALK records
+// of the tail (Super Smash Bros. Ultimate's 7,800 start-up programs sit there, never finalized); with none there, the table doubles, up to PK_CAP (32 MB), and only then the record bound least recently goes, finalized or not. A program bound again after its
+// record went is keyed from its own control sections, as before there was a table, and that is counted and logged. Super Smash Bros. Ultimate sets about 1,000 programs every
+// 3 minutes of battles: a fixed 16,384-record table filled after 25 minutes, the records of programs set at start-up and bound rarely went first, and those programs were keyed
+// again from control sections the game had freed: random keys, "[RED] shader ... is not in the bundle", their draws skipped (#782: effects missing, trails, more with play time)
+enum { PK_CAP0 = 16384, PK_CAP = 262144, PK_WALK = 32768, PK_NB = 4096 };   // records at first, at most; finalized records looked for from the tail; hash buckets (serials are handed out in order, so their low bits spread them)
 typedef struct {
     uint64_t serial; uint8_t key[6][8]; uint8_t ok;   // bit i of ok = stage i keyed
+    uint8_t fin;                                      // its program was Finalized (a copy may still draw with it)
     uint8_t *ctl[6];                                  // a host copy of stage i's control section while that stage waits for its code area (keyed at its first bind, then freed)
     uint32_t hnext, prev, next;                       // the bucket's chain; the list by last bind, prev toward the one bound last (all index + 1, 0 = none)
 } pk_rec;
 static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER;   // everything below
-static pk_rec g_pk[PK_CAP]; static uint32_t g_pk_bucket[PK_NB], g_pk_head, g_pk_tail, g_pk_n;   // head: bound last; tail: the next to go when the table is full
-static unsigned g_pk_sets, g_pk_nctl, g_pk_dropped, g_pk_again;   // SetShaders calls; control copies held; records dropped for new ones; programs bound again after their record went
+static pk_rec g_pk0[PK_CAP0], *g_pk = g_pk0; static uint32_t g_pk_cap = PK_CAP0, g_pk_bucket[PK_NB], g_pk_head, g_pk_tail, g_pk_n;   // records (g_pk_cap of them: the static first table, then doubled on the heap); head: bound last; tail: bound least recently
+static unsigned g_pk_sets, g_pk_nctl, g_pk_dropped, g_pk_again, g_pk_fin;   // SetShaders calls; control copies held; records dropped for new ones; programs bound again after their record went
 static pk_rec *pk_find(uint64_t serial) {
     for (uint32_t i = g_pk_bucket[serial & (PK_NB - 1)]; i; i = g_pk[i - 1].hnext) if (g_pk[i - 1].serial == serial) return &g_pk[i - 1];
     return NULL;
+}
+uint64_t dm_nvn_frame_count(void);
+static void pk_finalized(uint64_t serial) {   // nvnProgramFinalize: its record may now be replaced first
+    if (!serial) return;
+    pthread_mutex_lock(&g_pk_mu);
+    pk_rec *r = pk_find(serial); if (r && !r->fin) { r->fin = 1; g_pk_fin++; }
+    pthread_mutex_unlock(&g_pk_mu);
 }
 static void pk_unlink(pk_rec *r) {
     if (r->prev) g_pk[r->prev - 1].next = r->next; else g_pk_head = r->next;
@@ -702,16 +715,41 @@ static void pk_front(pk_rec *r) {   // r's program was bound (or set) just now
     g_pk_head = id;
 }
 // A new, empty record for serial; *gone = the serial of the record it took the place of (the table was full), else left 0
+// Test switches, read at the first record: DM_NVN_PROG_KEYS=n starts the table at n records (64 to PK_CAP0, on the heap), so a run reaches a full table in minutes; DM_NVN_PROG_KEYS_OLD=1
+// keeps the old policy (that size fixed, the record bound least recently replaced, finalized or not), for an A/B of the same build
+static int g_pk_old;
 static pk_rec *pk_new(uint64_t serial, uint64_t *gone) {
-    pk_rec *r;
-    if (g_pk_n < PK_CAP) r = &g_pk[g_pk_n++];
+    pk_rec *r = NULL;
+    static int env = 0;
+    if (!env) {
+        env = 1; const char *e = getenv("DM_NVN_PROG_KEYS"); long n = e ? strtol(e, NULL, 0) : 0;
+        pk_rec *t = n >= 64 && n < PK_CAP0 ? malloc((size_t)n * sizeof *g_pk) : NULL;   // on the heap, so the run also tests the growth by realloc
+        if (t) { g_pk = t; g_pk_cap = (uint32_t)n; }
+        e = getenv("DM_NVN_PROG_KEYS_OLD"); g_pk_old = e && *e == '1';
+        if (g_pk_cap != PK_CAP0 || g_pk_old) LOG("[nvn] program key table: %u records at first%s (DM_NVN_PROG_KEYS, DM_NVN_PROG_KEYS_OLD)", g_pk_cap, g_pk_old ? ", old policy: fixed size, the record bound least recently replaced" : "");
+    }
+    if (g_pk_n == g_pk_cap && !g_pk_old) {   // full: the finalized record bound least recently, else a larger table
+        uint32_t i = g_pk_fin ? g_pk_tail : 0; for (int k = 0; i && k < PK_WALK && !g_pk[i - 1].fin; k++) i = g_pk[i - 1].prev;   // only when there is one to find
+        if (i && g_pk[i - 1].fin) r = &g_pk[i - 1];
+        else if (g_pk_cap < PK_CAP) {   // records are found by index, so the table moves whole
+            uint32_t cap = g_pk_cap * 2;
+            pk_rec *t = g_pk == g_pk0 ? malloc((size_t)cap * sizeof *g_pk) : realloc(g_pk, (size_t)cap * sizeof *g_pk);   // the static first table is full: its records move to the heap
+            if (t) {
+                if (g_pk == g_pk0) memcpy(t, g_pk0, sizeof g_pk0);
+                g_pk = t; g_pk_cap = cap;
+                LOG("[nvn] program key table grown to %u records (%u KB): no finalized program's record near its tail (frame %llu)", cap, (unsigned)((size_t)cap * sizeof *g_pk / 1024), (unsigned long long)dm_nvn_frame_count());
+            }
+        }
+    }
+    if (!r && g_pk_n < g_pk_cap) r = &g_pk[g_pk_n++];
     else {
-        r = &g_pk[g_pk_tail - 1]; *gone = r->serial; pk_unlink(r);
+        if (!r) r = &g_pk[g_pk_tail - 1];   // at PK_CAP (or out of memory): the record bound least recently
+        if (r->fin) g_pk_fin--; else { *gone = r->serial; g_pk_dropped++; }   // a finalized program's record goes as expected: not a drop
+        pk_unlink(r);
         uint32_t id = (uint32_t)(r - g_pk) + 1, *l = &g_pk_bucket[r->serial & (PK_NB - 1)];
         while (*l != id) l = &g_pk[*l - 1].hnext;
         *l = r->hnext;
         for (int i = 0; i < 6; i++) if (r->ctl[i]) { free(r->ctl[i]); g_pk_nctl--; }
-        g_pk_dropped++;
     }
     uint32_t *b = &g_pk_bucket[serial & (PK_NB - 1)];
     memset(r, 0, sizeof *r); r->serial = serial; r->hnext = *b; *b = (uint32_t)(r - g_pk) + 1;
@@ -721,7 +759,7 @@ static pk_rec *pk_new(uint64_t serial, uint64_t *gone) {
 uint64_t dm_nvn_frame_count(void);
 static void pk_log_gone(uint64_t gone, unsigned dropped) {   // the first record dropped and every 1024th
     if (gone && (dropped == 1 || dropped % 1024 == 0))
-        LOG("[nvn] program key table full (%d records): a new record took the place of the program bound least recently (serial %llu; %u records dropped so far, frame %llu)", PK_CAP, (unsigned long long)gone, dropped, (unsigned long long)dm_nvn_frame_count());
+        LOG("[nvn] program key table full (%u records, none of them a finalized program's near its tail): a new record took the place of the program bound least recently (serial %llu; %u records dropped so far, frame %llu)", g_pk_cap, (unsigned long long)gone, dropped, (unsigned long long)dm_nvn_frame_count());
 }
 // Set by a backend whose shaders are translated before the game runs (Android's Vulkan bundle, gfx_vk_shader.c): called at SetShaders for each stage whose key is known then, while the
 // control section is still the game's to read, so a shader whose code no game file holds can be saved and translated by the next port (Xenoblade Chronicles 3 sets hundreds)
@@ -751,8 +789,11 @@ int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
     if (r) pk_front(r);
     else { r = pk_new(p->serial, &gone); again = ++g_pk_again; }   // its record went for a newer one: keyed again from its own control sections (which the game may have freed)
     if (!(r->ok >> st & 1)) {   // keyed at its first bind: from the host's copy of its control section when SetShaders made one (no control section: the key stays 0, no shader)
-        NVNshaderData s = p->sd[st]; if (r->ctl[st]) s.control = r->ctl[st];
-        keys_hash(&s, 0, r->key[st]); r->ok |= (uint8_t)(1u << st);
+        NVNshaderData s = p->sd[st]; int own = r->ctl[st] != NULL; if (own) s.control = r->ctl[st];
+        int keyed = keys_hash(&s, 0, r->key[st]); r->ok |= (uint8_t)(1u << st);
+        // Tell the capture of shaders missing from the bundle (g_nvn_on_shader) about a stage keyed only now from the host's copy of its control section: SetShaders could
+        // not key it (its code area was in no memory pool yet), so the capture never saw it, and a draw of a missing one could not be saved for the next port
+        if (keyed && own && g_nvn_on_shader && s.data) { uint32_t ncode; memcpy(&ncode, (const uint8_t *)s.control + 0x704, 4); g_nvn_on_shader(r->key[st], s.control, s.data, ncode); }
         if (r->ctl[st]) { free(r->ctl[st]); r->ctl[st] = NULL; g_pk_nctl--; }
     }
     memcpy(key, r->key[st], 8);
@@ -766,6 +807,7 @@ int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
 NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData *sd) {
     prog_t *o = (prog_t *)p;
     if (n < 0 || n > 6) { LOG("[RED] ProgramSetShaders stage count %d", n); return 0; }
+    pk_finalized(o->serial);   // set again: its earlier shaders' record is a finalized program's (a copy made before may still draw with it)
     mtl_prog_release(o); o->nstage = n; memcpy(o->sd, sd, n * sizeof *sd); o->serial = nvn_new_serial();
     // The keys are computed here (see prog_key in nvn_obj.h): the control section is only guaranteed valid during this call; the code area lives in a memory pool and stays valid while the program is in use
     static int dump = -1; if (dump < 0) dump = getenv("DM_NVN_SHDUMP") != NULL;
@@ -786,13 +828,13 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     uint64_t gone = 0; pk_rec *r = pk_new(o->serial, &gone);   // a new serial: a new record
     memcpy(r->key, key, sizeof key); r->ok = ok;
     for (int i = 0; i < 6; i++) if ((r->ctl[i] = ctl[i])) g_pk_nctl++;
-    unsigned t = ++g_pk_sets, kept = g_pk_n, copies = g_pk_nctl, dropped = g_pk_dropped, again = g_pk_again;
+    unsigned t = ++g_pk_sets, kept = g_pk_n, cap = g_pk_cap, fin = g_pk_fin, copies = g_pk_nctl, dropped = g_pk_dropped, again = g_pk_again;
     pthread_mutex_unlock(&g_pk_mu);
     pk_log_gone(gone, dropped);
     // The table's size, at the first SetShaders and every 1024th: records and control copies are made here (a bind makes one only in place of a dropped one), so a soak's last line holds the most they reached
     if (t == 1 || t % 1024 == 0)
-        LOG("[nvn] program keys: %u SetShaders so far, %u records kept (at most %d), %u control section copies waiting for their code (%u KB at most), %u records dropped, %u bound again after (frame %llu)",
-            t, kept, PK_CAP, copies, copies * 0x880u / 1024u, dropped, again, (unsigned long long)dm_nvn_frame_count());
+        LOG("[nvn] program keys: %u SetShaders so far, %u records kept (room for %u, at most %d), %u of them finalized programs', %u control section copies waiting for their code (%u KB at most), %u records dropped, %u bound again after (frame %llu)",
+            t, kept, cap, PK_CAP, fin, copies, copies * 0x880u / 1024u, dropped, again, (unsigned long long)dm_nvn_frame_count());
     OLOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)p, n, n ? (unsigned long long)sd[0].data : 0ull);
     return 1;
 }

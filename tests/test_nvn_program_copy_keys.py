@@ -1,18 +1,23 @@
-"""A copy of an NVNprogram made after SetShaders finds the stage keys SetShaders computed (hle_nvn.c pk_rec, found by prog_t.serial), and the table of them is bounded.
+"""A copy of an NVNprogram made after SetShaders finds the stage keys SetShaders computed (hle_nvn.c pk_rec, found by prog_t.serial), and the table of them keeps
+the records of programs still in use.
 
 Unity copies an NVNprogram after SetShaders and draws with the copy (Ori and the Will of the Wisps 1.2.1): looked up by the program's address, the copy had no
 record, so its stages were keyed at the first draw from control sections Unity had freed. On a POCO X3 Pro the run logged 142 "[RED] shader ... is not in the
 bundle" keys, none of them in the game's 53,678 Unity shader stages, skipped the draws into the window texture and showed a black screen with sound.
 
-A record is not dropped at Finalize (a copy can outlive the program it came from), so the table holds at most PK_CAP records and a new one takes the place of
-the program bound least recently; a stage keyed late holds a host copy of its control section only until its first bind.
+A record is not dropped at Finalize (a copy can outlive the program it came from), only marked. When the table is full, a new record takes the place of a
+finalized program's record bound least recently; with none near the tail the table doubles, and only at PK_CAP records does the program bound least recently
+lose its record. With a fixed 16,384-record table, Super Smash Bros. Ultimate (#782) filled it after 25 minutes of battles, and programs set at start-up and
+bound rarely were keyed again from freed control sections: random keys, skipped draws. A stage keyed late holds a host copy of its control section only until
+its first bind.
 
 The harness compiles hle_nvn.c's program functions as they are (keys_hash, prog_key, the pk_* table, nvnProgramSetShaders, nvnProgramFinalize), with a
 stand-in hash in place of CommonCrypto and LOG on stdout. It runs where tests/host_cc.py's posix() builds (macOS and Linux; the Windows runner's MinGW
 is skipped, as for the other NVN harnesses), and checks: a copy gets the key of the original; a stage whose code was in no pool at SetShaders is keyed later
 from the host's copy of its control section, not from the game's freed one, and that copy is freed then; Finalize does not drop the keys a copy still needs;
-a new SetShaders gives a new record; many SetShaders keep the table at PK_CAP records, drop the program bound least recently and never one bound often, free
-a dropped record's control copies, and the counter line logs the live counts.
+a new SetShaders gives a new record; finalized programs' records are replaced first, with no drop; programs abandoned without Finalize grow the table, with
+no drop; at PK_CAP the program bound least recently goes and never one bound often, its control copies freed; Initialize on a live program marks its record
+finalized; DM_NVN_PROG_KEYS_OLD keeps the old fixed-size policy; and the counter line logs the live counts.
 """
 import re
 import subprocess
@@ -23,8 +28,8 @@ from pathlib import Path
 import csrc
 from host_cc import posix
 
-COUNTER = re.compile(r'\[nvn\] program keys: (\d+) SetShaders so far, (\d+) records kept \(at most (\d+)\), (\d+) control section copies waiting for their '
-                     r'code \((\d+) KB at most\), (\d+) records dropped, (\d+) bound again after \(frame (\d+)\)')
+COUNTER = re.compile(r'\[nvn\] program keys: (\d+) SetShaders so far, (\d+) records kept \(room for (\d+), at most (\d+)\), (\d+) of them finalized programs\', '
+                     r'(\d+) control section copies waiting for their code \((\d+) KB at most\), (\d+) records dropped, (\d+) bound again after \(frame (\d+)\)')
 
 HARNESS_HEAD = r'''
 #include <assert.h>
@@ -127,30 +132,50 @@ int main(int argc, char **argv) {
         assert(key_of((prog_t *)&a, 1) == w1 && key_of((prog_t *)&a, 0) == w0);   // kept in the record
         return 0;
     }
-    if (!strcmp(argv[1], "bounded")) {   // SetShaders 3 * PK_CAP times with distinct programs: the table stays at PK_CAP records
+    if (!strncmp(argv[1], "bounded", 7)) {   // bounded_finalized / bounded_abandoned / bounded_cap / bounded_old: N distinct programs after three set first
+        int mode = !strcmp(argv[1], "bounded_finalized") ? 0 : !strcmp(argv[1], "bounded_abandoned") ? 1 : !strcmp(argv[1], "bounded_cap") ? 2 : 3;
+        if (mode == 3) { setenv("DM_NVN_PROG_KEYS", "64", 1); setenv("DM_NVN_PROG_KEYS_OLD", "1", 1); }
         g_pool = (uintptr_t)code; g_pool_len = sizeof code;
         NVNprogram hot, cold, late, tmp;
         uint8_t *hot_c = control(8); uint64_t hot_w = want_key(hot_c, code[0]);   // serial 1, drawn now and then: never dropped
         h_nvnProgramInitialize(&hot, NULL); NVNshaderData hs = {(uint64_t)(uintptr_t)code[0], hot_c}; assert(h_nvnProgramSetShaders(&hot, 1, &hs)); scribble(hot_c);
-        uint8_t *cold_c = control(9); uint64_t cold_w = want_key(cold_c, code[1]);   // serial 2, never drawn: the first to go; its control section stays the game's
+        uint8_t *cold_c = control(9); uint64_t cold_w = want_key(cold_c, code[1]);   // serial 2, set at start-up and never drawn until the end; its control section stays the game's
         h_nvnProgramInitialize(&cold, NULL); NVNshaderData cs = {(uint64_t)(uintptr_t)code[1], cold_c}; assert(h_nvnProgramSetShaders(&cold, 1, &cs));
-        g_pool = 0; uint8_t *late_c = control(10);   // serial 3, keyed late and never drawn: its control copy goes with its record
+        g_pool = 0; uint8_t *late_c = control(10);   // serial 3, keyed late and never drawn: its control copy stays while its record does
         h_nvnProgramInitialize(&late, NULL); NVNshaderData ls = {(uint64_t)(uintptr_t)code[0], late_c}; assert(h_nvnProgramSetShaders(&late, 1, &ls)); scribble(late_c);
         assert(g_pk_nctl == 1);
         g_pool = (uintptr_t)code;
         uint8_t *c = control(11); NVNshaderData ts = {(uint64_t)(uintptr_t)code[0], c};
-        const int total = 3 * PK_CAP;
+        const int total = mode == 2 ? PK_CAP + 1000 : mode == 3 ? 300 : 3 * PK_CAP0;
         for (int i = 0; i < total; i++) {
-            h_nvnProgramInitialize(&tmp, NULL); assert(h_nvnProgramSetShaders(&tmp, 1, &ts)); h_nvnProgramFinalize(&tmp);
-            if (i % 1000 == 0) assert(key_of((prog_t *)&hot, 0) == hot_w);
-            assert(g_pk_n <= PK_CAP);
+            if (mode != 0) memset(&tmp, 0, sizeof tmp);   // a new object each time, never finalized: the game's memory, reused without Finalize
+            h_nvnProgramInitialize(&tmp, NULL); assert(h_nvnProgramSetShaders(&tmp, 1, &ts));
+            if (mode == 0) h_nvnProgramFinalize(&tmp);
+            if (i % (mode == 3 ? 10 : 1000) == 0) assert(key_of((prog_t *)&hot, 0) == hot_w);
+            assert(g_pk_n <= g_pk_cap && g_pk_cap <= PK_CAP);
         }
-        assert(g_pk_n == PK_CAP && g_pk_sets == (unsigned)total + 3 && g_pk_dropped == (unsigned)total + 3 - PK_CAP);
-        assert(g_pk_nctl == 0);
+        const unsigned sets = (unsigned)total + 3;
+        if (mode == 0) assert(g_pk_cap == PK_CAP0 && g_pk_n == PK_CAP0 && g_pk_dropped == 0 && g_pk_fin == PK_CAP0 - 3 && g_pk_nctl == 1);
+        if (mode == 1) assert(g_pk_cap == 4 * PK_CAP0 && g_pk_n == sets && g_pk_dropped == 0 && g_pk_fin == 0 && g_pk_nctl == 1);
+        if (mode == 2) assert(g_pk_cap == PK_CAP && g_pk_n == PK_CAP && g_pk_dropped == sets - PK_CAP && g_pk_nctl == 0);
+        if (mode == 3) assert(g_pk_cap == 64 && g_pk_n == 64 && g_pk_dropped == sets - 64 && g_pk_nctl == 0);
+        assert(g_pk_sets == sets);
         assert(key_of((prog_t *)&hot, 0) == hot_w && g_pk_again == 0);
-        assert(key_of((prog_t *)&cold, 0) == cold_w && g_pk_again == 1);   // its record went: keyed again from its own control section, the game's
-        assert(g_pk_n == PK_CAP && g_pk_dropped == (unsigned)total + 4 - PK_CAP);
+        uint64_t k = key_of((prog_t *)&cold, 0);
+        if (mode <= 1) assert(k == cold_w && g_pk_again == 0);   // its record stayed: the key SetShaders computed
+        else assert(g_pk_again == 1);   // its record went: keyed again from its own control section (still the game's here, so the same key; on a console it may be freed)
+        assert(k == cold_w);
         free(c); free(cold_c);
+        return 0;
+    }
+    if (!strcmp(argv[1], "initialize_again_marks_finalized")) {   // Initialize over a live program without a Finalize: its record is a finalized program's; a fresh object is not
+        g_pool = (uintptr_t)code; g_pool_len = sizeof code;
+        NVNprogram a; memset(&a, 0x5a, sizeof a); h_nvnProgramInitialize(&a, NULL); assert(g_pk_fin == 0);
+        uint8_t *c = control(12); NVNshaderData sd = {(uint64_t)(uintptr_t)code[0], c}; assert(h_nvnProgramSetShaders(&a, 1, &sd));
+        assert(g_pk_fin == 0); h_nvnProgramInitialize(&a, NULL); assert(g_pk_fin == 1);
+        assert(h_nvnProgramSetShaders(&a, 1, &sd)); assert(h_nvnProgramSetShaders(&a, 1, &sd)); assert(g_pk_fin == 2);   // set again: the earlier record too
+        h_nvnProgramFinalize(&a); assert(g_pk_fin == 3); h_nvnProgramFinalize(&a); assert(g_pk_fin == 3);   // counted once
+        free(c);
         return 0;
     }
     return 2;
@@ -188,27 +213,35 @@ class NvnProgramCopyKeysTests(unittest.TestCase):
         return res.stdout
 
     def test_scenarios(self):
-        for case in ('copy_after_set_shaders', 'keyed_later_from_host_copy', 'finalize_keeps_copy_keys', 'set_again_new_record', 'late_copy_freed_when_keyed'):
+        for case in ('copy_after_set_shaders', 'keyed_later_from_host_copy', 'finalize_keeps_copy_keys', 'set_again_new_record', 'late_copy_freed_when_keyed',
+                     'initialize_again_marks_finalized', 'bounded_finalized', 'bounded_cap', 'bounded_old'):
             with self.subTest(case=case):
                 self.run_case(case)
 
-    def test_table_bounded_and_counted(self):
-        out = self.run_case('bounded')
-        cap = 16384
+    def test_table_grows_and_counted(self):
+        out = self.run_case('bounded_abandoned')
+        cap0 = 16384
         lines = COUNTER.findall(out)
-        # 3 programs set before the loop (serials 1-3), then 3 * cap: a line at the first SetShaders and every 1024th
-        self.assertEqual([int(m[0]) for m in lines], [1] + list(range(1024, 3 * cap + 3, 1024)))
-        for t, kept, most, copies, kb, dropped, again, frame in ((int(x) for x in m) for m in lines):
+        # 3 programs set before the loop (serials 1-3), then 3 * cap0: a line at the first SetShaders and every 1024th
+        self.assertEqual([int(m[0]) for m in lines], [1] + list(range(1024, 3 * cap0 + 3, 1024)))
+        for t, kept, room, most, fin, copies, kb, dropped, again, frame in ((int(x) for x in m) for m in lines):
             with self.subTest(t=t):
-                self.assertEqual((most, kept, dropped, again, frame), (cap, min(t, cap), max(0, t - cap), 0, 7))
-                self.assertEqual(copies, 1 if 3 <= t and t - cap < 2 else 0)   # serial 3's copy, until its record goes (the second one dropped)
+                want_room = cap0 if t <= cap0 else 2 * cap0 if t <= 2 * cap0 else 4 * cap0
+                self.assertEqual((kept, room, most, fin, dropped, again, frame), (t, want_room, 262144, 0, 0, 0, 7))
+                self.assertEqual(copies, 1 if t >= 3 else 0)   # serial 3's copy stays with its record
                 self.assertEqual(kb, copies * 0x880 // 1024)
-        self.assertIn(f'[nvn] program key table full ({cap} records): a new record took the place of the program bound least recently (serial 2; '
-                      '1 records dropped so far, frame 7)', out)
-        self.assertIn('(serial 1025; 1024 records dropped so far, frame 7)', out)   # and every 1024th: serials 2, 3, 4, ... in turn, never serial 1, which is drawn
+        self.assertIn('[nvn] program key table grown to 32768 records (4096 KB): no finalized program\'s record near its tail (frame 7)', out)
+        self.assertIn('[nvn] program key table grown to 65536 records (8192 KB)', out)
+        self.assertNotIn('program key table full', out)
+        self.assertNotIn('bound with no key record', out)
+
+    def test_old_policy_drops(self):
+        out = self.run_case('bounded_old')
+        self.assertIn('[nvn] program key table: 64 records at first, old policy: fixed size, the record bound least recently replaced', out)
+        self.assertIn('[nvn] program key table full (64 records, none of them a finalized program\'s near its tail): a new record took the place of the program '
+                      'bound least recently (serial 2; 1 records dropped so far, frame 7)', out)
         self.assertIn('[nvn] program serial 2 was bound with no key record (dropped when the table was full): keyed again from its own control sections, '
                       'which the game may have freed (1 times so far, frame 7)', out)
-
 
 if __name__ == '__main__':
     unittest.main()
