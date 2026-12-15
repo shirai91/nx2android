@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `0100E000191B4000` |
 | Tested with nx2android | `v0.5.0` |
-| Tested build and device | - |
+| Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.runefactory3special` |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
