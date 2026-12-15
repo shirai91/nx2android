@@ -25,22 +25,22 @@ Delete this comment.
 
 ## Game version
 
-- TODO: the game update the port was tested with (`update 1.0.2`, or `base game 1.0.0`), and other updates known to work or to fail.
+- the game update the port was tested with update 1.0.2
 
 ## Frame rate
 
-- TODO: what the game holds on the tested device (`60 fps`, `30 fps (as on Switch)`, `60 fps (30 on Switch)`), and where it dips.
+- 30fps and also 60fps in all regions. Dips on some special conditions.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| TODO: Lenovo Legion Y700 (TB322FC) | Adreno 830 | system | 1.0.2 | `v0.5.0` | plays: the title, a new save, the first area |
+| AYN Odin 2 mini, AYN Thor, AYN Odin 3 | Adreno 740, 830 | StevenMX Turnip V39-patched | 1.0.2 | `v0.5.0` | plays: the title, a new save, the first area |
 
 ## Options
 
-- TODO: port options to set (`--vulkan-driver`, `--firmware`, `--language`, the GUI's fields) and the in-game or pause menu settings that play best. Write "None: the default options work." when there are none.
+None: the default options work.
 
 ## Quirks and known issues
 
-- TODO: what does not work or differs from the Switch, and how to get past it. Write "None known." when there are none.
+None known.
