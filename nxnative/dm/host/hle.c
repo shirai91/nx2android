@@ -10,11 +10,17 @@ typedef struct { const char *name; void *fn; } hle_ent;
 // The Android GL layer (dm/android/gl_android.c) defines this and hands out the device driver's GL entry points. The Apple hosts build hle.c too and have no
 // definition, so a weak default keeps the reference linkable there (front_android.c uses the same shape for its own weak hooks)
 __attribute__((weak)) void *dm_gl_import(const char *name) { (void)name; return NULL; }
+// The same for a game that draws with Vulkan itself (dm/android/vk_android.c): the device driver's Vulkan entry points
+__attribute__((weak)) void *dm_vk_import(const char *name) { (void)name; return NULL; }
 
 // GL entry points are "gl" followed by an upper-case letter (glCreateShader, glGenTextures). "gl" alone also matches glslcCompile and
 // other gl-prefixed names that are not GL entry points; those must keep their normal unimplemented stubs.
 static int is_gl_name(const char *name) {
     return name && name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z';
+}
+// Vulkan entry points are "vk" followed by an upper-case letter (vkCreateInstance, vkCmdDraw)
+static int is_vk_name(const char *name) {
+    return name && name[0] == 'v' && name[1] == 'k' && name[2] >= 'A' && name[2] <= 'Z';
 }
 
 // ---------- Unimplemented imports: named stubs (the statically assembled stub table in entry.S, the k-th = movz x9,#k; b unimpl_entry) ----------
@@ -51,6 +57,11 @@ uint64_t resolve_import(module_t *m, const char *name) {
     if (is_gl_name(name) && dm_gl_import) {
         void *f = dm_gl_import(name);
         if (f) { if (g_flag.imports) LOG("import %s -> GL driver", name); return (uint64_t)hlecount_wrap("HLE", name, f); }
+    }
+    // A Vulkan entry point the game imports by name (Hades imports about 100, its Switch Vulkan loader is not loaded): the device driver's, through vk_android.c
+    if (is_vk_name(name) && dm_vk_import) {
+        void *f = dm_vk_import(name);
+        if (f) { if (g_flag.imports) LOG("import %s -> Vulkan driver", name); return (uint64_t)hlecount_wrap("HLE", name, f); }
     }
     for (unsigned k = 0; k < g_nstub; k++)
         if (!strcmp(g_stub_name[k], name)) return (uint64_t)hlecount_wrap("STUB", name, (void *)&unimpl_stubs[k]);

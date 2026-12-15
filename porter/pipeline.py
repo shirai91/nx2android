@@ -592,6 +592,9 @@ class Port:
         # OpenGL ES: the device's own GL driver runs it (dm/android/gl_android.c); no shaders to translate, the game compiles its GLSL ES at run time
         self.gl = gfx == 'gl'
         if self.gl: say(f"{self.app_name} renders with OpenGL ({src['graphics'][1]}): the Android host hands its GL calls to the device's OpenGL ES driver"); return
+        # Vulkan: the game's own calls go to the device's Vulkan driver (dm/android/vk_android.c); its SPIR-V is passed through, no shaders to translate
+        self.vk_guest = gfx == 'vulkan'
+        if self.vk_guest: say(f"{self.app_name} renders with Vulkan ({src['graphics'][1]}): the Android host hands its Vulkan calls to the device's Vulkan driver"); return
         if gfx != 'nvn': raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): the Android host replays NVN or OpenGL ES only so far')
         import ue3
         self.ue3_packages = {}
@@ -1137,9 +1140,9 @@ class Port:
 
     # ---- shaders: upstream's split, then SPIR-V for the Vulkan backend ----
     def shaders(self):
-        if getattr(self, 'gl', False):   # an OpenGL ES game: the driver compiles its shaders on the device
+        if getattr(self, 'gl', False) or getattr(self, 'vk_guest', False):   # an OpenGL ES or Vulkan game: the driver compiles its shaders on the device
             self.dmsv = None
-            for st in ('shader split', 'Vulkan shaders'): PROG.stage(st); PROG.end('none: the game renders with OpenGL ES')
+            for st in ('shader split', 'Vulkan shaders'): PROG.stage(st); PROG.end('none: the game renders with ' + ('OpenGL ES' if self.gl else 'Vulkan'))
             return
         sv = self.versions
         pkg = self.work / 'shader' / 'pkg'
@@ -1240,7 +1243,7 @@ class Port:
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
                 + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
-                + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
+                + (['--game-mode-performance'] if getattr(self, 'gl', None) is False and not getattr(self, 'vk_guest', False) else [])   # only NVN implements the mode's pacing policy; GL and Vulkan games keep OEM interventions
                 + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
                 self.logs / 'android_apk.log', env=self.env)
         self.result['apk'] = str(self.apk_path)
