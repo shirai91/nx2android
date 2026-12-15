@@ -17,6 +17,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `pacing fixed60` | frame pacing preset: DM_FPS_TARGET=60, DM_ADAPTIVE_FPS=0 |
+| `DM_VK_AHEAD=1` | how many of a Vulkan game's frames may wait for the present thread (1 to 3): each one is a vsync more between the game's present and the screen; 0 (default) or … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

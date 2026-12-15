@@ -13,3 +13,5 @@ readme_tag	v0.5.1
 vulkan_driver	turnip
 # Held at 60 fps: the game steps by elapsed time, and 60 costs about 3.4 W in combat on the Odin 2 (GPU 30%), so the governor's 40/30 steps buy little
 pacing	fixed60
+# Present wait: at most 1 frame waits for the present thread (about 54 ms from the game's present to the screen; 87 ms at the default 0)
+env	DM_VK_AHEAD=1

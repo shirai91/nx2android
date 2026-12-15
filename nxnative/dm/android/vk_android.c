@@ -938,10 +938,10 @@ static VkResult present_one(VkQueue q, vq_t *e, vsc_t *sc, uint32_t idx, uint32_
         if (pthread_create(&t, NULL, pw_main, NULL)) VGRED("the present worker did not start");
         else { pthread_detach(t); pw_started = 1; }
     }
-    // DM_VK_AHEAD (live, read every 60 presents, 1 to NFRAME, default 1): how many of the game's frames may wait for the host's present thread. Each
-    // waiting frame is a vsync more between the game's present and the screen; NFRAME lets the game run as far ahead as the screen buffers allow (before)
-    static int ahead = 1; uint64_t c = pw_count;
-    if (c % 60 == 0) { const char *e = getenv("DM_VK_AHEAD"); int v = e && *e ? atoi(e) : 1; ahead = v < 1 ? 1 : v > NFRAME ? NFRAME : v; }
+    // DM_VK_AHEAD (live, read every 60 presents, 0 to NFRAME, default 0): how many of the game's frames may wait for the host's present thread. Each
+    // waiting frame is a vsync more between the game's present and the screen; 0 or NFRAME lets the game run as far ahead as the screen buffers allow
+    static int ahead = NFRAME; uint64_t c = pw_count;
+    if (c % 60 == 0) { const char *e = getenv("DM_VK_AHEAD"); int v = e && *e ? atoi(e) : 0; ahead = v < 1 || v > NFRAME ? NFRAME : v; }
     vframe_t *f = &g_frame[pw_count++ % NFRAME];
     pthread_mutex_lock(&pw_mu);
     while (f->busy) pthread_cond_wait(&pw_cv, &pw_mu);
