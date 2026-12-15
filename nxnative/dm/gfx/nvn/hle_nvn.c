@@ -248,48 +248,67 @@ NVN(nvnMemoryPoolGetBufferAddress, NVNbufferAddress, const NVNmemoryPool *p) { r
 // Fire Emblem: Three Houses: a 12,544-entry texture pool and a 3,856-entry sampler pool for the scene, and 4,096-entry ones its 2D UI command buffer binds. Both fill IDs from 256 up; the scene's
 // default 8×8 white texture overwrote the UI's textures, and the title menu's labels, the name entry and other menus drew as plain bars or not at all. The scene also registers each draw's
 // textures into fresh IDs of a ring in its large pool (8,729 and up a few seconds in); with the table's capacity taken from the last pool alone, those all read as empty slots and the screen was black
-enum { NDPOOL = 1024, DPOOL_DEAD_SUBMITS = 8 };
-// A finalized pool keeps its slot and base range for a while (dpool_del), and a pool whose NVNmemoryPool goes takes its descriptor pools with it (dpool_drop_mem_all);
-// the slot is then reused for the next pool no larger, after DPOOL_DEAD_SUBMITS submissions: under asynchronous replay a submission queued before finalize may still resolve
-// the pool's base after it. Rabi-Ribi (SDK 7) makes two or three texture and sampler pools a frame and finalizes them; the 16-slot table that never forgot a pool filled, so
-// its loading, save-select and map scenes read other pools' IDs ("pools exceed 16", colour blocks / scrambled textures). No live pool is evicted.
-static struct dpool_base { const void *pool; const void *mem; int base; int n; uint64_t dead; } g_tpb[NDPOOL], g_spb[NDPOOL];
+uint64_t nvn_jobs_queued(void); static uint64_t nvn_jobs_done(void);
+enum { NDPOOL = 1024 };
+// A finalized pool keeps its slot and base range until the replay thread finishes the last job queued before finalize (dpool_del / dpool_drop_mem_all record nvn_jobs_queued();
+// without asynchronous replay that is 0, so the slot is free at once). If the same pool address is re-initialized in time with a fitting size, it revives in place at the same base
+// so queued async submissions still see its earlier registrations; otherwise a dead slot whose dead_job <= nvn_jobs_done() is reused (smallest-fit) and its old host range cleared.
+// No live pool is evicted.
+static struct dpool_base { const void *pool; const void *mem; int base; int n; uint8_t dead; uint64_t dead_job; } g_tpb[NDPOOL], g_spb[NDPOOL];
 static int g_ntpb, g_nspb, g_tnext, g_snext;
-static _Atomic uint64_t g_dpool_submits;   // submissions so far; a dead slot keeps submission + 1 (0 = live) until DPOOL_DEAD_SUBMITS have passed
 static pthread_mutex_t g_dpool_mu = PTHREAD_MUTEX_INITIALIZER;
-static void dpool_put(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind) {
-    int need = (n + 255) & ~255; uint64_t sub = atomic_load(&g_dpool_submits);
+static int dpool_put(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, int need, uint64_t done, const char *kind, int *clear_base, int *clear_n) {
+    int best = -1;
     for (int i = 0; i < *nt; i++)
-        if (t[i].dead && t[i].n >= need && sub >= (t[i].dead - 1) + DPOOL_DEAD_SUBMITS) { t[i].pool = pool; t[i].mem = mem; t[i].dead = 0; return; }
+        if (t[i].dead && t[i].n >= need && done >= t[i].dead_job && (best < 0 || t[i].n < t[best].n)) best = i;
+    if (best >= 0) {
+        t[best].pool = pool; t[best].mem = mem; t[best].dead = 0; t[best].dead_job = 0;
+        *clear_base = t[best].base; *clear_n = t[best].n; return t[best].base;
+    }
     if (*nt < NDPOOL) {
-        t[*nt] = (struct dpool_base){pool, mem, *next, need, 0};
+        t[*nt] = (struct dpool_base){pool, mem, *next, need, 0, 0};
         if (*nt) LOG("[nvn] pool #%d (%s, %d entries): numbered from %d in the host table, separate from the earlier pools", *nt + 1, kind, n, *next);
-        *next += need; (*nt)++; return;
+        int b = *next; *next += need; (*nt)++; return b;
     }
     LOG("[RED] %s pools exceed %d: later ones share the first pool's numbering", kind, NDPOOL);
+    return 0;
 }
-static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind) {   // → the pool's base (assigned at its first Initialize)
+static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind, int tex, int *cap_out) {   // → the pool's base (assigned at its first Initialize)
+    int need = n > 0 ? ((n + 255) & ~255) : 256;
+    int clear_base = -1, clear_n = 0, b = 0;
     pthread_mutex_lock(&g_dpool_mu);
-    int i = 0; while (i < *nt && (t[i].pool != pool || t[i].dead)) i++;
-    if (i == *nt) {
-        for (i = 0; i < *nt; i++) if (t[i].pool == pool) { t[i].pool = NULL; break; }   // object address reused: old queued jobs cannot be distinguished by pointer
-        dpool_put(t, nt, next, pool, mem, n, kind);
-        for (i = 0; i < *nt && (t[i].pool != pool || t[i].dead); i++) ;
-        if (i == *nt) { pthread_mutex_unlock(&g_dpool_mu); return 0; }
+    uint64_t done = nvn_jobs_done();
+    for (int i = 0; i < *nt; i++) {
+        if (t[i].pool != pool) continue;
+        if (t[i].n >= need) {
+            if (t[i].dead && done >= t[i].dead_job) { clear_base = t[i].base; clear_n = t[i].n; }
+            t[i].mem = mem; t[i].dead = 0; t[i].dead_job = 0; b = t[i].base;
+            if (cap_out) *cap_out = *next;
+            pthread_mutex_unlock(&g_dpool_mu);
+            if (clear_base >= 0) { if (tex) mtl_clear_tex_range(clear_base, clear_n); else mtl_clear_samp_range(clear_base, clear_n); }
+            return b;
+        }
+        t[i].pool = NULL;
+        if (!t[i].dead) { t[i].dead = 1; t[i].dead_job = nvn_jobs_queued(); }
+        break;
     }
-    int b = t[i].base; pthread_mutex_unlock(&g_dpool_mu); return b;
+    b = dpool_put(t, nt, next, pool, mem, n, need, done, kind, &clear_base, &clear_n);
+    if (cap_out) *cap_out = *next;
+    pthread_mutex_unlock(&g_dpool_mu);
+    if (clear_base >= 0) { if (tex) mtl_clear_tex_range(clear_base, clear_n); else mtl_clear_samp_range(clear_base, clear_n); }
+    return b;
 }
 static void dpool_del(struct dpool_base *t, const int *nt, const void *pool) {
     pthread_mutex_lock(&g_dpool_mu);
-    uint64_t sub = atomic_load(&g_dpool_submits);
-    for (int i = 0; i < *nt; i++) if (t[i].pool == pool && !t[i].dead) { t[i].dead = sub + 1; break; }
+    uint64_t q = nvn_jobs_queued();
+    for (int i = 0; i < *nt; i++) if (t[i].pool == pool && !t[i].dead) { t[i].dead = 1; t[i].dead_job = q; break; }
     pthread_mutex_unlock(&g_dpool_mu);
 }
 static void dpool_drop_mem_all(const void *mem) {
     pthread_mutex_lock(&g_dpool_mu);
-    uint64_t sub = atomic_load(&g_dpool_submits);
-    for (int i = 0; i < g_ntpb; i++) if (g_tpb[i].mem == mem && !g_tpb[i].dead) g_tpb[i].dead = sub + 1;
-    for (int i = 0; i < g_nspb; i++) if (g_spb[i].mem == mem && !g_spb[i].dead) g_spb[i].dead = sub + 1;
+    uint64_t q = nvn_jobs_queued();
+    for (int i = 0; i < g_ntpb; i++) if (g_tpb[i].mem == mem && !g_tpb[i].dead) { g_tpb[i].dead = 1; g_tpb[i].dead_job = q; }
+    for (int i = 0; i < g_nspb; i++) if (g_spb[i].mem == mem && !g_spb[i].dead) { g_spb[i].dead = 1; g_spb[i].dead_job = q; }
     pthread_mutex_unlock(&g_dpool_mu);
 }
 static int dpool_base(const struct dpool_base *t, const int *nt, const void *pool) {
@@ -302,7 +321,7 @@ int nvn_dpool_base(const void *pool, int tex) { return tex ? dpool_base(g_tpb, &
 // Dark Souls Remastered binds one of 12 sampler pools in more than 64 command buffers, and every later one read its samplers through the first pool's numbering
 NVN(nvnTexturePoolInitialize, NVNboolean, NVNtexturePool *tp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
     *(dpool_t *)tp = (dpool_t){(const pool_t *)p, off, n}; OLOG("TexturePool n=%d", n);
-    dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, p, n, "texture"); mtl_set_tex_pool_n(g_tnext);
+    int cap = 0; dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, p, n, "texture", 1, &cap); mtl_set_tex_pool_n(cap);
     return 1;
 }
 NVN(nvnTexturePoolFinalize, void, NVNtexturePool *tp) { dpool_del(g_tpb, &g_ntpb, tp); }
@@ -315,7 +334,7 @@ NVN(nvnTexturePoolRegisterImage, void, const NVNtexturePool *tp, int id, const N
     mtl_reg_tex(dpool_base(g_tpb, &g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
 }
 NVN(nvnSamplerPoolInitialize, NVNboolean, NVNsamplerPool *sp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
-    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, p, n, "sampler"); return 1;
+    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, p, n, "sampler", 0, NULL); return 1;
 }
 NVN(nvnSamplerPoolFinalize, void, NVNsamplerPool *sp) { dpool_del(g_spb, &g_nspb, sp); }
 NVN(nvnSamplerPoolRegisterSampler, void, const NVNsamplerPool *sp, int id, const NVNsampler *s) { mtl_reg_samp(dpool_base(g_spb, &g_nspb, sp) + id, &((const samp_t *)s)->p); }
@@ -1462,13 +1481,14 @@ static void *replay_main(void *arg) {
         else { dm_perf_replay_thread();   // (again while its cores were refused: perf_android.c)
             gfx_enter(); uint64_t t0 = now_ns(); uint64_t tk = mtl_present(j.tex, j.period, j.crop); __atomic_store_n(j.ticket, tk, __ATOMIC_RELEASE); gfx_leave(); uint64_t dt = now_ns() - t0; atomic_fetch_add(&g_nvn_ns, dt); atomic_store(&g_fs_replay_ns, fs_racc + dt); fs_racc = 0; }
         pthread_mutex_lock(&g_job_mu);
-        memmove(g_jobs, g_jobs + 1, sizeof *g_jobs * (size_t)--g_njob); g_job_done++; g_job_fence[g_job_done % JOB_RING] = mtl_last_fence();
+        memmove(g_jobs, g_jobs + 1, sizeof *g_jobs * (size_t)--g_njob); uint64_t done = g_job_done + 1; g_job_fence[done % JOB_RING] = mtl_last_fence(); __atomic_store_n(&g_job_done, done, __ATOMIC_RELEASE);
         pthread_cond_broadcast(&g_jobdone_cv); pthread_mutex_unlock(&g_job_mu);
     }
     return NULL;
 }
-// For the backend's texture table (gfx_vk_tex.c mtl_reg_tex / vk_tex_by_id): the jobs queued so far, and the one being replayed (0: none, or no replay thread)
+// For the backend's texture table (gfx_vk_tex.c mtl_reg_tex / vk_tex_by_id): the jobs queued so far, the last replayed job, and the one being replayed (0: none, or no replay thread)
 uint64_t nvn_jobs_queued(void) { return nvn_async() ? __atomic_load_n(&g_job_enq, __ATOMIC_RELAXED) : 0; }
+static uint64_t nvn_jobs_done(void) { return nvn_async() ? __atomic_load_n(&g_job_done, __ATOMIC_ACQUIRE) : 0; }
 uint64_t nvn_replaying_job(void) { return __atomic_load_n(&g_replaying, __ATOMIC_RELAXED); }
 static uint64_t job_push(nvn_job j) {   // → the job's number
     static pthread_once_t once = PTHREAD_ONCE_INIT; void replay_start(void); pthread_once(&once, replay_start);
@@ -1536,7 +1556,6 @@ static uint64_t rec_copy(uint64_t h) {
     g_flat_bytes += n; return (uint64_t)(uintptr_t)c;
 }
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
-    atomic_fetch_add(&g_dpool_submits, 1);
     if (nvn_async()) { uint64_t *c = malloc(sizeof *c * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) c[i] = rec_copy(h[i]); ((queue_t *)q)->submits++;
         static uint64_t ns, last; if (++ns % 600 == 0) { LOG("[nvn] submissions copied for the replay thread: %.2f MB each (last 600)", (g_flat_bytes - last) / 600.0 / 1048576); last = g_flat_bytes; }
         job_push((nvn_job){JOB_SUBMIT, n, c, q}); return; }

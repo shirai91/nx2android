@@ -1,4 +1,4 @@
-"""Exercise the production descriptor pool table, recycling, grace window, and memory-pool teardown."""
+"""Exercise the production descriptor pool table, replay-gated recycling, same-pointer revival, range clearing, and memory-pool teardown."""
 from pathlib import Path
 import shutil, subprocess, tempfile, unittest
 
@@ -26,21 +26,30 @@ def production():
 #define OLOG(...) ((void)0)
 static int red_logs;
 static int tex_pool_n_last;
+static int async_on;
+static uint64_t mock_queued, mock_done;
+static int clear_tex_calls, clear_tex_base, clear_tex_n;
+static int clear_samp_calls, clear_samp_base, clear_samp_n;
 static void test_log(const char *fmt, ...) {
     if (strstr(fmt, "[RED]")) red_logs++;
 }
 #define LOG(...) test_log(__VA_ARGS__)
 static void mtl_set_tex_pool_n(int n) { tex_pool_n_last = n; }
+static uint64_t nvn_jobs_queued(void) { return async_on ? mock_queued : 0; }
+static uint64_t nvn_jobs_done(void) { return async_on ? mock_done : 0; }
+static void mtl_clear_tex_range(int base, int n) {
+    clear_tex_calls++; clear_tex_base = base; clear_tex_n = n;
+}
+static void mtl_clear_samp_range(int base, int n) {
+    clear_samp_calls++; clear_samp_base = base; clear_samp_n = n;
+}
 #define NVN(name,ret,...) static ret h_##name(__VA_ARGS__); static NVNT_##name entry_##name=h_##name; static ret h_##name(__VA_ARGS__)
 ''' + types + '\n' + body + '''
-static void advance_submits(unsigned count) {
-    atomic_fetch_add(&g_dpool_submits, count);
-}
-
 int main(void) {
     NVNmemoryPool memA = {0}, memB = {0};
 
     /* 1. Initial numbering and 256-entry alignment */
+    async_on = 0; mock_queued = 0; mock_done = 0;
     NVNtexturePool t0 = {0}, t1 = {0};
     assert(entry_nvnTexturePoolInitialize(&t0, &memA, 0, 272));
     assert(nvn_dpool_base(&t0, 1) == 0);
@@ -49,69 +58,126 @@ int main(void) {
     assert(nvn_dpool_base(&t1, 1) == 512);
     assert(tex_pool_n_last == 768);
     assert(red_logs == 0);
+    assert(clear_tex_calls == 0);
 
-    /* 2. Grace window: dead pool keeps its base for DPOOL_DEAD_SUBMITS submissions */
+    /* 2. Synchronous mode (async = 0): finalized slot is free immediately and cleared on reuse */
     entry_nvnTexturePoolFinalize(&t0);
     assert(nvn_dpool_base(&t0, 1) == 0);
-    advance_submits(DPOOL_DEAD_SUBMITS - 1);
-    assert(nvn_dpool_base(&t0, 1) == 0);
+    NVNtexturePool t_sync = {0};
+    assert(entry_nvnTexturePoolInitialize(&t_sync, &memB, 0, 300));
+    assert(nvn_dpool_base(&t_sync, 1) == 0);
+    assert(clear_tex_calls == 1 && clear_tex_base == 0 && clear_tex_n == 512);
+    assert(tex_pool_n_last == 768);
+
+    /* 3. Asynchronous mode: >20 queued jobs behind replay keep finalized slot protected until replay reaches dead_job */
+    async_on = 1;
+    mock_queued = 100; mock_done = 80;
+    entry_nvnTexturePoolFinalize(&t_sync);
+    mock_queued = 125; /* 25 submissions queued after finalize, replay still at 80 (< 100) */
 
     NVNtexturePool t_early = {0};
     assert(entry_nvnTexturePoolInitialize(&t_early, &memB, 0, 200));
     assert(nvn_dpool_base(&t_early, 1) == 768);
+    assert(nvn_dpool_base(&t_sync, 1) == 0); /* queued jobs before finalize still resolve old base */
+    assert(clear_tex_calls == 1);
 
-    advance_submits(1);   /* now DPOOL_DEAD_SUBMITS have passed since t0 finalize */
-
-    /* A larger pool (600 > 512) must not steal t0's 512-entry slot */
+    mock_done = 100; /* replay finished job 100 */
+    /* Oversized pool (600 > 512) must not steal t_sync's 512-entry slot */
     NVNtexturePool t_big = {0};
     assert(entry_nvnTexturePoolInitialize(&t_big, &memB, 0, 600));
     assert(nvn_dpool_base(&t_big, 1) == 1024);
+    assert(clear_tex_calls == 1);
 
-    /* A pool fitting t0's 512-entry range reuses slot 0 cleanly */
-    NVNtexturePool t_fit = {0};
-    assert(entry_nvnTexturePoolInitialize(&t_fit, &memB, 0, 400));
-    assert(nvn_dpool_base(&t_fit, 1) == 0);
+    /* Smallest-fit reuse: let both a 768-entry slot and a 256-entry slot expire, then request 200 */
+    NVNtexturePool t_256 = {0};
+    assert(entry_nvnTexturePoolInitialize(&t_256, &memB, 0, 200));
+    int base_t_256 = nvn_dpool_base(&t_256, 1); /* allocates at 1792 since t_sync(512) is free */
+    assert(base_t_256 == 0); /* wait: t_sync(512) was smallest free fitting 200 */
+    assert(clear_tex_calls == 2 && clear_tex_base == 0 && clear_tex_n == 512);
 
-    /* 3. Memory-pool teardown drops both texture and sampler pools backed by memA */
+    /* Verify smallest-fit prefers 256 over 768 when both are dead and ready */
+    mock_queued = 130;
+    entry_nvnTexturePoolFinalize(&t_big);   /* 768 entries at base 1024 */
+    entry_nvnTexturePoolFinalize(&t_early); /* 256 entries at base 768 */
+    mock_done = 130;
+    NVNtexturePool t_fit_small = {0};
+    assert(entry_nvnTexturePoolInitialize(&t_fit_small, &memB, 0, 128));
+    assert(nvn_dpool_base(&t_fit_small, 1) == 768);
+    assert(clear_tex_calls == 3 && clear_tex_base == 768 && clear_tex_n == 256);
+
+    /* 4. Same-object address reuse under async replay */
+    /* 4a. Fitting size while queued jobs are still in flight (done < dead_job): revives in place, keeps base, does NOT clear */
+    mock_queued = 140;
+    entry_nvnTexturePoolFinalize(&t_fit_small); /* dead_job = 140, base = 768, n = 256 */
+    int clears_before_4a = clear_tex_calls;
+    assert(entry_nvnTexturePoolInitialize(&t_fit_small, &memB, 0, 200));
+    assert(nvn_dpool_base(&t_fit_small, 1) == 768);
+    assert(clear_tex_calls == clears_before_4a);
+
+    /* 4b. Oversized at same pointer while live or in flight: detaches pointer, allocates new range, protects old until done >= dead_job */
+    mock_queued = 150;
+    entry_nvnTexturePoolFinalize(&t_fit_small); /* dead_job = 150, base = 768, n = 256 */
+    assert(entry_nvnTexturePoolInitialize(&t_fit_small, &memB, 0, 400));
+    assert(nvn_dpool_base(&t_fit_small, 1) == 1024); /* reuses t_big's 768-slot at 1024 */
+    assert(clear_tex_calls == clears_before_4a + 1 && clear_tex_base == 1024 && clear_tex_n == 768);
+
+    /* Old 256-entry slot (768) must stay protected until mock_done >= 150 */
+    NVNtexturePool t_probe = {0};
+    assert(entry_nvnTexturePoolInitialize(&t_probe, &memB, 0, 100));
+    assert(nvn_dpool_base(&t_probe, 1) == 1792);
+    mock_done = 150;
+    NVNtexturePool t_reclaim = {0};
+    assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memB, 0, 100));
+    assert(nvn_dpool_base(&t_reclaim, 1) == 768);
+    assert(clear_tex_base == 768 && clear_tex_n == 256);
+
+    /* 4c. Same-address reuse after replay finished (done >= dead_job): revives in place and clears stale range */
+    mock_queued = 160;
+    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 160, base = 768, n = 256 */
+    mock_done = 160;
+    int clears_before_4c = clear_tex_calls;
+    assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memB, 0, 128));
+    assert(nvn_dpool_base(&t_reclaim, 1) == 768);
+    assert(clear_tex_calls == clears_before_4c + 1 && clear_tex_base == 768 && clear_tex_n == 256);
+
+    /* 5. Memory-pool teardown drops both texture and sampler pools backed by memA, gated by done >= dead_job */
     NVNtexturePool t_memA = {0};
     NVNsamplerPool s_memA = {0}, s_memB = {0};
     assert(entry_nvnTexturePoolInitialize(&t_memA, &memA, 0, 100));
     int t_memA_base = nvn_dpool_base(&t_memA, 1);
-    assert(t_memA_base == 1792);
+    assert(t_memA_base == 2048);
     assert(entry_nvnSamplerPoolInitialize(&s_memA, &memA, 0, 100));
     assert(nvn_dpool_base(&s_memA, 0) == 0);
     assert(entry_nvnSamplerPoolInitialize(&s_memB, &memB, 0, 100));
     assert(nvn_dpool_base(&s_memB, 0) == 256);
 
-    dpool_drop_mem_all(&memA);
+    mock_queued = 200;
+    dpool_drop_mem_all(&memA); /* dead_job = 200 */
     assert(nvn_dpool_base(&t_memA, 1) == t_memA_base);
     assert(nvn_dpool_base(&s_memA, 0) == 0);
-    advance_submits(DPOOL_DEAD_SUBMITS);
 
+    NVNsamplerPool s_early = {0};
+    assert(entry_nvnSamplerPoolInitialize(&s_early, &memB, 0, 100));
+    assert(nvn_dpool_base(&s_early, 0) == 512);
+    assert(clear_samp_calls == 0);
+
+    mock_done = 200;
     NVNtexturePool t_reused_memA = {0};
     NVNsamplerPool s_reused_memA = {0};
     assert(entry_nvnTexturePoolInitialize(&t_reused_memA, &memB, 0, 100));
     assert(nvn_dpool_base(&t_reused_memA, 1) == t_memA_base);
+    assert(clear_tex_base == t_memA_base && clear_tex_n == 256);
     assert(entry_nvnSamplerPoolInitialize(&s_reused_memA, &memB, 0, 100));
     assert(nvn_dpool_base(&s_reused_memA, 0) == 0);
+    assert(clear_samp_calls == 1 && clear_samp_base == 0 && clear_samp_n == 256);
     assert(nvn_dpool_base(&s_memB, 0) == 256);
 
-    /* 4. Same-object address reuse before DPOOL_DEAD_SUBMITS gets a new slot and protects old range */
-    entry_nvnTexturePoolFinalize(&t_fit);
-    assert(entry_nvnTexturePoolInitialize(&t_fit, &memB, 0, 200));
-    int t_fit_new_base = nvn_dpool_base(&t_fit, 1);
-    assert(t_fit_new_base != 0);
-    assert(t_fit_new_base == 2048);
-
-    advance_submits(DPOOL_DEAD_SUBMITS);
-    NVNtexturePool t_reclaim_zero = {0};
-    assert(entry_nvnTexturePoolInitialize(&t_reclaim_zero, &memB, 0, 200));
-    assert(nvn_dpool_base(&t_reclaim_zero, 1) == 0);
-
-    /* 5. Fill all NDPOOL live slots without eviction; 1025th live pool logs [RED] and keeps live pools intact */
+    /* 6. Fill all NDPOOL live slots without eviction; 1025th live pool logs [RED] and keeps live pools intact */
+    mock_queued = 210;
     entry_nvnSamplerPoolFinalize(&s_memB);
+    entry_nvnSamplerPoolFinalize(&s_early);
     entry_nvnSamplerPoolFinalize(&s_reused_memA);
-    advance_submits(DPOOL_DEAD_SUBMITS);
+    mock_done = 210;
 
     static NVNsamplerPool live[NDPOOL];
     for (int i = 0; i < NDPOOL; i++) {
