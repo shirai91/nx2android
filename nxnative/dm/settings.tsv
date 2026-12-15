@@ -9,6 +9,8 @@ DM_ADAPT_OPMODE_RESET	bool	0	profile	start	perf_android.c	an operation mode chan
 DM_ADAPT_UP_PCT	int	90	profile	?	perf_android.c	the governor steps up a rate when frames fit in this percent of the faster rate's budget (1..99)
 DM_ADPF_BUSY	float	15	debug	start	perf_android.c	the share of a core (percent) that puts a thread in the ADPF session at the scan every 300 frames
 DM_ALIAS_WINDOWS	bool		debug	?	hle_svc.c	
+DM_AMIIBO	str		debug	live	hle_sdk16.c	a raw NTAG215 amiibo dump (.bin) on the virtual NFC reader; a folder of them: the next one goes on the reader at each nfp::Initialize
+DM_AMIIBO_DIR	str		debug	start	hle_sdk16.c	the folder of the virtual amiibo application areas (default: host/amiibo under the app's files)
 DM_AOC_DIR	str		porter	?	hle_fs.c hle_misc.c	the folder of the add-on content (DLC) the porter installed
 DM_AOC_OWNED	int		debug	?	hle_misc.c	
 DM_AUDIO	int		debug	start	hle_audio.c	silent sink (Android defaults to real output)
