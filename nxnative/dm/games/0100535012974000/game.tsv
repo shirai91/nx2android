@@ -22,6 +22,7 @@ shader_versions	v589824
 
 # ---- Graphics ----
 # main imports Vulkan, not NVN: the host's Vulkan layer (dm/gfx/vk/hle_vk.m); dm/gfx/tools/vk_shaders.py translates the SPIR-V shaders into <shader dir>/vk/
+# Android: main's Vulkan calls go to the device's Vulkan driver (dm/android/vk_android.c), which takes the SPIR-V as it is; no shader translation
 
 # ---- Files ----
 # subsdk0 / subsdk1 (Vulkan loader, NVIDIA driver) are replaced by the host's Vulkan layer and not loaded
