@@ -1,0 +1,43 @@
+# Stacklands (01008B701BEE8000): Sokpop, Unity 2022.3.4f1 IL2CPP with FMOD on NVN, SDK 16.2.4, update 1.4.2.0 (v65536). Started from porter's provisional profile;
+# brought up on Android 2026-12-15 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01008B701BEE8000
+program_id	01008B701BEE8000
+
+# ---- App ----
+name	Stacklands
+ipa	Stacklands.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.4.2.0	main=ec618b5103158c590000000000000000	subsdk0=091bc184412bfb0ec5e395eafa4f7dd1	sdk=12f161039300861f1054371f0e36b8c9
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/samplescene_group_b7db40b0_audioisolation_assets_all_3c11cfe8e3a0f9bae49d3c636af37776.bundle
+zip_store	.assets:.bundle:.dat:.ress:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at 5 s on the title 77 regions held 4.10 GB
+# with 0.99 GB mapped and the guessed 4.375 GB alias region refused the next (0x1803), then the game crashed; a 2 GB pool only moved the wall into the first
+# minute of play (3.52 GB live, regions up to +4.37 GB). A 16 GB alias region, as Picross S4's: 4.78 GB reserved, regions up to +6.26 GB in the first run
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Graphics ----
+# The scene is drawn into an 8x MSAA RGBA16F 1080p target with an 8x depth target, and Unity puts an NVN barrier of INVALIDATE_SHADER (0x20) after every sprite draw:
+# 41 of 52 passes a frame were begun again on the multisampled targets, 26 ms of GPU time a frame on the Y700 (37 fps). Kept open (0x27: the order bits and 0x20),
+# 40.9 barriers a frame stay inside their pass and none ends it; with the deferred-clear barrier fix the title and play run at 60 fps, GPU ~14.6 ms
+order_keep	0x27
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Stacklands shaders
