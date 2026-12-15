@@ -12,6 +12,12 @@
 | App package | `org.nx2a.stacklands` |
 | Needs | a GPU that reads BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR) |
 
+The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
+
+| Row | What it does |
+|---|---|
+| `DM_FPS_PIN=60` | pin the governor at 60, 40 or 30 fps; 0 = no pin |
+
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
 
@@ -22,6 +28,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Frame rate
 
 - 60 fps on the Lenovo Legion Y700, docked 1080p: frame time p50 16.6 ms, GPU about 14.6 ms a frame on the title and the board.
+- The profile pins the rate at 60 (`env DM_FPS_PIN=60` in `android.tsv`). Without the pin, one burst of late frames stepped the adaptive rate down to 40 fps, and it stayed there: at 40 the clocks drop and the frame work grows from 14.7 to 18.8 ms, over the 60 fps budget. To let the rate adapt again on a slower device, put `DM_FPS_PIN=0` in the app's `env.txt`.
 
 ## Tested devices
 
@@ -31,7 +38,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Options
 
-- None: the default options work.
+- None: the default options work. The 60 fps pin is in the profile (see Frame rate).
 
 ## Quirks and known issues
 
