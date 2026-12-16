@@ -1,0 +1,8 @@
+# Ender Lilies (UE 4.26, IoStore v2 with inline shaders). Ported on an AYN Odin 2 with KIMCHI turnip v26.0.0_R8.
+status	playable
+tested	v458752 1.1.5c AYN Odin 2 (Adreno 740, Turnip)
+package	org.nx2a.enderlilies
+orientation	landscape
+readme_name	ENDER LILIES: Quietus of the Knights
+readme_image	docs/images/ender-lilies.jpg
+readme_tag	v0.4.0
