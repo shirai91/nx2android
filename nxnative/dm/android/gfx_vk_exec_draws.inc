@@ -5,7 +5,7 @@
 // its binds, most the same as the draw before; the driver's time grows with what is recorded (vkEndCommandBuffer too). DM_VK_X_NOBC=1: everything every draw
 extern uint64_t g_cmd_gen;
 static struct { uint64_t gen; VkViewport vp; VkRect2D sc; float bc[4]; int sm[2], sw[2], sr[2], line, stencil; p_poly_offset po; VkPipelineLayout lay; uint32_t nsets, ndofs;
-                VkDescriptorSet sets[5]; uint32_t dofs[3 * 96]; VkBuffer vb[17]; VkDeviceSize vo[17]; VkBuffer ib; VkDeviceSize io; VkIndexType it; } g_bc;
+                VkDescriptorSet sets[5]; uint32_t dofs[5 * 96]; VkBuffer vb[17]; VkDeviceSize vo[17]; VkBuffer ib; VkDeviceSize io; VkIndexType it; } g_bc;
 
 static int bc_fresh(void) { if (g_bc.gen != g_cmd_gen || g_x_nobc || g_bc_stale) { g_bc_stale = 0; memset(&g_bc, 0, sizeof g_bc); g_bc.gen = g_cmd_gen; g_bc.it = (VkIndexType)-1; return 1; } return 0; }
 // DM_VK_X_NOBC_MASK (live, bits): only these kinds are set again by every draw, to find which one a driver loses: 1 viewport and scissor, 2 blend constants, stencil,
@@ -269,7 +269,16 @@ static int prepare_draw(int prim, int indexed) {
         VKLOG("    shaders at draw %llu: vs %016llx fs %016llx", (unsigned long long)g_pass_draws, (unsigned long long)k.key[0], (unsigned long long)k.key[1]); g_list_vs = k.key[0]; g_list_fs = k.key[1];
     }
     for (int i = 0; i < g_x_nflat; i++) if (k.key[0] == g_x_flat[i]) k.debug_mode = (uint32_t)g_x_flat_mode[i];
-    k.topo = topo(prim); k.restart = S.prim_restart && (k.topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || k.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || k.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) && indexed;
+    k.topo = topo(prim);
+    // A patch-list draw takes the hull and domain shaders and the patch size: the pipeline cannot be built without them, so the draw is left out
+    const int patch = g_tess && k.topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST, nst = patch ? 5 : 3;
+    if (patch) {
+        if (!S.sh[3] || !S.sh[4] || !V.has_tess || S.patch_size < 1 || S.patch_size > V.max_patch) {
+            static int n; if (n++ < 8) VKLOG("[RED] [vk] patch draw left out: hull %s, domain %s, patch size %d, tessellation shaders %s (maximum patch size %d)", S.sh[3] ? "yes" : "no", S.sh[4] ? "yes" : "no", S.patch_size, V.has_tess ? "yes" : "no", V.max_patch);
+            g_vkst.skip_prog++; return 0; }
+        k.key[2] = S.sh[3]->key; k.um[2] = S.sh[4]->key; k.im[2] = PK_PATCH_BIT | (uint32_t)S.patch_size;   // (the geometry slots: pk_patch)
+    }
+    k.restart = S.prim_restart && (k.topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || k.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || k.topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) && indexed;
     if (g_front_ovr < -1) { const char *e = getenv("DM_VK_FRONT"); g_front_ovr = e ? (atoi(e) == 2 ? 2 : atoi(e) ? 1 : 0) : -1; }   // =2: the rule's answer inverted (a game that uses both windings)
     k.raster_discard = S.rast_discard; k.alt = (uint32_t)g_spv_alt; k.gs_split = (uint32_t)g_gs_split_mode; k.cull = g_no_cull ? 0 : S.poly.cull;
     // counter-clockwise front faces in Vulkan's framebuffer: Vulkan's clip space has y down, Metal's up (nvn_mtl.m: CCW when (front == CCW) != lower left), and the
@@ -351,7 +360,7 @@ static int prepare_draw(int prim, int indexed) {
     k.clip_neg1 = !g_depth_zero;
     // layout and pipeline
     VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
-    for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) { dsl[S.sh[st]->set] = S.sh[st]->dsl; if (S.sh[st]->set + 1 > nsets) nsets = S.sh[st]->set + 1; }
+    for (int st = 0; st < nst; st++) if (S.sh[st] && !(st == 1 && k.raster_discard) && !(patch && st == 2)) { dsl[S.sh[st]->set] = S.sh[st]->dsl; if (S.sh[st]->set + 1 > nsets) nsets = S.sh[st]->set + 1; }
     // the last draw's set layouts and what vk_pipeline_layout made of them (it fills absent stages with the empty layout): its lock and hash took ~10% of the
     // replay thread on Unicorn Overlord's battle map. Pipeline layouts are never destroyed
     static VkDescriptorSetLayout l_in[5], l_out[5]; static int l_n = -1; static VkPipelineLayout l_lay; VkPipelineLayout layout;
@@ -360,11 +369,11 @@ static int prepare_draw(int prim, int indexed) {
     // descriptor sets first: the views they are given decide which shader variants the pipeline takes (integer texels, vk_shader_module)
     g_var_now = var;
     VkDescriptorSet sets[5] = {0};
-    uint32_t dofs[5][96], ndofs = 0, dall[3 * 96];
+    uint32_t dofs[5][96], ndofs = 0, dall[5 * 96];
     uint64_t t1d = tick();
-    for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) {
+    for (int st = 0; st < nst; st++) if (S.sh[st] && !(st == 1 && k.raster_discard) && !(patch && st == 2)) {
         uint64_t m0 = g_set_memo; int n0 = g_stn[st]; g_stn[st] = g_fbn[st] = 0; g_coll_st = st;   // the images it is collected with (vk_watch; fb_note, which a memoized set restores itself); a memoized set keeps the last ones
-        sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL); k.um[st] = g_num_um; k.im[st] = g_num_im;
+        sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL); if (st < 3) { k.um[st] = g_num_um; k.im[st] = g_num_im; }   // (hull and domain shaders take no integer-view variants)
         g_coll_st = -1; if (g_set_memo != m0) g_stn[st] = n0; }
     // a set's storage buffer across a pool chunk's end was copied into a bridge (stage_set, vk_cross_buf), which ends the pass to record the copy: the pass begins again,
     // as for the order-only barrier below (MH Rise drew with no pass and the driver crashed in vkCmdDrawIndexed)
@@ -377,7 +386,7 @@ static int prepare_draw(int prim, int indexed) {
     }
     if (g_order_check) {   // the order-only barrier before this draw (see g_order_keep): kept, or the pass ends here with it
         g_order_check = 0; vkshader_t *fs = k.raster_discard ? NULL : S.sh[1];
-        if (g_pass_wmem || shader_wmem(S.sh[0]) || shader_wmem(fs) || shader_wmem(S.sh[2]) || order_feedback(3)) {
+        if (g_pass_wmem || shader_wmem(S.sh[0]) || shader_wmem(fs) || shader_wmem(S.sh[2]) || order_feedback(nst)) {
             g_order_ended++; vk_end_pass(); vk_img_barrier_all(vk_cmd());
             if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
             if (pruned_for_draw) prune_masked_color();   // retain this draw's attachment compatibility
@@ -388,7 +397,7 @@ static int prepare_draw(int prim, int indexed) {
     unsigned fb_wm = 0;
     if (fb_copy_on() && !k.raster_discard) { for (int i = 0; i < S.ncol; i++) if (k.wmask[i]) fb_wm |= 1u << i;
         if ((k.dt && k.dw) || k.st) fb_wm |= 1u << 8; }
-    if (fb_copy_on() && S.pass_open == 1 && fb_mark(3, fb_wm, k.raster_discard) > 0) {
+    if (fb_copy_on() && S.pass_open == 1 && fb_mark(nst, fb_wm, k.raster_discard) > 0) {
         int stale = 0; for (int i = 0; i < g_nfbm; i++) if (fb_stale(g_fbm[i])) stale = 1;
         if (stale) {
             vk_end_pass(); VkCommandBuffer c = vk_cmd(); vk_img_barrier_all(c);
@@ -401,7 +410,7 @@ static int prepare_draw(int prim, int indexed) {
         static int said; if (!said++) VKLOG("feedback copy: draw %llu of pass %d samples an attachment of its pass: it samples a copy (shaders %016llx %016llx; DM_VK_FEEDBACK_COPY)",
                                             (unsigned long long)g_pass_draws, g_sub_pass - 1, (unsigned long long)k.key[0], (unsigned long long)k.key[1]);
         g_fb_redirect = 1;
-        for (int st = 0; st < 3; st++) if (S.sh[st] && !(st == 1 && k.raster_discard)) sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL);
+        for (int st = 0; st < nst; st++) if (S.sh[st] && !(st == 1 && k.raster_discard) && !(patch && st == 2)) sets[S.sh[st]->set] = stage_set(st, S.sh[st], dofs[S.sh[st]->set], NULL);
         g_fb_redirect = 0; fb_unmark(); g_fb_draws++;
     }
     for (int a = 0; a < 9; a++) if ((fb_wm >> a & 1) && P_att[a].im) { P_att[a].im->fb_dirty = 1; P_att[a].im->fb_wgen = g_cmd_gen; }
@@ -431,8 +440,8 @@ static int prepare_draw(int prim, int indexed) {
     set_dynamic(cb);
     if (var == 1) { vkCmdSetDepthBias(cb, 0, 0, 0); memset(&g_bc.po, 0xff, sizeof g_bc.po); }
     uint32_t at[6] = {0};   // where each set's dynamic offsets start in dall
-    for (int i = 0; i < nsets; i++) { at[i] = ndofs; for (int st = 0; st < 3; st++)   // the dynamic offsets: by set, then binding
-        if (S.sh[st] && !(st == 1 && k.raster_discard) && S.sh[st]->set == i) { memcpy(dall + ndofs, dofs[i], sizeof(uint32_t) * (size_t)S.sh[st]->ndyn); ndofs += (uint32_t)S.sh[st]->ndyn; } }
+    for (int i = 0; i < nsets; i++) { at[i] = ndofs; for (int st = 0; st < nst; st++)   // the dynamic offsets: by set, then binding
+        if (S.sh[st] && !(st == 1 && k.raster_discard) && !(patch && st == 2) && S.sh[st]->set == i) { memcpy(dall + ndofs, dofs[i], sizeof(uint32_t) * (size_t)S.sh[st]->ndyn); ndofs += (uint32_t)S.sh[st]->ndyn; } }
     at[nsets] = ndofs;
     for (int i = 0; i < nsets; i++) if (!sets[i]) sets[i] = vk_alloc_set(dsl[i]);   // an absent stage's set: from the empty layout vk_pipeline_layout filled in
     // DM_VK_SETSPLIT=1 (live): under the same layout, only the run of sets whose handle or dynamic offsets changed is bound again. Adreno's vkCmdBindDescriptorSets
