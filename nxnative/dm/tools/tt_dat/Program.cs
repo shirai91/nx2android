@@ -12,7 +12,8 @@
 // hash}; the data file starts with the same 12 bytes.
 //
 // tt_dat shaders <RomFS folder> <out folder>: for each *.DATNX and *.pkdswitch under the RomFS (sorted by path), <out>/<its path with '/' as '_'>.ttsh holds the shaders found in it, each
-// control section followed by its code area, once each (the first place found, in entry order), and <out>/tt_dat.txt the counts. Exit 2 when an entry fails to decode.
+// control section followed by its code area, once each (the first place found, in entry order), and <out>/tt_dat.txt the counts. Exit 2 when an entry fails to decode, 3 (with
+// a [RED] line) when an archive's layout is not the one above.
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
@@ -33,7 +34,11 @@ static class Program
         foreach (var rel in archives)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var (entries, bad, raw, shaders, bytes) = Scan(Path.Combine(romfs, rel), Path.Combine(outDir, rel.Replace('/', '_') + ".ttsh"));
+            (int entries, int bad, long raw, int shaders, long bytes) r;
+            try { r = Scan(Path.Combine(romfs, rel), Path.Combine(outDir, rel.Replace('/', '_') + ".ttsh")); }
+            catch (Exception e) when (e is InvalidDataException || e is IOException || e is ArgumentException)   // an archive of a layout this tool does not know (another TT game)
+            { Console.WriteLine($"[RED] {e.Message}"); return 3; }
+            var (entries, bad, raw, shaders, bytes) = r;
             failed += bad;
             string line = $"{rel}: {entries} entries ({bad} failed), {raw / 1048576.0:F1} MB decoded, {shaders} shaders ({bytes / 1048576.0:F1} MB) in {sw.Elapsed.TotalSeconds:F1} s";
             Console.WriteLine(line); report.Add(line);

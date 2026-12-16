@@ -1,4 +1,5 @@
-// LZHAM decompressor (memory to memory), a managed port of the public domain LZHAM codec by Rich Geldreich (lzham_codec, lzhamdecomp: lzham_lzdecomp.cpp,
+// LZHAM decompressor (memory to memory), a managed port of the public domain LZHAM codec by Rich Geldreich (github.com/richgel999/lzham_codec at commit d379b1f,
+// public domain: the declaration at the end of its include/lzham.h; see dm/third_party/README.md), from lzhamdecomp: lzham_lzdecomp.cpp,
 // lzham_symbol_codec.cpp, lzham_huffman_codes.cpp, lzham_prefix_coding.cpp, lzham_lzdecompbase.cpp). Only what a whole-buffer decode needs: no streaming, no seed bytes.
 // The adaptive Huffman tables are rebuilt exactly as the C++ codec rebuilds them (the stream depends on it): stable sort by frequency, Moffat-Katajainen code lengths,
 // the LHArc length limit, canonical codes.

@@ -2336,7 +2336,10 @@ def main():
         # TT Games' archives decoded on the PC (dm/tools/tt_dat): <version dir>/tt_shaders, or DM_TT_SHADERS; needed when the RomFS has .DATNX archives
         ttd = os.environ.get('DM_TT_SHADERS') or os.path.join(os.path.dirname(os.path.abspath(romfs)), 'tt_shaders')
         names = sorted(f for f in os.listdir(ttd) if f.endswith('.ttsh')) if os.path.isdir(ttd) else []
-        if not names and tt_archives(romfs): red(f'the RomFS has TT Games archives (.DATNX, .pkdswitch), but there are no decoded shaders in {ttd} (the porter writes them with dm/tools/tt_dat)')
+        if not names and tt_archives(romfs):
+            if os.path.isfile(os.path.join(ttd, 'failed')):   # an experimental port whose archives tt_dat could not read (decode_tt_shaders): the app captures their shaders on the device
+                print(f'[RED] the TT Games archives were not decoded ({open(os.path.join(ttd, "failed"), encoding="utf-8").readline().strip()}): their shaders are left out', flush=True)
+            else: red(f'the RomFS has TT Games archives (.DATNX, .pkdswitch), but there are no decoded shaders in {ttd} (the porter writes them with dm/tools/tt_dat)')
         for nm in names: found += tt_shaders(open(os.path.join(ttd, nm), 'rb').read(), f'/tt_shaders/{nm}')
         results.append(('main', {skey(c, k): (w, s, c, k) for w, s, c, k in found}, var_pairs(found), {}))
     # DLC content (DM_SPLIT_AOC: a folder holding each DLC's RomFS as <index>/, the NSP script's aoc/) can bring shaders of its own: Xenoblade Chronicles 3's Future Redeemed keeps its models,

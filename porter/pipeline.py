@@ -1150,7 +1150,7 @@ class Port:
             if getattr(self, "ue_why", ""): self.device_ue()   # Unreal's shader code archives, decoded on the device into <version dir>/ue_shaders before the split reads them
             if any(nsp.tt_archives(self.dirs[v]) for v in sv):   # TT Games' archives (.DATNX, .pkdswitch), decoded on this computer into <version dir>/tt_shaders (dm/tools/tt_dat)
                 PROG.add(1); PROG.stage('TT archive shaders', step='decoding the archives')
-                n = nsp.decode_tt_shaders(NXNATIVE, [self.dirs[v] for v in sv], self.work, self.env, self.logs)
+                n = nsp.decode_tt_shaders(NXNATIVE, [self.dirs[v] for v in sv], self.work, self.env, self.logs, bool(self.provisional))
                 PROG.end(f'{n} version(s) decoded' if n else 'reused (archives unchanged)')
             nsp.split_shaders(PY, NXNATIVE, [self.dirs[v] / 'RomFS' for v in sv], [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, self.env, self.logs, self.g, bool(self.derived or self.provisional),
                                oodle=((self.mac_oodle if getattr(self, 'oodle_mac', False) else self.device_oodle) if getattr(self, 'oodle_why', '') else None),   # Oodle-compressed archives: the game's own decoder, in the Mac host on a Mac and on the device otherwise

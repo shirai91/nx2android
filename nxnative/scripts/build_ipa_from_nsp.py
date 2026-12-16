@@ -1156,21 +1156,33 @@ def tt_stamp(repo, d):   # what an extraction's tt_shaders were made from: the t
                        ''.join(f'{p.relative_to(d / "RomFS").as_posix()}\t{p.stat().st_size}\n' for p in tt_archives(d)))
 
 
-def decode_tt_shaders(repo, dirs, work, env, logs):
+def decode_tt_shaders(repo, dirs, work, env, logs, provisional=False):
     """A game with TT Games archives (LEGO Harry Potter Collection: harry1_dll/HARRY1.DATNX and the others, launcher_dll/launcher.pkdswitch): the game loads its NVN shaders from scene
     files inside them, LZHAM- or zlib-compressed, so no RomFS file has them in the clear. dm/tools/tt_dat (C#, built with this dotnet; LZHAM is a port of the public domain codec)
     decodes every entry on this computer and writes the shaders to <version dir>/tt_shaders, where shader_split.py reads them (tt_shaders), with a stamp: a version whose archives and
     tool are unchanged is not decoded again. Returns the count of versions decoded. Before this, the app captured each shader it met on the device, and the ground and characters were
-    not drawn until a later port carried the capture (7,285 shaders in all; 6,922 are in the archives, the rest in the game's modules)"""
+    not drawn until a later port carried the capture (7,285 shaders in all; 6,922 are in the archives, the rest in the game's modules).
+    provisional: an experimental port of a game with no profile here. Another TT game's archives may have another layout, and tt_dat stops on what it does not know; such a port
+    goes on with a red line instead (before this stage it finished, and the app captured the shaders on the device), leaving <version dir>/tt_shaders/failed with the reason, which
+    tells shader_split.py to go on without them. A registered profile stops: its tables count on these shaders"""
     todo = [d for d in dirs if tt_archives(d) and not ((d / 'tt_shaders/stamp').is_file() and (d / 'tt_shaders/stamp').read_text() == tt_stamp(repo, d))]
     if not todo: return 0
     with tempfile.TemporaryDirectory(prefix='tt_dat_') as t:
-        run(['dotnet', 'build', repo / 'dm/tools/tt_dat', '-c', 'Release', '-o', t, '-v', 'quiet', '-nologo'], logs / 'tt_dat_build.log', env=env)
         dll = Path(t) / 'tt_dat.dll'
-        if not dll.exists(): raise BuildError(f'tt_dat built without its program (see {logs / "tt_dat_build.log"})')
         for d in todo:
             out = d / 'tt_shaders'; tmp = d / 'tt_shaders.partial'; rmtree(tmp)
-            run(['dotnet', dll, 'shaders', d / 'RomFS', tmp], logs / f'tt_dat_{d.name}.log', env=env)
+            try:
+                if not dll.exists():
+                    run(['dotnet', 'build', repo / 'dm/tools/tt_dat', '-c', 'Release', '-o', t, '-v', 'quiet', '-nologo'], logs / 'tt_dat_build.log', env=env)
+                    if not dll.exists(): raise BuildError(f'tt_dat built without its program (see {logs / "tt_dat_build.log"})')
+                run(['dotnet', dll, 'shaders', d / 'RomFS', tmp], logs / f'tt_dat_{d.name}.log', env=env)
+            except BuildError as e:
+                if not provisional: raise
+                lg = logs / f'tt_dat_{d.name}.log'
+                why = next((ln.removeprefix('[RED] ').strip() for ln in (lg.read_text(encoding='utf-8', errors='replace').splitlines() if lg.is_file() else []) if ln.startswith('[RED] ')),
+                           str(e).splitlines()[0] if str(e) else 'tt_dat failed')
+                say(f'[RED] {d.name}: the TT archives do not read ({why}; see {lg}): the port goes on without their shaders, and the app captures them on the device')
+                rmtree(tmp); tmp.mkdir(parents=True); (tmp / 'failed').write_text(f'{why}\n', encoding='utf-8'); swap_in(tmp, out); continue
             (tmp / 'stamp').write_text(tt_stamp(repo, d)); swap_in(tmp, out)
     return len(todo)
 
@@ -1886,7 +1898,7 @@ def main(args=None):
     if uedec: decode_ue_shaders(repo, {v: dirs[v] for v in sv}, pkg_ver, patched, work, env, logs, g)
     if any(tt_archives(dirs[v]) for v in sv):   # TT Games' archives: their shaders decoded on this computer into <version dir>/tt_shaders
         PROG.add(1); PROG.stage('TT archive shaders', step='decoding the archives')
-        n = decode_tt_shaders(repo, [dirs[v] for v in sv], work, env, logs)
+        n = decode_tt_shaders(repo, [dirs[v] for v in sv], work, env, logs, provisional)
         PROG.end(f'{n} version(s) decoded' if n else 'reused (archives unchanged)')
     sh = work / 'shader'
     if gfx == 'vulkan':   # the packed version's merged RomFS holds the SPIR-V files the game loads; a capture holds those it generates
