@@ -41,8 +41,17 @@ typedef struct {
     uint64_t um[3], im[3];   // each stage's sampled bindings given integer views (vk_shader_module)
     uint32_t atest, aref;    // NVN alpha test (DM_VK_ALPHA_TEST): function NEVER 1 .. GEQUAL 7, 0 off; the reference's float bits
 } pkey;
+// A patch draw (DM_VK_TESSELLATION) keeps its hull shader in key[2], its domain shader in um[2] and its patch size in im[2] (bit 63 set): the slots of the geometry
+// stage, which a patch draw does not have. The key stays what it was, and so do the pipeline record files.
+#define PK_PATCH_BIT (1ull << 63)
+static uint32_t pk_patch(const pkey *k) { return k->topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && (k->im[2] & PK_PATCH_BIT) ? (uint32_t)k->im[2] : 0; }   // the patch size, 0: not a patch draw
+static uint64_t pk_key(const pkey *k, int s) {   // by NVN stage
+    const int p = pk_patch(k) != 0;
+    return s == 2 ? (p ? 0 : k->key[2]) : s == 3 ? (p ? k->key[2] : 0) : s == 4 ? (p ? k->um[2] : 0) : k->key[s]; }
 static nvn_hmap g_pipes = {.klen = sizeof(pkey)}; static pthread_mutex_t g_pipe_mu = PTHREAD_MUTEX_INITIALIZER;   // the replay thread and the prewarm threads
-static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg[3]);
+static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg[5]);
+// A patch pipeline needs a hull and a domain shader and a patch size the device can take; a key of the record that does not: not built
+static int pk_ok(const pkey *k, vkshader_t *const stg[5]) { return !pk_patch(k) || (stg[3] && stg[4] && V.has_tess && pk_patch(k) <= (uint32_t)V.max_patch); }
 static void pipe_record(const pkey *k);
 // The last key and its pipeline (the replay thread's only; pipelines are never dropped): runs of draws with one pipeline skip the 992-byte hash and the lock
 static pkey g_last_k; static VkPipeline g_last_p;
@@ -72,10 +81,10 @@ static void *async_pipe_thread(void *arg) {
     for (;;) {
         pthread_mutex_lock(&g_apq_mu); while (g_apq_h == g_apq_t) pthread_cond_wait(&g_apq_cv, &g_apq_mu);
         pkey k = g_apq[g_apq_t % APQ]; g_apq_t++; pthread_mutex_unlock(&g_apq_mu);
-        vkshader_t *stg[3] = {0}; VkPipeline p = (VkPipeline)1;
-        for (int s = 0; s < 3; s++) if (k.key[s] && !(s == 1 && k.raster_discard)) stg[s] = vk_shader(k.key[s], s);
-        if (stg[0]) { VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
-            for (int s = 0; s < 3; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
+        vkshader_t *stg[5] = {0}; VkPipeline p = (VkPipeline)1;
+        for (int s = 0; s < 5; s++) if (pk_key(&k, s) && !(s == 1 && k.raster_discard)) stg[s] = vk_shader(pk_key(&k, s), s);
+        if (stg[0] && pk_ok(&k, stg)) { VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
+            for (int s = 0; s < 5; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
             uint64_t t0 = tick(); p = build_pipeline(&k, vk_pipeline_layout(dsl, nsets), stg);
             { static int n; if (n++ < 6) VKLOG("pipeline built in the background in %.1f ms (shaders %016llx %016llx)", (tick() - t0) / 1e6, (unsigned long long)k.key[0], (unsigned long long)k.key[1]); } }
         pthread_mutex_lock(&g_pipe_mu);
@@ -117,7 +126,7 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
     if (p == PIPE_PENDING) return VK_NULL_HANDLE;
     if (p) { g_last_k = *k; g_last_p = p; if (fc_on) { fc[fi].k = *k; fc[fi].p = p; } return p == (void *)1 ? VK_NULL_HANDLE : p; }
     if (async_pipe(k)) return VK_NULL_HANDLE;
-    vkshader_t *stg[3] = {S.sh[0], S.sh[1], S.sh[2]};
+    vkshader_t *stg[5] = {S.sh[0], S.sh[1], S.sh[2], pk_patch(k) ? S.sh[3] : NULL, pk_patch(k) ? S.sh[4] : NULL};
     uint64_t tb = g_prof_on || g_sync_pipe_ns ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
     if (g_sync_pipe_ns) { if (!sync_pipe_live(tb)) { g_sync_pipe_frame = g_tex_frame; g_sync_pipe_t0 = tb; g_sync_pipe_ns_used = 0; } g_sync_pipe_ns_used += tick() - tb; }
     pthread_mutex_lock(&g_pipe_mu);
@@ -202,11 +211,11 @@ static void *prewarm_thread(void *arg) {
         const pkey *k = &g_pw[i];
         pthread_mutex_lock(&g_pipe_mu); int have = nvn_hm_get(&g_pipes, k) != NULL; pthread_mutex_unlock(&g_pipe_mu);
         if (have) { __atomic_add_fetch(&g_pw_had, 1, __ATOMIC_RELAXED); goto next; }
-        vkshader_t *stg[3] = {0}; int ok = 1;
-        for (int s = 0; s < 3; s++) if (k->key[s] && !(s == 1 && k->raster_discard)) { stg[s] = vk_shader(k->key[s], s); if (!stg[s]) ok = 0; }
-        if (!ok || !stg[0]) { __atomic_add_fetch(&g_pw_skip, 1, __ATOMIC_RELAXED); goto next; }   // a shader no longer in the bundle (an older port's key)
+        vkshader_t *stg[5] = {0}; int ok = 1;
+        for (int s = 0; s < 5; s++) if (pk_key(k, s) && !(s == 1 && k->raster_discard)) { stg[s] = vk_shader(pk_key(k, s), s); if (!stg[s]) ok = 0; }
+        if (!ok || !stg[0] || !pk_ok(k, stg)) { __atomic_add_fetch(&g_pw_skip, 1, __ATOMIC_RELAXED); goto next; }   // a shader no longer in the bundle (an older port's key)
         VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
-        for (int s = 0; s < 3; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
+        for (int s = 0; s < 5; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
         VkPipeline p = build_pipeline(k, vk_pipeline_layout(dsl, nsets), stg);
         pthread_mutex_lock(&g_pipe_mu);
         if (!nvn_hm_get(&g_pipes, k)) nvn_hm_put(&g_pipes, k, p); else if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL);
@@ -286,7 +295,7 @@ static void build_dump(void) {   // (the crash handler: no locks, no allocation)
             int fd = open(g_cskip_path, O_WRONLY | O_CREAT | O_APPEND, 0644); if (fd >= 0) { if (write(fd, ln, (size_t)k) == k) fprintf(stderr, "[dm] [vk] noted in %s: this compute pipeline is not made again on this driver version\n", g_cskip_path); close(fd); } } }
     if (!n) fprintf(stderr, "[dm] [vk] no pipeline was being built\n");
 }
-static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[3]) {
+static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[5]) {
     // #404: the Samsung driver crashed compiling a pipeline after reporting no vertex-buffer support for RGB16F.
     // Check the final formats here, after integer remapping and for keys restored by prewarm.
     // DM_VK_SCALED_FETCH=1 (profile, start-up; off by default): a scaled format the device cannot fetch, read by a float input, is fetched as the integer format of its
@@ -332,21 +341,24 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         VKLOG("pipeline %d: shaders %016llx %016llx %016llx topo %u cull %u front %u mode %u depth test %u write %u func %u stencil %u | colour targets %u (formats %u %u %u %u) depth format %u | samples %u a2c %u blend %u logic %u/%u | attrs %u binds %u",
               n, (unsigned long long)k->key[0], (unsigned long long)k->key[1], (unsigned long long)k->key[2], k->topo, k->cull, k->front, k->mode,
               k->dt, k->dw, k->df, k->st, k->ncol, k->cfmt[0], k->cfmt[1], k->cfmt[2], k->cfmt[3], k->dfmt, k->samples, k->a2c, k->blend_en, k->logic_en, k->logic_op, k->nattr, k->nbind); } }
-    VkPipeline p; vkshader_t *stg[3] = {stg_in[0], stg_in[1], stg_in[2] ? vk_shader_gs_topo(stg_in[2], (VkPrimitiveTopology)k->topo) : NULL};
+    VkPipeline p; vkshader_t *stg[5] = {stg_in[0], stg_in[1], stg_in[2] ? vk_shader_gs_topo(stg_in[2], (VkPrimitiveTopology)k->topo) : NULL, stg_in[3], stg_in[4]};
+    if (!pk_ok(k, stg)) return (VkPipeline)1;
     if (k->gs_split && (k->gs_split > 2 || !stg[2] || !vk_shader_gs_split_ready(stg[2]))) return (VkPipeline)1;
     int bs = build_begin();
-    if (bs >= 0) { snprintf(g_build[bs].what, sizeof g_build[bs].what, "graphics pipeline, shaders %016llx %016llx %016llx; topology %u, polygon mode %u, samples %u, "
+    if (bs >= 0) { snprintf(g_build[bs].what, sizeof g_build[bs].what, "graphics pipeline, shaders %016llx %016llx %016llx (hull %016llx, domain %016llx, patch size %u); topology %u, polygon mode %u, samples %u, "
             "%u colour targets (formats %u %u %u %u), depth format %u; raster discard %u, fragment depth variant %u, dual source %u, transform feedback %d, logic op %u, "
             "vertex attributes %u in %u bindings, integer-texel views %#llx/%#llx %#llx/%#llx, alternative code %u",
-            (unsigned long long)k->key[0], (unsigned long long)k->key[1], (unsigned long long)k->key[2], k->topo, k->mode, k->samples, k->ncol, k->cfmt[0], k->cfmt[1], k->cfmt[2], k->cfmt[3],
+            (unsigned long long)k->key[0], (unsigned long long)k->key[1], (unsigned long long)pk_key(k, 2), (unsigned long long)pk_key(k, 3), (unsigned long long)pk_key(k, 4), pk_patch(k), k->topo, k->mode, k->samples, k->ncol, k->cfmt[0], k->cfmt[1], k->cfmt[2], k->cfmt[3],
             k->dfmt, k->raster_discard, k->fdz, k->dual, stg[0] ? stg[0]->xfb : 0, k->logic_en ? k->logic_op : 0, k->nattr, k->nbind,
             (unsigned long long)k->um[0], (unsigned long long)k->im[0], (unsigned long long)k->um[1], (unsigned long long)k->im[1], k->alt); g_build[bs].phase = 1; }
-    VkPipelineShaderStageCreateInfo ss[3]; uint32_t ns = 0;
-    VkShaderStageFlagBits fl[3] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT};
+    VkPipelineShaderStageCreateInfo ss[5]; uint32_t ns = 0;
+    VkShaderStageFlagBits fl[5] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT};
     // the outputs each stage must declare for the next (vk_shader_module): vertex → geometry or fragment, geometry → fragment
-    const vkshader_t *fs = stg[1] && !k->raster_discard ? stg[1] : NULL; uint32_t xo[3] = {0};
-    if (stg[0]) xo[0] = (stg[2] ? stg[2]->in_locs : fs ? fs->in_locs : 0) & ~stg[0]->out_locs;
-    if (stg[2]) xo[2] = (fs ? fs->in_locs : 0) & ~stg[2]->out_locs;
+    const vkshader_t *fs = stg[1] && !k->raster_discard ? stg[1] : NULL; uint32_t xo[5] = {0};
+    // a patch draw: vertex → hull, hull → domain (as they declare), domain → fragment (a geometry shader after the domain stage is not made)
+    if (stg[0]) xo[0] = (pk_patch(k) ? stg[3]->in_locs : stg[2] ? stg[2]->in_locs : fs ? fs->in_locs : 0) & ~stg[0]->out_locs;
+    if (stg[2] && !pk_patch(k)) xo[2] = (fs ? fs->in_locs : 0) & ~stg[2]->out_locs;
+    if (pk_patch(k)) xo[4] = (fs ? fs->in_locs : 0) & ~stg[4]->out_locs;
     uint64_t vi_flip = vi_scaled;
     if (stg[0]) for (uint32_t a = 0; a < k->nattr; a++) {
         uint32_t l = k->attr[a].loc; int kind = vertex_integer_kind((VkFormat)k->attr[a].fmt);
@@ -375,8 +387,8 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         }
         colors |= cls << (2 * a);
     }
-    for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
-        VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
+    for (int i = 0; i < 5; i++) if (stg[i] && !(i == 1 && k->raster_discard) && (i < 3 || pk_patch(k)) && !(i == 2 && pk_patch(k))) {
+        VkShaderModule mod = i >= 3 ? vk_shader_module(stg[i], 0, 0, xo[i], 0, 0, 0) : i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
             vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0, i == 1 ? colors : 0);
         if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
@@ -403,10 +415,13 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     VkPipelineVertexInputDivisorStateCreateInfoEXT dvs = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT, NULL, ndd, dd};
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, ndd ? &dvs : NULL, 0, k->nbind, bd, k->nattr, ad};
     VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, (VkPrimitiveTopology)k->topo, k->restart};
+    // Patches: NVN's tessellation domain starts at the lower left (GL's default), Vulkan's at the upper left, and the front face of a tessellated surface comes out the other way round
+    VkPipelineTessellationDomainOriginStateCreateInfo tdo = {VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO, NULL, VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT};
+    VkPipelineTessellationStateCreateInfo ts = {VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO, &tdo, 0, pk_patch(k)};
     VkPipelineViewportDepthClipControlCreateInfoEXT dcc = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT, NULL, k->clip_neg1};
     VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, k->clip_neg1 && V.has_depth_clip_ctl ? &dcc : NULL, 0, 1, NULL, 1, NULL};
     VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, k->depth_clamp, k->raster_discard,
-        k->mode == 0 ? VK_POLYGON_MODE_POINT : k->mode == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL, k->cull, k->front ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE,
+        k->mode == 0 ? VK_POLYGON_MODE_POINT : k->mode == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL, k->cull, (k->front != 0) != (pk_patch(k) != 0) ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE,
         k->bias_en, 0, 0, 0, 1.0f};
     VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, (VkSampleCountFlagBits)k->samples, 0, 0, NULL, k->a2c, 0};
     if (flat & 8) ms.alphaToCoverageEnable = 0;
@@ -430,7 +445,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, k->ncol, cf, df == VK_FORMAT_S8_UINT ? VK_FORMAT_UNDEFINED : df, has_stencil ? df : VK_FORMAT_UNDEFINED};
     VkRenderPass prp = rp_on() ? rp_compat(k->ncol, k->cfmt, k->dfmt, k->samples) : VK_NULL_HANDLE;   // with render passes, pipelines are made against a compatible one
     if (!prp && !V.has_dynrender) { build_end(bs); return (VkPipeline)1; }   // no compatible render pass and no dynamic rendering: no valid pipeline (pass_commit skips such passes)
-    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, prp ? NULL : &rci, 0, ns, ss, &vi, &ia, NULL, &vs, &rs, &ms, &ds, &cb, &dy, layout, prp, 0, VK_NULL_HANDLE, -1};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, prp ? NULL : &rci, 0, ns, ss, &vi, &ia, pk_patch(k) ? &ts : NULL, &vs, &rs, &ms, &ds, &cb, &dy, layout, prp, 0, VK_NULL_HANDLE, -1};
     if (bs >= 0) g_build[bs].phase = 2;
     VkResult r = vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p);
     vk_pipeline_cache_changed();
