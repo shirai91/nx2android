@@ -1,4 +1,7 @@
 # Written by porter for an experimental port: the game has not been brought up on Android
-status	experimental
-package	org.nx2a.t0100c2801f22c000
+status	playable
+tested	1.0.5 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13, StevenMX Turnip V39-patched)
+package	org.nx2a.talesofberseriaremastered
 orientation	landscape
+readme_image	docs/images/tales-of-berseria-remastered.jpg
+readme_tag	v0.5.0
