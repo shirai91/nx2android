@@ -188,6 +188,16 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// nxnative: whether a bindless handle that reaches a texture read through a phi may be read through it (the profile's android_bindless_phi): the phi's inputs that
+        /// cannot be a handle (undefined, float and texture results) are left out, and the rest, one expression, names the handle.
+        /// </summary>
+        /// <returns>True for the rules in BindlessElimination, false for the translator as it was</returns>
+        bool QueryBindlessPhiHandles()
+        {
+            return false;
+        }
+
+        /// <summary>
         /// Queries host about the presence of the FrontFacing built-in variable bug.
         /// </summary>
         /// <returns>True if the bug is present on the host device used, false otherwise</returns>
