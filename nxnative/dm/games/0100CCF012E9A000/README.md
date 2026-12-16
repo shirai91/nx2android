@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **playable** |
+| Status | **experimental** |
 | Title ID | `0100CCF012E9A000` |
 | Tested with nx2android | `v0.4.0` |
 | Tested build and device | v458752 1.1.5c AYN Odin 2 (Adreno 740, Turnip) |

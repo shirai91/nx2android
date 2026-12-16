@@ -1,5 +1,5 @@
 # Ender Lilies (UE 4.26, IoStore v2 with inline shaders). Ported on an AYN Odin 2 with KIMCHI turnip v26.0.0_R8.
-status	playable
+status	experimental
 tested	v458752 1.1.5c AYN Odin 2 (Adreno 740, Turnip)
 package	org.nx2a.enderlilies
 orientation	landscape
