@@ -1,0 +1,45 @@
+# The Witcher 3: Wild Hunt (US base + separate DLCs, update 4.04b / v262144) on Android; from seedds/nxnative 3142c2ac (MIT licence) with the memory rows changed
+
+# ---- Identity ----
+title_id	0100E67012924000
+program_id	0100E67012924000
+
+# ---- App ----
+name	The Witcher 3: Wild Hunt
+ipa	TheWitcher3WildHunt.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	4.04b	main=b151a224a429f9a73abb05c5a3de9468	sdk=d5a1029a57d8cd4fdf4eacad87b0cfd0
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main sdk
+romfs_marker	content/patch0/bundles/patch.bundle
+zip_store	.bundle:.cache:.dds:.png:.redscripts:.snd:.store:.usm:.w3speech
+
+# ---- Memory ----
+# REDengine 3 reserves a 48 GiB address region at start (main+0x89e8), and this tree has no cut for it, so the alias region holds it whole: 64 GiB of address space, not memory.
+# It must be larger than 48 GiB: the SDK keeps a node area at the start of the alias region.
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 4 MB of system resource
+sys_resource	0x400000
+
+# ---- Frame rate ----
+# 60 fps (30 on the Switch): the game asks for present interval 2 once, at window creation, and has no other limit; display mode presents at the cap by the present interval alone, matching 0100A0800E9C4000
+fps_target	60
+present_interval	display
+
+# ---- Shader split ----
+shader_groups	/bin/=bin /content/=content /dlc/=dlc
+shader_note	The Witcher 3: Wild Hunt shaders (REDengine 3 shader caches in content and patch0, main, loose .bin files)
+# the game selects near-zero NVN depth (nvnDeviceSetDepthMode, log: "depth mode near=0"); offline pipeline bases use main0_z
+depth_mode	zero
+android_bindless_phi	on
+android_handle_type2	on
+android_tessellation	on
