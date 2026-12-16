@@ -31,7 +31,7 @@ static void shader_cpu_ready(const vkshader_t *s, int stage) {
     if (!s) return;
     // most shaders read no handle or address from uniform buffer memory: found once a shader, not by walking its bindings for every draw (~2% of Sifu's replay)
     if (!s->cpuready) { int any = 0; for (int i = 0; i < s->nbind; i++) { const dmsv_bind *b = &s->b[i];
-            any |= b->kind == RK_TEX_UBO || b->kind == RK_TBUF_UBO || b->kind == RK_IMG_UBO || b->kind == RK_SBUF_UBO || b->samp == RS_UBO; }
+            any |= b->kind == RK_TEX_UBO || b->kind == RK_TBUF_UBO || b->kind == RK_IMG_UBO || b->kind == RK_SBUF_UBO || b->samp == RS_UBO || b->samp == RS_UBO_RAW; }
         ((vkshader_t *)s)->cpuready = any ? 2 : 1; }
     if (s->cpuready == 1) return;
     for (int i = 0; i < s->nbind; i++) {
@@ -45,7 +45,7 @@ static void shader_cpu_ready(const vkshader_t *s, int stage) {
             if (u->addr && extent >= 4 && (uint64_t)b->off <= extent - 4 && u->addr <= UINT64_MAX - (uint64_t)b->off - 8)
                 cpu_ready(u->addr + b->off, extent - (uint64_t)b->off >= 8 ? 8 : 4);
         }
-        if (b->samp == RS_UBO) uniform_ready(stage, b->samp_arg & 0xff, b->samp_arg >> 8, 1);
+        if (b->samp == RS_UBO || b->samp == RS_UBO_RAW) uniform_ready(stage, b->samp_arg & 0xff, b->samp_arg >> 8, 1);
     }
 }
 static void graphics_cpu_ready(void) { for (int st = 0; st < (g_tess ? 5 : 3); st++) shader_cpu_ready(S.sh[st], st); }
@@ -119,6 +119,7 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int nearest
     case RS_SLOT: sid = b->samp_arg >= 0 && b->samp_arg < 128 ? (int)(S.samp[st][b->samp_arg] >> 20) : 0; seq = sid ? S.samp_sseq[st][b->samp_arg] : 0; break;
     case RS_ID: sid = b->samp_arg; break;
     case RS_UBO: sid = ubo_sampler_merge() && b->kind == RK_TEX_UBO && b->count == 1 ? (int)(texh >> 20) : (int)(mem_handle(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) & ~0xfffffull) >> 20); break;
+    case RS_UBO_RAW: sid = (int)(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) & 0xfff); break;
     default: break;
     }
     VkSampler vk_samp_by_id_nearest(int sid), vk_samp_at(int sid, uint64_t seq, int nearest); uint64_t mtl_samp_seq(void);
@@ -382,7 +383,7 @@ static inline int ss_kind(int k) { return k == RK_CBUF || k == RK_SBUF || k == R
 static int set_memo_ok(vkshader_t *s) {
     if (!s->setmemo) { int ok = 1, ncb = 0;
         for (int i = 0; i < s->nbind; i++) { const dmsv_bind *b = &s->b[i]; ncb += b->kind == RK_CBUF;
-            ok &= b->kind != RK_TEXD && b->kind != RK_SAMPD && b->kind != RK_SBUF_UBO && b->kind != RK_UBO_PTR && b->kind != RK_TEX_UBO && b->kind != RK_IMG_UBO && b->kind != RK_TBUF_UBO && b->samp != RS_UBO && i < 256; }
+            ok &= b->kind != RK_TEXD && b->kind != RK_SAMPD && b->kind != RK_SBUF_UBO && b->kind != RK_UBO_PTR && b->kind != RK_TEX_UBO && b->kind != RK_IMG_UBO && b->kind != RK_TBUF_UBO && b->samp != RS_UBO && b->samp != RS_UBO_RAW && i < 256; }
         s->setmemo = ok && ncb <= MEMO_CB ? 1 : 2; }
     return s->setmemo == 1;
 }
