@@ -515,7 +515,12 @@ static vkimg_t *vk_tex_(const tex_t *t) {
     int content = TEX_CONTENT_NONE;
     if (t->mem) {
         // A key hit can reuse a packaged image for another texture over the same storage. Refresh it only before GPU writes have made the image authoritative.
-        if (packaged_tex(t) || (im->packaged && !im->gpu_w) || (first && nvn_ft_written(t))) content = TEX_CONTENT_TRACKED;
+        // DM_VK_PKG_COMPRESSED_REFRESH=1: a block-compressed texture filled from guest memory stays refreshed from it when its pages are written again, also after a copy has written
+        // its image (gpu_w). The Witcher 3 streams its material textures into memory the game keeps writing for a while after their first draws; its images were filled from the first
+        // bytes, a copy then set gpu_w, and the later bytes were never uploaded (wrong colours on random objects). The hash check below still keeps the GPU's contents
+        // when the pages were written around the texture with its own bytes unchanged. A block-compressed image is never a render target or a storage image
+        static int cref = -1; if (cref < 0) { const char *e = getenv("DM_VK_PKG_COMPRESSED_REFRESH"); cref = e && atoi(e) != 0; }
+        if (packaged_tex(t) || (im->packaged && !im->gpu_w) || (cref && im->packaged && (f->compressed || f->dec)) || (first && nvn_ft_written(t))) content = TEX_CONTENT_TRACKED;
         else if (first) content = cpu_content_tex(t, f);
     }
     if (content == TEX_CONTENT_INITIAL) pkg_upload(im, t, f, 0, NULL);
@@ -690,9 +695,15 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
         if (!enabled) return 0;
         initial_only = 1;
     }
-    if (!guest_comp && t->d.target != 2 &&
+    // DM_NVN_CPU_ARRAY_FIRST_USE=1: an uncompressed 2D array texture with no flags at all (target 4, as the 3D case above) can be neither rendered into nor stored to, so its contents are
+    // the CPU's (or a copy's). The Witcher 3's 64x64x6 RGBA8 and R16F arrays that its ambient pass reads were never written by any pass or copy and read as zeros, which
+    // made the ambient atlas green only (RGBA8 face magenta: visibility 0)
+    static int arr = -1; if (arr < 0) { const char *e = getenv("DM_NVN_CPU_ARRAY_FIRST_USE"); arr = e && atoi(e) != 0; }
+    int cpu_arr = arr && t->d.target == 4 && t->d.flags == 0 && !f->depth && !f->stencil;
+    if (!guest_comp && t->d.target != 2 && !(cpu_arr && !cpu_storage_gpu_written(t)) &&
         ((!initial_only && (!tex2d || no_cpu)) || f->depth || f->stencil ||
          (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) || cpu_storage_gpu_written(t))) return 0;
+    if (cpu_arr) { static int n; if (n++ < 24) VKLOG("2D array %ux%ux%u nvn format %#x at pool %p+%#llx: storage %s non-zero bytes (DM_NVN_CPU_ARRAY_FIRST_USE)", t->d.width, t->d.height, t->d.depth, t->d.format, (const void *)t->pool, (unsigned long long)t->off, mem_any(t->mem, t->L.size) ? "has" : "has no"); }
     if (!mem_any(t->mem, t->L.size)) return 0;
     if (initial_only) {
         static int n;
