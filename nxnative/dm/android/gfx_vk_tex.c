@@ -589,7 +589,7 @@ void vk_tex_sweep(void) {
             if (!im || !im->packaged || im->pkg_released || !im->pkg_mem) continue;
             if (g_tex_frame - im->pkg_used >= PKG_IDLE) { nvn_dirty_release(im->pkg_mem, im->pkg_len); im->pkg_released = 1; idle++; continue; }
             if (g_tex_frame - im->pkg_used < PKG_KEEP) continue;
-            if (nv == cap) { cap = cap ? cap * 2 : 4096; pkg_age *nw = realloc(v, cap * sizeof *v); if (!nw) break; v = nw; }
+            if (nv == cap) { size_t want = cap ? cap * 2 : 4096; pkg_age *nw = realloc(v, want * sizeof *v); if (!nw) break; v = nw; cap = want; }   // (out of memory: the second table's round must still see v full)
             v[nv++] = (pkg_age){im->pkg_used, im};
         }
     }
