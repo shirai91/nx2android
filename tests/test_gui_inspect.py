@@ -1,5 +1,5 @@
 """Inspection diagnostics through real Qt processes; no game files or devices."""
-import json, os, sys, tempfile, unittest
+import json, os, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -142,6 +142,71 @@ class InspectionProcesses(unittest.TestCase):
         self.assertIn('synthetic crash', errors[0][0])
         self.assertNotEqual(errors[0][1], 0)
         self.assertTrue(cleaned)
+
+
+@unittest.skipIf(QApplication is None, 'PySide6 is needed for the GUI tests')
+class PortTabState(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        with patch.object(PortTab, 'refresh_devices'):
+            self.tab = PortTab(None)
+        self.addCleanup(self.tab.deleteLater)
+
+    def test_a_late_answer_for_an_earlier_folder_is_ignored(self):
+        asked = []
+        info = lambda name, ok: dict(title_id='0100000000000000', name=name, supported=ok, updates=[], dlc=[])
+        with tempfile.TemporaryDirectory(prefix='nx2a_gui_test_') as a, tempfile.TemporaryDirectory(prefix='nx2a_gui_test_') as b, \
+             patch('gui.app.call_json', side_effect=lambda parent, args, done, failed: asked.append((done, failed))):
+            self.tab.folder.setText(a); self.tab.inspect(); self.tab.folder.setText(b); self.tab.inspect()
+            asked[-1][0](info('Second', True), 0)
+            asked[0][0](info('First', False), 0); asked[0][1]('late failure', 1)
+            self.assertEqual(self.tab.info['name'], 'Second'); self.assertIn('Second', self.tab.card.text()); self.assertTrue(self.tab.port_btn.isEnabled())
+            self.tab.folder.setText(''); self.tab.inspect(); asked[-1][0](info('Second', True), 0)
+            self.assertIsNone(self.tab.info); self.assertFalse(self.tab.port_btn.isEnabled())   # no folder: nothing to port
+
+    def test_an_install_keeps_the_last_port(self):   # porter install sends no result: the two buttons stay for the port it installed
+        res = {'ev': 'result', 'apk': '/out/a.apk', 'data': '/out/a-data'}; started = []
+        with patch.object(self.tab.porter, 'start', side_effect=started.append):
+            self.tab.run(['port', '/games/x']); self.tab.on_event(res); self.tab.on_finished(0)
+            for code in (0, 1):
+                self.tab.install_now()
+                self.assertFalse(self.tab.inst_btn.isEnabled())
+                self.tab.on_finished(code)
+                self.assertTrue(self.tab.inst_btn.isEnabled()); self.assertTrue(self.tab.open_btn.isEnabled()); self.assertEqual(self.tab.result, res)
+            self.assertEqual([a[0] for a in started], ['port', 'install', 'install'])
+            self.tab.run(['port', '/games/y']); self.tab.on_finished(1)   # a new port drops it
+            self.assertIsNone(self.tab.result); self.assertFalse(self.tab.inst_btn.isEnabled())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process groups')
+    def test_stop_ends_the_children_too(self):   # what the window's closeEvent calls
+        def alive(pid):
+            try: os.kill(pid, 0); return True
+            except ProcessLookupError: return False
+        script = 'import subprocess, sys; c = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]); print(c.pid, flush=True); c.wait()'
+        real = runner._porter
+        def child(parent, args):
+            p = real(parent, args); p.setArguments(['-c', script]); return p
+        porter, said, loop = runner.Porter(self.tab), [], QEventLoop()
+        porter.event.connect(lambda ev: (said.append(ev), loop.quit())); QTimer.singleShot(10000, loop.quit)
+        with patch.object(runner, '_porter', child): porter.start([])
+        loop.exec()
+        pid = int(said[0] if not isinstance(said[0], dict) else said[0]['msg']); self.assertTrue(alive(pid))
+        porter.stop(); self.assertFalse(porter.running())
+        for _ in range(100):
+            if not alive(pid): break
+            time.sleep(0.05)
+        self.assertFalse(alive(pid))
+        porter.stop()   # nothing runs: no error
+
+    def test_closing_the_window_stops_both_commands(self):
+        from gui.app import Window
+        with patch('gui.app.call_json'), patch.object(PortTab, 'refresh_devices'): w = Window()
+        self.addCleanup(w.deleteLater)
+        with patch.object(w.port.porter, 'stop') as port, patch.object(w.setup.fetch, 'stop') as fetch: w.close()
+        port.assert_called_once(); fetch.assert_called_once()
 
 
 @unittest.skipIf(QApplication is None, 'PySide6 is needed for the GUI tests')

@@ -1,7 +1,7 @@
 # Running porter from the GUI: one QProcess per command, its stdout read as JSON. A port (`--progress json`) is a stream of events, one object per line
 # (stage, step, progress, stage_end, say, result); the other commands (`--json`) print one JSON document. Cancelling stops the whole process tree:
 # a port runs dotnet, the rewriter and the NDK's clang as children of its own.
-import json, os, signal, subprocess, sys
+import contextlib, json, os, signal, subprocess, sys
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
@@ -57,7 +57,11 @@ class Porter(QObject):
     def cancel(self):
         if not self.running(): return
         if os.name == 'nt': subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.p.processId())], capture_output=True)
-        else: os.killpg(self.p.processId(), signal.SIGKILL)
+        else:
+            with contextlib.suppress(ProcessLookupError, PermissionError): os.killpg(self.p.processId(), signal.SIGKILL)   # it ended just now (macOS refuses a zombie's group with EPERM)
+
+    def stop(self):   # cancel, and wait for its end (the window closes)
+        if self.running(): self.cancel(); self.p.waitForFinished(5000)
 
 
 def call_json(parent, args, done, *, failed=None):
