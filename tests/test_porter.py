@@ -672,6 +672,16 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
                      'ALL_FPS: [\n'):
             with self.assertRaises(fpslocker.Refused): fpslocker.convert(text, b'', self.BID)
 
+    def test_a_bad_value_is_refused(self):   # a fetched config must never end the port with a Python error: the port goes on without it
+        from porter import fpslocker
+        row = 'ALL_FPS:\n  -\n    type: {}\n    address: [MAIN, 0x10]\n    value_type: {}\n    value: {}\n'
+        for text in (row.format('evaluate_write', 'float', '"1 / (FPS_TARGET - 60)"'), row.format('evaluate_write', 'double', '"log(-1)"'),
+                     row.format('evaluate_write', 'float', '"floor(1, 2)"'), row.format('evaluate_write', 'float', '"10.0 ^ 400"'),
+                     row.format('write', 'int32', '.inf'), row.format('write', 'int32', '.nan'), row.format('write', 'float', '1.0e+300'),
+                     row.format('write', '[int32]', '1'), 'ALL_FPS: 5\n',
+                     'MASTER_WRITE:\n  -\n    type: bytes\n    main_offset: -4\n    value_type: uint8\n    value: 1\n'):
+            with self.subTest(text=text), self.assertRaises(fpslocker.Refused): fpslocker.convert(text, bytes(64), self.BID)
+
     def test_master_write_bytes_are_cuts(self):   # the original bytes come from main's image, so the rewriter can assert them
         image = bytes(range(256)) * 4
         _, cuts = self.rows(self.UNITY + 'MASTER_WRITE:\n  -\n    type: bytes\n    main_offset: 0x10\n    value_type: uint8\n    value: [0x1F, 0x20, 0x03]\n', image)

@@ -67,8 +67,9 @@ def evaluate(expr, t):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in FUNCS and not n.keywords: return FUNCS[n.func.id](*[ev(x) for x in n.args])
         raise Refused(f'expression {expr!r}: {ast.unparse(n)} is not supported')
     try: tree = ast.parse(str(expr).replace('^', '**'), mode='eval')
-    except SyntaxError: raise Refused(f'expression {expr!r} does not parse') from None
-    return ev(tree.body)
+    except (SyntaxError, ValueError): raise Refused(f'expression {expr!r} does not parse') from None
+    try: return ev(tree.body)
+    except (ArithmeticError, TypeError, ValueError) as e: raise Refused(f'expression {expr!r} has no value at {t} fps: {e}') from None   # 1/0, log(-1), a wrong argument count
 
 
 def values(v, kind, t, evaluated):   # the value list of an entry at target t, as numbers of its type
@@ -76,11 +77,13 @@ def values(v, kind, t, evaluated):   # the value list of an entry at target t, a
     for x in (v if isinstance(v, list) else [v]):
         n = evaluate(x, t) if evaluated else x
         if isinstance(n, bool) or not isinstance(n, (int, float)): raise Refused(f'value {x!r} is not a number')
-        n = float(n) if kind in ('float', 'double') else int(n)   # FPSLocker converts the double to the type as C does: integers truncated
-        try: struct.pack('<' + TYPES[kind], n)
-        except struct.error: raise Refused(f'value {x!r} = {n} does not fit {kind}') from None
+        try: n = float(n) if kind in ('float', 'double') else int(n); struct.pack('<' + TYPES[kind], n)   # FPSLocker converts the double to the type as C does: integers truncated
+        except (struct.error, OverflowError, ValueError): raise Refused(f'value {x!r} = {n} does not fit {kind}') from None   # (int() of an infinity or a NaN)
         out.append(n)
     return out
+
+
+def known(kind): return isinstance(kind, str) and kind in TYPES   # (a YAML value can be a list, which no dict takes as a key)
 
 
 def fmt(vals, kind): return ','.join(repr(v) if kind in ('float', 'double') else str(v) for v in vals)
@@ -109,6 +112,8 @@ def convert(text, image, build_id, source=''):
     if unknown: raise Refused(f'unknown sections {", ".join(sorted(map(str, unknown)))}')
     if y.get('DECLARATIONS'): raise Refused('it declares variables or code (DECLARATIONS), which the host has no buffer for')
     if y.get('Addons'): raise Refused('it needs extra files (Addons)')
+    for k in ('ALL_FPS', 'MASTER_WRITE'):
+        if not isinstance(y.get(k) or [], list): raise Refused(f'{k} is not a list')
     rows, cuts = [], []
     for i, e in enumerate(y.get('ALL_FPS') or []):
         what = f'ALL_FPS entry {i + 1}'
@@ -120,13 +125,13 @@ def convert(text, image, build_id, source=''):
         if t not in ('write', 'evaluate_write', 'compare', 'evaluate_compare'): raise Refused(f'{what}: type {t!r}')
         kind = e.get('value_type')
         if kind == 'refresh_rate': raise Refused(f'{what}: it sets the display rate (refresh_rate), which the host keeps at 60 Hz')
-        if kind not in TYPES: raise Refused(f'{what}: value type {kind!r}')
+        if not known(kind): raise Refused(f'{what}: value type {kind!r}')
         ev = t.startswith('evaluate')
         v = {tg: fmt(values(e.get('value'), kind, tg, ev), kind) for tg in TARGETS}
         cmp = '-'
         if t.endswith('compare'):
             op, ck = e.get('compare_type'), e.get('compare_value_type')
-            if op not in OPS or ck not in TYPES: raise Refused(f'{what}: compare {op!r} {ck!r}')
+            if op not in OPS or not known(ck): raise Refused(f'{what}: compare {op!r} {ck!r}')
             cv = values(e.get('compare_value'), ck, 60, False)
             if len(cv) != 1: raise Refused(f'{what}: compare value {e.get("compare_value")!r}')
             cmp = f'{ck} {chain(e.get("compare_address"), what)} {op} {fmt(cv, ck)}'
@@ -135,7 +140,7 @@ def convert(text, image, build_id, source=''):
         what = f'MASTER_WRITE entry {i + 1}'
         if not isinstance(e, dict) or e.get('type') != 'bytes': raise Refused(f'{what}: type {e.get("type") if isinstance(e, dict) else e!r} (only bytes)')
         off, kind = e.get('main_offset'), e.get('value_type')
-        if not isinstance(off, int) or kind not in TYPES: raise Refused(f'{what}: main_offset {off!r}, value type {kind!r}')
+        if not isinstance(off, int) or isinstance(off, bool) or off < 0 or not known(kind): raise Refused(f'{what}: main_offset {off!r}, value type {kind!r}')
         new = b''.join(struct.pack('<' + TYPES[kind], n) for n in values(e.get('value'), kind, 60, False))
         if off + len(new) > len(image): raise Refused(f'{what}: main+{off:#x} is past main\'s image')
         old = image[off:off + len(new)]
