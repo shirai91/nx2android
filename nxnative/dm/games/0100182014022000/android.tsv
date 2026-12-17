@@ -1,0 +1,17 @@
+# Grand Theft Auto: Vice City – The Definitive Edition on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine 4 on NVN, SDK 10.4.1; update 1.0.8 (v524288). The shaders are inline in Oodle-compressed files of version 11 paks: the port needs adb and the device (game.tsv ue_legacy_decode).
+# Brought up 2026-12-17 on an AYN Odin3 (Adreno 830, Android 15) with Mesa's Turnip 27.0.0-devel (git-2648b2059f), docked 1080p:
+# - Played: a new game, the intro, the hotel, driving through the city; a 13 minute run on this profile, earlier ones of 3 to 14 minutes with porter's provisional profile. No crash,
+#   no [RED] line, 0 audio underruns. The saves the game wrote in the first session load after a restart of the app; a save made by hand in the pause menu or a safe house was not checked.
+# - 30 fps, as the game asks for (present interval 2): frame time p50 33-35 ms, p95 39-46 ms, with the CPU clocks capped at 1.79 / 1.96 GHz by the user.
+# - Streaming: the game keeps about 9,000 images, and the Vulkan backend walks all of them for each new one: frames of 85-177 ms while driving. With pull request #819 (the images
+#   listed per memory pool), which the 13 minute run had, one frame after the save had loaded was longer than 85 ms (252 ms; not in the backend: submit and present took 15 ms of it).
+# - Open: the thin neon lines on the Malibu club are broken and the gaps move. They are thinner than a pixel at the game's render resolution. Not compared with a Switch.
+# - Not tested: the Qualcomm driver, handheld mode, other devices.
+# package is the default one (org.nx2a.t<title id>): an experimental port's install and its saves carry over.
+status	playable
+tested	v524288 AYN Odin3 (Adreno 830, Turnip 27.0.0-devel, Android 15)
+orientation	landscape
+vulkan_driver	turnip
+readme_image	docs/images/gta-vice-city-definitive-edition.jpg
+readme_tag	v0.5.1
