@@ -1,12 +1,16 @@
 """The phone d-pad keeps all eight sliding directions and a neutral center."""
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from host_java import needs_jdk  # noqa: E402
 
 class DualPadTest(unittest.TestCase):
+    @needs_jdk
     def test_eight_directions_and_center(self):
         with tempfile.TemporaryDirectory() as t:
             p = pathlib.Path(t) / 'org/nx2a/Check.java'
