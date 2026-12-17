@@ -107,9 +107,10 @@ const vkfmt_t *vk_fmt(int f) {
             o->vk = (VkFormat)(e.vk == (uint16_t)VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ? VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR : e.vk);
             // RGBA4 (0x39): its VkFormat (1000340001) does not fit the table's 16 bits either, and the truncated 64033 is no format at all. Star Ocean First Departure R
             // rasterizes all its UI text on the CPU into a 1024x512 RGBA4 linear render target: the image made in the invalid format sampled as flat half-transparent black,
-            // so every string was a dark box. The profile's DM_VK_FMT_4444=1 restores the full value where the device samples it (Vulkan 1.3 or VK_EXT_4444_formats)
+            // so every string was a dark box; Ys VIII draws its menu text the same way (a 1024x64 linear texture per string) and showed empty windows. The full value is taken where the
+            // device samples it (Vulkan 1.3 or VK_EXT_4444_formats); DM_VK_FMT_4444=0 keeps the truncated one, to compare
             if (f == 0x39) {
-                static int fix = -1; if (fix < 0) { const char *x = getenv("DM_VK_FMT_4444"); fix = x && atoi(x) != 0; }
+                static int fix = -1; if (fix < 0) { const char *x = getenv("DM_VK_FMT_4444"); fix = !(x && *x && !atoi(x)); }
                 VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_A4B4G4R4_UNORM_PACK16, &fp);
                 if (fix && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) o->vk = VK_FORMAT_A4B4G4R4_UNORM_PACK16;
                 else if (fix) VKLOG("[RED] texture format 0x39 (RGBA4): the device cannot sample VK_FORMAT_A4B4G4R4_UNORM_PACK16 (optimal features %#x)", (unsigned)fp.optimalTilingFeatures);
