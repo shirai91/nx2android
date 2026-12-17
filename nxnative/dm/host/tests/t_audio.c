@@ -66,11 +66,11 @@ int main(void) {
     }
     h_au_Close(out);
     int sig1 = atomic_load_explicit(&g_sig, memory_order_acquire);
-    printf("released %d/3, event signaled %d times (expected 3)\n", got, sig1);
-    if (fail || got != 3 || sig1 != 3) return 1;
+    printf("released %d/3, event signaled %d times (expected 4: each release, and the stop that Close makes)\n", got, sig1);
+    if (fail || got != 3 || sig1 != 4) return 1;
 
     // Scenario 2: the real audio output sink (PCM all 0, inaudible) plays 6 blocks of 100 ms each, pausing at 150 ms (app to background / incoming call) and resuming at 350 ms.
-    // Expected: during the pause the silent sink takes over and consumes in real time, all 6 blocks are released in order with 6 events; total duration ~ 600 ms (real time, neither stalled by the pause nor sped up).
+    // Expected: during the pause the silent sink takes over and consumes in real time, all 6 blocks are released in order with 6 events (and one for the stop); total duration ~ 600 ms (real time, neither stalled by the pause nor sped up).
     setenv("DM_AUDIO", "1", 1);
     char out2[64]; gbuf b2[6]; static int16_t pcm2[6][4800 * 2]; g_sig = 0;
     if (h_au_Open(out2, ev, NULL, prm)) return 1;
@@ -88,8 +88,8 @@ int main(void) {
     double total = (now_ns() - t0) / 1e6;
     h_au_Close(out2);
     int sig2 = atomic_load_explicit(&g_sig, memory_order_acquire);
-    int ok2 = got2 == 6 && order_ok && sig2 == 6 && total > 520;
-    printf("suspend / resume: released %d/6 in order=%d events %d (expected 6), total duration lower bound 520 ms, got %.0f ms %s\n", got2, order_ok, sig2, total, ok2 ? "✓" : "✗");
+    int ok2 = got2 == 6 && order_ok && sig2 == 7 && total > 520;
+    printf("suspend / resume: released %d/6 in order=%d events %d (expected 7: the stop too), total duration lower bound 520 ms, got %.0f ms %s\n", got2, order_ok, sig2, total, ok2 ? "✓" : "✗");
     if (!ok2) return 1;
 
     // Scenario 3: the device stops calling back while the output plays (iOS does this when another audio session takes over, without telling the AudioUnit). 20 blocks of 100 ms; at 150 ms the AudioUnit is stopped behind the host's back.

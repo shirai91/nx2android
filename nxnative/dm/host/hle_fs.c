@@ -930,36 +930,39 @@ HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → 
 typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; } dirh_t;   // ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     char *roots = strdup(m->overlay);
-    char (*names)[0x301] = calloc(2048, sizeof *names);
     const char **all = calloc(65, sizeof *all);
     char *parent = malloc(1024), *guest = malloc(0x301), *rel = malloc(2048), *resolved = malloc(1024);
-    if (!roots || !names || !all || !parent || !guest || !rel || !resolved) die("rom overlay directory snapshot allocation failed");
-    int nn = 0, nr = 0;
+    if (!roots || !all || !parent || !guest || !rel || !resolved) die("rom overlay directory snapshot allocation failed");
+    int64_t nn = 0, cap = 0; int nr = 0;
     all[nr++] = m->dir;
     char *save = NULL;
     for (char *root = strtok_r(roots, ":", &save); root && nr < 65; root = strtok_r(NULL, ":", &save)) all[nr++] = root;
     for (int ri = nr - 1; ri >= 0; ri--) {
         if (!root_path(all[ri], rest, parent, 1024)) continue;
         DIR *x = opendir(parent); if (!x) continue;
-        struct dirent *e;
+        struct dirent *e; int64_t before = nn;   // names within one root differ: only those of the roots read before (the overlays, few files) can come again
         while ((e = readdir(x))) {
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
             if (!guest_name(parent, e->d_name, guest, 0x301)) continue;
-            int dup = 0; for (int j = 0; j < nn; j++) if (!strcmp(names[j], guest)) { dup = 1; break; }
-            if (!dup && nn < 2048) strlcpy(names[nn++], guest, sizeof names[0]);
+            int dup = 0; for (int64_t j = 0; j < before; j++) if (!strcmp(h->snap[j].name, guest)) { dup = 1; break; }
+            if (dup) continue;
+            if (nn == cap) {   // as many as there are: Fire Emblem Engage's RomFS has directories of 38,000 files, and a fixed 2,048 left out the game's own under a mod
+                DirectoryEntry *g = realloc(h->snap, (size_t)(cap = cap ? 2 * cap : 256) * sizeof *g); if (!g) die("rom overlay directory snapshot allocation failed");
+                h->snap = g;
+            }
+            memset(&h->snap[nn], 0, sizeof *h->snap); strlcpy(h->snap[nn++].name, guest, sizeof h->snap->name);
         }
         closedir(x);
     }
-    h->snap = calloc(nn, sizeof *h->snap); h->nsnap = nn;
-    if (nn && !h->snap) die("rom overlay directory snapshot allocation failed");
-    for (int j = 0; j < nn; j++) {
-        strlcpy(h->snap[j].name, names[j], sizeof h->snap[j].name);
-        snprintf(rel, 2048, "%s/%s", rest, names[j]);
+    if (!h->snap && !(h->snap = calloc(1, sizeof *h->snap))) die("rom overlay directory snapshot allocation failed");   // an empty directory: a listing all the same
+    h->nsnap = nn;
+    for (int64_t j = 0; j < nn; j++) {
+        snprintf(rel, 2048, "%s/%s", rest, h->snap[j].name);
         if (!rom_overlay_path(m, rel, resolved, 1024)) continue;
         struct stat st;
         if (!stat(resolved, &st)) { if (m->ro) zf_size(AT_FDCWD, resolved, &st); h->snap[j].type = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; h->snap[j].size = S_ISDIR(st.st_mode) ? 0 : st.st_size; }
     }
-    free(resolved); free(rel); free(guest); free(parent); free(all); free(names); free(roots);
+    free(resolved); free(rel); free(guest); free(parent); free(all); free(roots);
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
     HP(path); DIR *d = NULL; int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
