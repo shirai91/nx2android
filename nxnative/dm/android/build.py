@@ -5,7 +5,7 @@
 # --release: no debug information, the library stripped, DM_RELEASE defined (the app ignores DM_CTL), outputs in dm/android/out/<title ID>-release.
 # Outputs in <out> (default dm/android/out/<title ID>): dmhost (an executable for adb shell runs: headless, no window) and libdmhost.so (the app's NativeActivity).
 # Objects are rebuilt when a source or a header it includes changed (clang -MMD dependency files).
-import argparse, concurrent.futures as cf, os, platform, re, subprocess, sys
+import argparse, concurrent.futures as cf, os, platform, re, shutil, subprocess, sys
 from pathlib import Path
 
 DM = Path(__file__).resolve().parent.parent          # dm/
@@ -18,6 +18,7 @@ ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
 ap.add_argument('--exe', action='store_true'); ap.add_argument('--lib', action='store_true')
 ap.add_argument('--only-compile', action='store_true', help='compile every source and report errors, no link')
 ap.add_argument('--keep-going', action='store_true')
+ap.add_argument('--verbose', action='store_true', help='print the compiler\'s warnings too')
 ap.add_argument('-O', default='2')
 ap.add_argument('--gfx', default='vk', choices=('vk', 'null'), help='graphics backend: Vulkan or the null device')
 ap.add_argument('--release', action='store_true', help='a build to keep installed: no debug information, stripped, no DM_CTL')
@@ -38,7 +39,21 @@ CC = str(bin_ / ('clang.exe' if os.name == 'nt' else 'clang'))
 TARGET = f'--target=aarch64-linux-android{a.api}'
 out = Path(a.out) if a.out else DM / 'android/out' / (a.game + ('-release' if a.release else ''))
 DBG = [] if a.release else ['-g']
-obj = out / 'obj'; gen = out / 'gen'; obj.mkdir(parents=True, exist_ok=True); (gen / a.game).mkdir(parents=True, exist_ok=True)
+obj = out / 'obj'; gen = out / 'gen'
+
+def drop_other_bundle(root, out):
+    """In a player's bundle (root holds the VERSION packaging/build_bundle.py wrote): what another bundle version built in out goes first. A zip gives its sources the time the release
+    was built, so a newer release unpacked over an older one can hold sources older than the objects of the player's last port, which the file times below would keep"""
+    v = root / 'VERSION'; stamp = out / 'bundle.stamp'
+    if not v.exists(): return False
+    ver = v.read_text(encoding='utf-8')
+    if stamp.exists() and stamp.read_text(encoding='utf-8') == ver: return False
+    for d in ('obj', 'gen'): shutil.rmtree(out / d, ignore_errors=True)
+    for f in out.glob('lib*.so'): f.unlink()
+    out.mkdir(parents=True, exist_ok=True); stamp.write_text(ver, encoding='utf-8', newline='\n')
+    return True
+drop_other_bundle(DM.parent.parent, out)
+obj.mkdir(parents=True, exist_ok=True); (gen / a.game).mkdir(parents=True, exist_ok=True)
 
 # the game profile header, as the Makefile makes it
 subprocess.run([sys.executable, str(DM / 'games/game.py'), 'header', a.game, str(gen / a.game / 'game_profile.h')], check=True)
@@ -99,7 +114,7 @@ CFLAGS = [TARGET, f'-O{a.O}'] + DBG + ['-fPIC', '-fno-omit-frame-pointer', '-ffi
 VPX_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', f'-I{DM / "third_party/libvpx"}', f'-I{DM / "third_party/libvpx/config"}', '-w']
 ZSTD_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', '-fvisibility=hidden', '-DZSTDLIB_VISIBLE=', '-DZSTDERRORLIB_VISIBLE=', '-w']   # its API stays inside libdmhost.so
 
-import hashlib, shutil
+import hashlib
 _stamp = obj / 'flags.stamp'; _flags = hashlib.sha256(repr((CFLAGS, INC, VPX_FLAGS, ZSTD_FLAGS, CC)).encode()).hexdigest()
 if not _stamp.exists() or _stamp.read_text() != _flags:   # compiler flags changed: every object is rebuilt
     shutil.rmtree(obj, ignore_errors=True); obj.mkdir(parents=True, exist_ok=True); _stamp.write_text(_flags)
@@ -119,8 +134,9 @@ def compile_one(s):
     src = s
     if s.suffix == '.S':   # Mach-O assembly → ELF
         src = gen / (s.stem + '.elf.S')
-        if not src.exists() or src.stat().st_mtime < s.stat().st_mtime:
-            subprocess.run([sys.executable, str(DM / 'android/tools/darwin2elf.py'), str(s), str(src)], check=True)
+        conv = DM / 'android/tools/darwin2elf.py'
+        if not src.exists() or src.stat().st_mtime < max(s.stat().st_mtime, conv.stat().st_mtime):
+            subprocess.run([sys.executable, str(conv), str(s), str(src)], check=True)
     if not dep_stale(o, d, src): return s, o, 0, ''
     flags = VPX_FLAGS if 'third_party/libvpx' in str(rel).replace(os.sep, '/') else ZSTD_FLAGS if 'third_party/zstd' in str(rel).replace(os.sep, '/') else [TARGET] + DBG if s.suffix == '.S' else CFLAGS + INC
     r = subprocess.run([CC] + flags + ['-MMD', '-MF', str(d), '-c', str(src), '-o', str(o)], capture_output=True, text=True, errors='replace')
@@ -132,7 +148,7 @@ def build(files):
         for s, o, rc, err in ex.map(compile_one, files):
             objs.append(o)
             if rc: failed.append(s); print(f'--- {s.relative_to(DM)}\n{err.strip()}\n', file=sys.stderr)
-            elif err.strip() and '--verbose' in sys.argv: print(err, file=sys.stderr)
+            elif err.strip() and a.verbose: print(err, file=sys.stderr)
     return objs, failed
 
 all_files = HOST + GFX + PORT + ASM
