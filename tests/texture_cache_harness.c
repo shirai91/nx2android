@@ -32,6 +32,7 @@ static vkimg_t *img_new(const tex_t *t,const vkfmt_t *f) {(void)t;vkimg_t *im=ca
 static void alias_link(vkimg_t *im) {(void)im;}
 static void alias_unlink(vkimg_t *im) {(void)im;}
 static void vk_lrz_forget(vkimg_t *im) {(void)im;}
+void vk_present_forget(const vkimg_t *im) {(void)im;}
 static void vk_tex_view_drop_all(vkimg_t *im) {(void)im;}
 static void nvn_dirty_release(const void *mem,size_t len) {(void)mem;(void)len;}
 static void vk_defer_free_image(void *img,void *mem) {(void)mem;unsigned n=(unsigned)(uintptr_t)img;assert(n && n<=created && !retired[n]);retired[n]=1;dropped++;}

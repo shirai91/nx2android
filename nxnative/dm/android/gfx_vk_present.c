@@ -1555,12 +1555,12 @@ void vk_window_lost(void) { pthread_mutex_lock(&g_present_mu); swap_destroy(); g
 static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n; double period; } g_pq[PQ_N];
 static uint64_t g_pq_head, g_pq_tail, g_pq_done;   // queued [tail, head), presents up to ticket g_pq_done are blitted
 static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
+static typeof(g_pq[0]) g_pq_last;   // the frame shown last, for a redraw (under g_pq_mu)
 // While the game is held (the pause menu) no frame comes: dm_overlay_redraw presents the last one again with what the overlay now shows.
 static _Atomic int g_redraw;
 void dm_overlay_redraw(void) { atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
 static void *present_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk present");
-    typeof(g_pq[0]) last = {0};
     for (;;) {
         pthread_mutex_lock(&g_pq_mu);
         while (g_pq_tail == g_pq_head && !atomic_load(&g_redraw)) {
@@ -1575,15 +1575,34 @@ static void *present_thread(void *arg) {
         atomic_store(&g_redraw, 0);
         if (g_pq_tail == g_pq_head) {   // a redraw, no new frame
             pthread_mutex_unlock(&g_pq_mu);
-            if (last.im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_window(last.im, last.has_crop ? last.crop : NULL, -1, 0); pthread_mutex_unlock(&g_present_mu); }
+            pthread_mutex_lock(&g_present_mu);   // before the frame is looked up: vk_present_forget can take it away until then
+            pthread_mutex_lock(&g_pq_mu); typeof(g_pq[0]) last = g_pq_last; pthread_mutex_unlock(&g_pq_mu);
+            if (last.im && swap_make()) present_window(last.im, last.has_crop ? last.crop : NULL, -1, 0);
+            pthread_mutex_unlock(&g_present_mu);
             continue;
         }
-        typeof(g_pq[0]) e = g_pq[g_pq_tail % PQ_N];
         pthread_mutex_unlock(&g_pq_mu);
-        if (e.im) { last = e; pthread_mutex_lock(&g_present_mu); if (swap_make()) present_window(e.im, e.has_crop ? e.crop : NULL, e.period, e.n); pthread_mutex_unlock(&g_present_mu); }
+        pthread_mutex_lock(&g_present_mu);   // as for a redraw
+        pthread_mutex_lock(&g_pq_mu); typeof(g_pq[0]) e = g_pq[g_pq_tail % PQ_N]; if (e.im) g_pq_last = e; pthread_mutex_unlock(&g_pq_mu);
+        if (e.im && swap_make()) present_window(e.im, e.has_crop ? e.crop : NULL, e.period, e.n);
+        pthread_mutex_unlock(&g_present_mu);
         pthread_mutex_lock(&g_pq_mu); g_pq_tail++; g_pq_done = e.n; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
     }
     return NULL;
+}
+// The image goes (gfx_vk_tex.c img_drop: its memory pool is finalized, or another texture took its memory). nvnMemoryPoolFinalize waits for the replay, not for this thread: a frame
+// still queued here, or the last one a redraw shows again, would be read after it was freed. Queued frames of it are left out (their tickets still complete), the one in
+// progress is waited for, with its blit on the GPU, which comes after the submission the image's deferred destruction waits for. The caller holds g_img_mu, which this thread never takes
+void vk_present_forget(const vkimg_t *im) {
+    int refs = 0;
+    pthread_mutex_lock(&g_pq_mu);
+    if (g_pq_last.im == im) { g_pq_last.im = NULL; refs = 1; }
+    for (uint64_t i = g_pq_tail; i < g_pq_head; i++) if (g_pq[i % PQ_N].im == im) { g_pq[i % PQ_N].im = NULL; refs = 1; }
+    pthread_mutex_unlock(&g_pq_mu);
+    if (!refs) return;
+    pthread_mutex_lock(&g_present_mu);
+    if (g_pfence[0]) vkWaitForFences(V.dev, sizeof g_pfence / sizeof *g_pfence, g_pfence, VK_TRUE, 1000000000ull);
+    pthread_mutex_unlock(&g_present_mu);
 }
 static void present_thread_start(void) { pthread_t t; pthread_create(&t, NULL, present_thread, NULL); pthread_detach(t); }
 static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, double period) {   // im NULL: nothing to show, the ticket still completes in order
