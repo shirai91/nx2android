@@ -41,6 +41,11 @@ def _parser():
     po.add_argument('--no-menu-button', action='store_true',
                     help='no on-screen menu button (DM_MENU_BUTTON=0 in env.txt): the Back gesture or key, or a controller\'s Home/Menu key, opens the pause menu; '
                          'it needs a port again (or env.txt edited) to show the button again')
+    po.add_argument('--menu-button', action='store_true',
+                    help='the on-screen menu button, even when the configuration says menu_button off (porter config, porter.local.json)')
+    po.add_argument('--settings', default=None, metavar='NAME=VALUE ...',
+                    help='the pause menu\'s first-launch defaults, name=value separated by spaces (overlay=0 rumble=0 labels=1), over the profile\'s setting rows; '
+                         'instead of the configuration\'s settings key ("" for none)')
     po.add_argument('--mt-replay', action='store_true',
                     help='multithread replay: the game\'s Vulkan commands are recorded on a thread of their own (DM_VK_MT_REPLAY=1 in env.txt), for a game whose replay '
                          'thread holds its frame rate back; it needs a port again (or env.txt edited) to turn off')

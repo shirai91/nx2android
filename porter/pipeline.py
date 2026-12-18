@@ -74,6 +74,8 @@ class Options:
     mt_replay: bool = False            # multithread replay: DM_VK_MT_REPLAY=1 in env.txt (dm/android/gfx_vk_dq.c), after the profile's env rows
     touch: bool = False                # a game played by touch: the on-screen gamepad starts hidden (TOUCH_SETTINGS), so it takes none of the game's touches
     no_menu_button: bool = False       # no on-screen menu button: DM_MENU_BUTTON=0 in env.txt (dm/android/front_android.c g_menu_btn); Back opens the menu (issue #397)
+    menu_button: bool = False          # --menu-button: the on-screen menu button even when the configuration says menu_button off
+    settings: str = None               # --settings: the pause menu's first-launch defaults (name=value separated by spaces) instead of the configuration's settings key
     native_keyboard: bool = False      # optional Unicode Android IME (requires SDK/JDK)
     external_display: bool = False     # compile the optional external-screen activity with the Android SDK
     vercode_offset: int = 0            # added to the APK's versionCode: a rebuild of the same game version installs over a build with a higher one (version_code)
@@ -315,10 +317,10 @@ class Port:
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
         # the configured defaults (config.json, porter.local.json) where the command line gave none
         if not o.vulkan_driver and (d := self.cfg.get('vulkan_driver')): o.vulkan_driver = d; say(f'Vulkan driver from the configuration (vulkan_driver): {d}')
-        if not o.no_menu_button and self.cfg.get('menu_button', '').lower() == 'off': o.no_menu_button = True; say('no on-screen menu button (configuration menu_button off)')
-        try: self.cfg_settings = config.settings_rows(self.cfg)
+        if not o.no_menu_button and not o.menu_button and self.cfg.get('menu_button', '').lower() == 'off': o.no_menu_button = True; say('no on-screen menu button (configuration menu_button off)')
+        try: self.cfg_settings = config.settings_rows({'settings': o.settings} if o.settings is not None else self.cfg)
         except ValueError as e: raise BuildError(f'configuration {e}')
-        if self.cfg_settings: say('pause menu defaults from the configuration (settings): ' + ' '.join(f'{k}={v}' for k, v in self.cfg_settings.items()))
+        if self.cfg_settings: say(('pause menu defaults (--settings): ' if o.settings is not None else 'pause menu defaults from the configuration (settings): ') + ' '.join(f'{k}={v}' for k, v in self.cfg_settings.items()))
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
         if o.vulkan_driver:

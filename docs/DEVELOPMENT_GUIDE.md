@@ -71,6 +71,8 @@ A developer who wants defaults of their own for one checkout, without changing t
 }
 ```
 
+The GUI's Port tab starts with these defaults filled in (Game language, Vulkan driver, No menu button, Pause menu defaults). Changing one there overrides it for that port: porter takes `--language en`, `--vulkan-driver system`, `--menu-button` and `--settings` over the configuration.
+
 The tests set `NX2A_HOME`, and then no `porter.local.json` is read unless `NX2A_LOCAL` names one, so your defaults never change a test.
 
 Set **Game language** to **Follow Android system language** in the GUI, or pass `--language system`.
