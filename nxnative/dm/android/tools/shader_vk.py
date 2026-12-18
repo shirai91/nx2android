@@ -47,6 +47,7 @@ SB_ALIGN = 256
 # the translator emulates 32-lane warps inside it: lane id & 31, the ballot word of the lane's own 32, shuffles inside its 32, votes by ballot. Its 128 path picks the word by
 # lane id >> 5, so it holds for 64 too. At 32 the warp code read only the first 32 lanes' ballot (Tears of the Kingdom: 32 shaders vote, ballot or shuffle)
 SUBGROUP = int(GAME.get("android_subgroup_size", "128"))
+TYPE2 = GAME.get('android_handle_type2', 'off') == 'on'   # handle type 2 (the sampler ID is a raw uniform buffer word): game profile, default off
 # Adreno rounds a gather coordinate that sits on a texel edge the other way from Maxwell, so a gather can pick the wrong 2x2 texels. Eden moves gather coordinates
 # 1/512 texel on Qualcomm and Turnip (#4565, TotK's large dark squares); Ryujinx's TexturePass does the same with 8 bits (Program.cs QueryHostGatherBiasPrecision).
 # Tears of the Kingdom on the Adreno 830 drew dark boxes of whole 16x16 tiles in its tiled lighting (607 shaders gather, 38 of them compute): in 2 of 12 camera
@@ -113,6 +114,16 @@ def xfb_layout(key, ctl):
 def gs_variant_key(key, t):   # the bundle key of a geometry shader translated for input primitive t (0 points, 1 lines, 2 lines with adjacency, 4 triangles with adjacency)
     return key ^ ((t + 1) * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF)
 
+# A domain shader's tessellation mode, from its control section (+0x738 primitive, +0x73c spacing, +0x744 winding), which holds OpenGL enums. → (Ryujinx TessPatchType, TessSpacing)
+GL_PATCH = {0x8e7a: 0, 4: 1, 7: 2}   # GL_ISOLINES, GL_TRIANGLES, GL_QUADS → Isolines, Triangles, Quads
+GL_SPACING = {0x202: 0, 0x8e7c: 1, 0x8e7b: 2}   # GL_EQUAL, GL_FRACTIONAL_EVEN, GL_FRACTIONAL_ODD → EqualSpacing, FractionalEventSpacing, FractionalOddSpacing
+GL_CW, GL_CCW = 0x900, 0x901
+def tess_for(key, ctl):
+    if len(ctl) < 0x748: raise SystemExit(f'[RED] domain shader {key}: control section of {len(ctl):#x} bytes has no tessellation mode')
+    prim, spacing, order = struct.unpack_from('<3I', ctl, 0x738)[0], struct.unpack_from('<I', ctl, 0x73c)[0], struct.unpack_from('<I', ctl, 0x744)[0]
+    if prim not in GL_PATCH or spacing not in GL_SPACING or order not in (GL_CW, GL_CCW): raise SystemExit(f'[RED] domain shader {key}: tessellation mode words {prim:#x} {spacing:#x} {order:#x} are not OpenGL primitive, spacing and winding enums')
+    return {'patch': GL_PATCH[prim], 'spacing': GL_SPACING[spacing], 'cw': order == GL_CW}
+
 def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback is captured natively (xfb_layout), from the vertex or the geometry stage
     ci = rec.find(bytes.fromhex('34127698')); code = rec[0x38:ci]
     c1o, c1t = struct.unpack_from('<2I', rec, ci + 0x700)
@@ -131,6 +142,12 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
     # the code area does not carry. Monster Hunter Rise's occlusion culling draws boxes over a 128x64 depth and stores a flag per visible box: tested after the shader,
     # every box's fragments ran and flagged it (15 ms a frame in Kamura village on Adreno 650)
     if stage == 'ps' and len(rec) >= ci + 0x71c and struct.unpack_from('<I', rec, ci + 0x718)[0] & 1: j['early_z'] = True
+    if stage == 'ds' and GAME.get('android_tessellation', 'off') == 'on': j['tess'] = tess_for(key, rec[ci:])   # android_tessellation on (game profile, default off): a domain shader's tessellation mode (a game's with other words stops the port)
+    # android_bindless_phi on (game profile, default off): the translator reads a texture handle through the phis it reaches the read by (BindlessElimination): the inputs that cannot be a handle
+    # (undefined, float and texture results: a register the compiler kept on the paths where a predicated read does not run) are left out and the one expression among the rest names it.
+    # The Witcher 3 built (c[10] word << 20) | c[2] word once per branch: 2,417 of its 18,845 shaders lost texture reads (the result was 0): a black line at the shadow mask's cascade
+    # border, a green tint at night
+    if GAME.get('android_bindless_phi', 'off') == 'on': j['phi_handles'] = True
     if key in FACTS: j.update(FACTS[key])
     else: j['no_facts'] = True
     return j, c1
@@ -240,11 +257,12 @@ def classify(stage, b, res):
                 return e
             if b['count'] > 1 or b['count'] == 0:   # an array of c2 handles indexed at run time: element k = the handle at off + 8k
                 e.update(kind='tex_c2a', off=o0 * 4 if ty == 0 else None); return e
-            tw = [o0] if ty == 3 else words
+            tw = [o0] if ty == 3 or (ty == 2 and TYPE2) else words   # type 2 (android_handle_type2): the texture is the first word only
             t = next((slot(x, TEX_BASE, tb) for x in tw if slot(x, TEX_BASE, tb) is not None and x * 4 < SEPTEX_BASE), None)
             if t is None: t = next((SEPTEX_SLOT0 + slot(x, SEPTEX_BASE, tb) for x in tw if slot(x, SEPTEX_BASE, tb) is not None and x * 4 < SAMP_BASE), None)
             e.update(kind='tbuf' if b['type'] == 'tbuf' else 'tex', reg=t)
             if ty == 3: e['samp_id'] = o1
+            elif ty == 2 and TYPE2: e['samp_ubo_raw'] = [sb - 3, o1 * 4]   # the sampler ID is a raw word of the game's uniform buffer (gfx_vk_exec_descriptors.inc samp_for RS_UBO_RAW)
             elif ty: e['samp'] = next((slot(x, SAMP_BASE, sb) for x in words if x * 4 >= SAMP_BASE and slot(x, SAMP_BASE, sb) is not None), None)
             else: e['samp_tex'] = True   # the sampler ID is in the same handle as the texture
             if t is not None and e['kind'] == 'tex' and t in set(res.get('fetch1d', ())): e['fetch1d'] = True
@@ -266,7 +284,7 @@ def classify(stage, b, res):
 KIND = {'support': 0, 'cbuf': 1, 'c1': 2, 'drvcb': 3, 'sbuf': 4, 'ubo_ptr': 5, 'sbuf_ubo': 6, 'tex': 7, 'tbuf': 8, 'img': 9, 'img_tbuf': 10, 'tex_c2a': 11,
         'tex_ubo': 12, 'tbuf_ubo': 13, 'img_ubo': 14, 'texd': 15, 'sampd': 16, '?': 255}
 DESC = {'ubo': 0, 'ssbo': 1, 'sampled': 2, 'storage': 3, 'tbuf': 4, 'storage_tbuf': 5, 'image': 6, 'sampler': 7, '?': 255}
-SAMP_NONE, SAMP_TEX, SAMP_SLOT, SAMP_ID, SAMP_UBO = 0, 1, 2, 3, 4
+SAMP_NONE, SAMP_TEX, SAMP_SLOT, SAMP_ID, SAMP_UBO, SAMP_UBO_RAW = 0, 1, 2, 3, 4, 5
 kinds_all = collections.Counter()
 def refl_bin(binds, c1, local):
     out = [struct.pack('<5I', len(binds), len(c1), *(list(local) + [1, 1, 1])[:3])]
@@ -280,6 +298,7 @@ def refl_bin(binds, c1, local):
         elif e.get('samp') is not None: samp, sarg = SAMP_SLOT, e['samp']
         elif e.get('samp_id') is not None: samp, sarg = SAMP_ID, e['samp_id']
         elif e.get('samp_ubo'): samp, sarg = SAMP_UBO, e['samp_ubo'][0] | e['samp_ubo'][1] << 8
+        elif e.get('samp_ubo_raw'): samp, sarg = SAMP_UBO_RAW, e['samp_ubo_raw'][0] | e['samp_ubo_raw'][1] << 8
         flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0)
         out.append(struct.pack('<BBBBHHhBBii', kind, DESC.get(e['type'], 255), 0xff if e.get('dim') is None else e['dim'], flags, e['binding'], e['count'],
                                reg, samp, e.get('fmt') or 0, off, sarg))
@@ -620,6 +639,17 @@ def main():
     for r in rs:
         for ln in r.stderr.splitlines():
             if ln.strip(): errs[ln.strip()[:120]] += 1
+    # The translator's notes of each shader (res.json "notes": a texture read dropped for want of a handle source, a texture type guessed, ...): the shaders that lost something are listed in
+    # <bundle>.notes.tsv (key, note), the kinds with their shader counts in the log
+    note_kinds, note_rows = collections.Counter(), []
+    for k in keys:
+        try: notes = json.loads(Path(os.path.join(w, k + '.res.json')).read_text(encoding='utf-8')).get('notes') or []
+        except (OSError, ValueError): continue
+        for n in notes:
+            note_rows.append(f'{k}\t{n}'); note_kinds[re.sub(r'[0-9A-Fa-f]{5,}', '#', n)[:100]] += 1
+    if note_rows:
+        Path(str(a.out) + '.notes.tsv').write_text('\n'.join(note_rows) + '\n', encoding='utf-8')
+        for e, n in note_kinds.most_common(12): print(f'  note: {n:5d}  {e}')
     entries, fails, failed = [], collections.Counter(), []
     expected = [[f'{gs_var[k] if k in gs_var else int(k, 16):016x}', STAGES[stages[k]]] for k in keys]
     if len({k for k, _ in expected}) != len(expected): raise ValueError('shader keys collide with geometry variants')

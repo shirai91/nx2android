@@ -16,6 +16,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         // nxnative: deferSeveral leaves the reads whose handle merges several constant buffer handles to a second sweep (see TryTableHandle)
         public static void RunPass(BasicBlock block, ResourceManager resourceManager, IGpuAccessor gpuAccessor, bool deferSeveral = false)
         {
+            PhiHandles = gpuAccessor.QueryBindlessPhiHandles();
+
             // We can turn a bindless into regular access by recognizing the pattern
             // produced by the compiler for separate texture and sampler.
             // We check for the following conditions:
@@ -43,6 +45,24 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     continue;
                 }
 
+                // nxnative: a handle that reaches the read through a phi whose inputs are the one same expression (the compiler built it once per path: The Witcher 3's screen-space
+                // shadow mask builds (c[10] word << 20) | c[2] word for each cascade branch), with undefined values or float results on the paths where the read does not run, names
+                // that expression: the conversion reads only where its words are, so the read is converted with it. It stays as it was when the conversion fails
+                Operand phiHandle = texOp.GetSource(0);
+
+                if (PhiHandles && phiHandle.AsgOp is PhiNode && SameExpression(phiHandle) is Operand same)
+                {
+                    texOp.SetSource(0, same);
+
+                    if (TryConvertBindless(block, resourceManager, gpuAccessor, texOp))
+                    {
+                        gpuAccessor.Log("Bindless handle taken from the one expression among its phi inputs.");
+                        continue;
+                    }
+
+                    texOp.SetSource(0, phiHandle);
+                }
+
                 TableHandle table = TryTableHandle(block, resourceManager, gpuAccessor, texOp, node, deferSeveral);
 
                 if (table == TableHandle.Deferred)
@@ -61,7 +81,22 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         ? texOp.Type.GetGlslImageTypeName(texOp.Format.GetComponentType())
                         : texOp.Type.GlslTextureTypeName;
 
-                    gpuAccessor.Log($"Failed to find handle source for bindless access of type \"{typeName}\".");
+                    gpuAccessor.Log($"Failed to find handle source for bindless access of type \"{typeName}\": handle {Clip(Describe(texOp.GetSource(0), 0, 6))}");   // nxnative: the handle's make-up, for the notes (its result is 0)
+                    {
+                        // nxnative: what the failed handle's phi leaves are, by kind, and the ones that could be a handle, in full (the 260 Witcher 3 failures: which leaf blocks the rule)
+                        int total = 0, handleLike = 0, floats = 0, tex = 0, consts = 0, undef = 0;
+                        List<string> keep = new();
+                        foreach (Operand leaf in PhiLeaves(texOp.GetSource(0)))
+                        {
+                            total++;
+                            if (leaf.Type == OperandType.Undefined) undef++;
+                            else if (leaf.Type == OperandType.Constant) consts++;
+                            else if (IsHandleLike(leaf)) { handleLike++; if (keep.Count < 4) keep.Add(Clip(Describe(leaf, 0, 5))); }
+                            else if (leaf.AsgOp is TextureOperation) tex++;
+                            else floats++;
+                        }
+                        gpuAccessor.Log($"Handle leaves: {total} (handle-like {handleLike}, float {floats}, texture {tex}, constant {consts}, undefined {undef}); handle-like: {string.Join(" | ", keep)}");
+                    }
 
                     if (Environment.GetEnvironmentVariable("DMSH_BINDLESS_TRACE") != null)   // nxnative: what the handle is made of, for a diagnosis (dmsh_xlate on one job)
                     {
@@ -118,6 +153,20 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     {
                         foreach (Operand sampler in PhiLeaves(orOp.GetSource(1)))
                         {
+                            // nxnative: (sampler id << 20) | texture word, with the id's word from a bank of the game's own (The Witcher 3: c[10]) and the shift run under a predicate, so the
+                            // register that meets the OR through a phi also holds the unshifted word or nothing: the shifted value is the handle's sampler, either way round
+                            if (PhiHandles && IsTableWord(texture) && IsShiftedWord(sampler))
+                            {
+                                AddCandidate(found, texture, sampler);
+                                continue;
+                            }
+
+                            if (PhiHandles && IsTableWord(sampler) && IsShiftedWord(texture))
+                            {
+                                AddCandidate(found, sampler, texture);
+                                continue;
+                            }
+
                             (Operand t, Operand sm) = IsSamplerWord(texture) && !IsSamplerWord(sampler) ? (sampler, texture) : (texture, sampler);   // either order, as TryConvertBindless
 
                             if (t.Type == OperandType.ConstantBuffer && !IsSamplerWord(t) && (IsSameBankWord(sm, t) || (sm.Type == OperandType.Constant && (sm.Value & 0xfffff) == 0)))
@@ -252,6 +301,82 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return operand.Type == OperandType.ConstantBuffer && operand.GetCbufSlot() == NvnTextureBufferIndex && !IsSamplerWord(operand);
         }
 
+        // nxnative: the one value of a phi whose inputs are that value or undefined (a word the compiler kept in a register that is unset on the paths where the read does not run)
+        // nxnative: the profile's android_bindless_phi (a job field) turns on every handle rule that reads through phis (RunPass, ThroughPhi, the shifted-word candidates): the translator's
+        // output for a game that does not set it is what it was. Set for the pass of the shader being translated
+        [ThreadStatic] private static bool PhiHandles;
+
+        private static Operand ThroughPhi(Operand operand)
+        {
+            return PhiHandles && operand.AsgOp is PhiNode && SameExpression(operand) is Operand same ? same : operand;
+        }
+
+        // nxnative: the sampler id word under a shift by 20, through a phi that also holds other values: the register the compiler shifts from keeps the word of the game's own bank (c[10] in
+        // The Witcher 3) on the path that builds the handle, and on the others an older handle, a sample result or float data. The bank's word wins when the phi has just one
+        private static Operand ThroughPhiWord(Operand operand)
+        {
+            if (!PhiHandles || operand.AsgOp is not PhiNode)
+            {
+                return ThroughPhi(operand);
+            }
+
+            Operand word = null;
+
+            foreach (Operand leaf in PhiLeaves(operand))
+            {
+                if (leaf.Type == OperandType.ConstantBuffer && leaf.GetCbufSlot() == 10)
+                {
+                    if (word == null)
+                    {
+                        word = leaf;
+                    }
+                    else if (!SameValue(word, leaf, 0))
+                    {
+                        return ThroughPhi(operand);
+                    }
+                }
+            }
+
+            return word ?? ThroughPhi(operand);
+        }
+
+        // nxnative: an OR's operand that is a phi of the shifted sampler id (the shift runs under a predicate): the phi also holds the unshifted word or an old value on the other paths, so the
+        // one shift by 20 among its inputs is the handle's sampler
+        private static Operand ThroughPhiShift(Operand operand)
+        {
+            if (!PhiHandles || operand.AsgOp is not PhiNode)
+            {
+                return ThroughPhi(operand);
+            }
+
+            Operand shifted = null;
+
+            foreach (Operand leaf in PhiLeaves(operand))
+            {
+                if (IsShiftedWord(leaf))
+                {
+                    if (shifted == null)
+                    {
+                        shifted = leaf;
+                    }
+                    else if (!SameValue(shifted, leaf, 0))
+                    {
+                        return ThroughPhi(operand);
+                    }
+                }
+            }
+
+            return shifted ?? ThroughPhi(operand);
+        }
+
+        private static bool IsShiftedWord(Operand operand)   // a constant buffer word << 20 (the Shifted pattern of TryConvertBindless)
+        {
+            return operand.AsgOp is Operation { Inst: Instruction.ShiftLeft } shift &&
+                   shift.SourcesCount == 2 &&
+                   ThroughPhiWord(shift.GetSource(0)).Type == OperandType.ConstantBuffer &&
+                   shift.GetSource(1).Type == OperandType.Constant && shift.GetSource(1).Value == 20;
+        }
+
         private static bool IsSamplerWord(Operand operand)
         {
             if (operand.Type != OperandType.ConstantBuffer || operand.GetCbufSlot() != NvnTextureBufferIndex) return false;
@@ -278,7 +403,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         }
 
         // nxnative: an operand as text for DMSH_BINDLESS_TRACE: constant buffer words, constants, and operations with their sources, four levels deep
-        private static string Describe(Operand o, int depth)
+        private static string Clip(string text) => text.Length > 1500 ? text[..1500] + "..." : text;
+
+        private static string Describe(Operand o, int depth, int limit = 4)
         {
             if (o == null) return "null";
             switch (o.Type)
@@ -288,21 +415,145 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 case OperandType.Undefined: return "undefined";
                 case OperandType.Register: return $"r{o.Value}";
             }
-            if (depth > 4) return "...";
+            if (depth > limit) return "...";
             if (o.AsgOp is PhiNode phi)
             {
                 List<string> parts = new();
-                for (int i = 0; i < phi.SourcesCount; i++) parts.Add(Describe(phi.GetSource(i), depth + 1));
+                for (int i = 0; i < phi.SourcesCount; i++) parts.Add(Describe(phi.GetSource(i), depth + 1, limit));
                 return "phi(" + string.Join(", ", parts) + ")";
             }
             if (o.AsgOp is Operation op)
             {
                 List<string> parts = new();
-                for (int i = 0; i < op.SourcesCount; i++) parts.Add(Describe(op.GetSource(i), depth + 1));
+                for (int i = 0; i < op.SourcesCount; i++) parts.Add(Describe(op.GetSource(i), depth + 1, limit));
                 string kind = op.StorageKind != StorageKind.None ? "." + op.StorageKind : "";
                 return $"{op.Inst}{kind}(" + string.Join(", ", parts) + ")";
             }
             return o.Type.ToString();
+        }
+
+        // nxnative: the one expression that every input of a handle's phi names (through the phis it merges), or null. Inputs that cannot be a handle, undefined values and float results (a
+        // register the compiler kept on a path where the read does not run), are left out; the others must be the same constant buffer word, constant or pure integer operation on the same
+        // operands
+        private static Operand SameExpression(Operand handle)
+        {
+            Operand first = null;
+            List<Operand> leaves = PhiLeaves(handle);
+
+            // nxnative: a register that held float data from a constant buffer (c[15] in The Witcher 3's loop-unrolled sampling shaders) reaches the phi next to the handle's word: when the
+            // phi also has an integer operation or a word of the handle banks (c[2], c[10]) among its inputs, the words of other banks are that data, not a handle
+            bool preferred = false;
+
+            foreach (Operand leaf in leaves)
+            {
+                if (IsHandleLike(leaf) && !IsOtherBankWord(leaf))
+                {
+                    preferred = true;
+                }
+            }
+
+            foreach (Operand leaf in leaves)
+            {
+                if (!IsHandleLike(leaf) || (preferred && IsOtherBankWord(leaf)))
+                {
+                    continue;
+                }
+
+                if (first == null)
+                {
+                    first = leaf;
+                }
+                else if (!SameValue(first, leaf, 0))
+                {
+                    return null;
+                }
+            }
+
+            return first;
+        }
+
+        // nxnative: whether a phi input can be a handle at all: a constant buffer word or integer arithmetic on words. The rest (undefined, constants, float results, texture results) is what the
+        // register held on a path where the read does not run: a predicated instruction that builds the handle leaves the register's earlier value on the other path
+        private static bool IsOtherBankWord(Operand leaf)
+        {
+            return PhiHandles && leaf.Type == OperandType.ConstantBuffer && leaf.GetCbufSlot() != 2 && leaf.GetCbufSlot() != 10;
+        }
+
+        private static bool IsHandleLike(Operand leaf)
+        {
+            if (leaf.Type == OperandType.ConstantBuffer)
+            {
+                return true;
+            }
+
+            if (leaf.AsgOp is not Operation op || op is TextureOperation || (op.Inst & (Instruction.FP32 | Instruction.FP64)) != 0)
+            {
+                return false;
+            }
+
+            switch (op.Inst & Instruction.Mask)
+            {
+                case Instruction.BitwiseOr:
+                case Instruction.BitwiseAnd:
+                case Instruction.ShiftLeft:
+                case Instruction.ShiftRightU32:
+                case Instruction.Add:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool SameValue(Operand a, Operand b, int depth)
+        {
+            a = ThroughPhi(a);
+            b = ThroughPhi(b);
+
+            if (ReferenceEquals(a, b))
+            {
+                return true;
+            }
+
+            if (a == null || b == null || a.Type != b.Type || depth > 6)
+            {
+                return false;
+            }
+
+            switch (a.Type)
+            {
+                case OperandType.Constant:
+                    return a.Value == b.Value;
+                case OperandType.ConstantBuffer:
+                    return a.GetCbufSlot() == b.GetCbufSlot() && a.GetCbufOffset() == b.GetCbufOffset();
+            }
+
+            if (a.AsgOp is not Operation x || b.AsgOp is not Operation y || x.Inst != y.Inst || x.StorageKind != y.StorageKind || x.SourcesCount != y.SourcesCount)
+            {
+                return false;
+            }
+
+            switch (x.Inst & Instruction.Mask)
+            {
+                case Instruction.BitwiseOr:
+                case Instruction.BitwiseAnd:
+                case Instruction.ShiftLeft:
+                case Instruction.ShiftRightU32:
+                case Instruction.Add:
+                case Instruction.Copy:
+                    break;
+                default:
+                    return false;
+            }
+
+            for (int index = 0; index < x.SourcesCount; index++)
+            {
+                if (!SameValue(x.GetSource(index), y.GetSource(index), depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         // The values a phi can take, through the phis it merges (each visited once).
@@ -506,8 +757,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     return false;
                 }
 
-                Operand src0 = Utils.FindLastOperation(handleCombineOp.GetSource(0), block);
-                Operand src1 = Utils.FindLastOperation(handleCombineOp.GetSource(1), block);
+                Operand src0 = Utils.FindLastOperation(ThroughPhiShift(handleCombineOp.GetSource(0)), block);
+                Operand src1 = Utils.FindLastOperation(ThroughPhiShift(handleCombineOp.GetSource(1)), block);
 
                 // For cases where we have a constant, ensure that the constant is always
                 // the second operand.
@@ -568,7 +819,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         if (shift.Type == OperandType.Constant && shift.Value == 20)
                         {
                             src0 = src1;
-                            src1 = src0AsgOp.GetSource(0);
+                            src1 = ThroughPhiWord(src0AsgOp.GetSource(0));
                             handleType = TextureHandleType.SeparateSamplerId;
                         }
                     }
@@ -579,7 +830,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                     if (shift.Type == OperandType.Constant && shift.Value == 20)
                     {
-                        src1 = src1AsgOp.GetSource(0);
+                        src1 = ThroughPhiWord(src1AsgOp.GetSource(0));
                         handleType = TextureHandleType.SeparateSamplerId;
                     }
                 }

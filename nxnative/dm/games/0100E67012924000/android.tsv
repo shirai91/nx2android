@@ -1,0 +1,23 @@
+# The Witcher 3: Wild Hunt on Android (US base game, update 4.04b / v262144): playable. It boots, loads a save and plays on a Poco F5 (Adreno 725, Turnip; 30 fps); known issues below.
+# Porting log (what was wrong, what fixed it; each fix is a core change, none is a workaround):
+#  - memory: the game reserves a 48 GiB address region at start; game.tsv mem_alias / mem_reserve hold it (the SDK keeps a node area at the start of the alias region)
+#  - shaders: REDengine 3's RDHS and FZLC shader caches are read by shader_split.py (18,757 shaders instead of the 563 of the loose files)
+#  - terrain, water, sky black: hull and domain stages in the pipeline key and the Vulkan pipelines, the patch size recorded and replayed, tessellation modes read from the domain control section
+#  - characters without textures or samplers: texture handle type 2 (texture = first word, sampler = raw word of the game's uniform buffer, RS_UBO_RAW)
+#  - texture reads that came out 0 (black shadow-mask line, green hair): 2,475 shaders read a texture handle built once per branch and merged by a phi, which the translator could not follow;
+#    game.tsv android_bindless_phi on makes the translator follow it (BindlessElimination.cs): 0 handle failures left
+#  - green ambient in every shadowed surface, green hair and beard: the 64x64x6 RGBA8 and R16F arrays the ambient passes read have no flags, are never rendered into and are filled by the
+#    CPU; they read as zeros (visibility 0 = magenta face, ambient atlas green only). The row below uploads them at first use
+#  - wrong colours on random objects, appearing in the first minute of play: the game streams a block-compressed material texture into its memory for a while after its first draws;
+#    the image was filled from the first bytes, a copy then marked it GPU-written and the later bytes were never uploaded. The second row below keeps such a texture refreshed
+# Known issues: the Qualcomm system driver gives an overexposed image and wrong lighting (seen on a Poco F5 only; this profile selects Turnip); one block-compressed texture was found never uploaded (all zero) by a temporary diagnostic, not noticed in play
+status	playable
+tested	v262144 Poco F5 (SM7475, Adreno 725, Turnip 27.0.0-devel, Vulkan 1.4, Android 17)
+readme_image	docs/images/the-witcher-3-wild-hunt.jpg
+readme_tag	v0.5.1
+package	org.nx2a.witcher3
+orientation	landscape
+vulkan_driver	turnip
+env	DM_NVN_CPU_ARRAY_FIRST_USE=1
+env	DM_VK_PKG_COMPRESSED_REFRESH=1
+env	DM_VK_TESSELLATION=1
