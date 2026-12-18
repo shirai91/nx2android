@@ -1,0 +1,19 @@
+# Disgaea 7 (魔界戦記ディスガイア７), update 1.3.1 (v262144), SDK 14.3.0 (NVN); Nippon Ichi's own engine.
+# Brought up from the survey's provisional profile; tested on an AYN Thor (Android 13 / API 33, Snapdragon 8 Gen 2 / QCS8550, Adreno 740) with Turnip 26.3.1
+# (libvulkan.turnip.so through adrenotools, Vulkan 1.4.363, driver 0x6803001), debug and release hosts, nx2android 0.5.0.
+# Played: the title menu, a new game's opening dialogue, the first tutorial battle (its move-select screen, about 10,800 presents, ~3 min).
+# The battle field was black under the HUD at first: the game renders the scene into a 1920x1080 B10G11R11 target with NVN flags 0x28 and samples the same
+# memory through a texture with NVN_TEXTURE_FLAGS_IMAGE added (flags 0x2c). The Android backend kept IMAGE in the colour storage key (it gives the image storage
+# usage) and created two Vulkan images of one storage; the sampled one was never written. PR #832 lets DM_VK_STORAGE_USAGE=1 stop that split (the images have
+# storage usage either way); the field then draws: 0 [RED], 0 [alias] stale read, frame time p50 16.5-16.7 ms / p95 ~19 ms at 1920x1080.
+# tex_flush_upload, tex_dirty_upload and render_cond (game.tsv) are on for the 2D scenes and the tutorial pages; the 3D field needed the storage alias fix.
+# Only the opening was played: chapters after the first battle, the base, saving beyond the opening and the DLC entries are untested.
+status	experimental
+tested	v262144 AYN Thor (Android 13, Adreno 740); Turnip (libvulkan.turnip.so, 26.3.1)
+package	org.nx2a.t01008d501a326000
+orientation	landscape
+vulkan_driver	turnip
+readme_name	Disgaea 7
+readme_image	docs/images/disgaea-7.jpg
+readme_tag	v0.5.0
+env	DM_VK_STORAGE_USAGE=1
