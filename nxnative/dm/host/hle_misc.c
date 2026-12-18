@@ -134,6 +134,10 @@ static Result ngc_v_mask(void *self, int *masked, void *text, uint32_t region) {
 static void *ngc_vtable(void) {
     enum { NV = 40 }; static void *vt[NV + 2]; static int built;
     if (built) return built > 0 ? &vt[2] : NULL;
+    if (g_is_arm32) {   // the object's vtable is a table of guest addresses: one that answers "fine" (0) for each slot
+        static uint32_t vt32; if (!vt32) { uint32_t z = arm32_hle_register("__dm_zero"); vt32 = arm32_alloc_aux(NV * 4, 8); for (int i = 0; i < NV; i++) ((uint32_t *)arm32_ptr(vt32))[i] = z; }
+        return arm32_ptr(vt32);
+    }
     void **sdk = guest_sym("_ZTVN2nn3ngc15ProfanityFilterE");
     if (!sdk) { built = -1; LOG("[RED] ProfanityFilter: the SDK has no vtable symbol; objects keep none"); return NULL; }
     static const struct { const char *name; void *fn; } M[] = {
@@ -157,7 +161,8 @@ static void *ngc_vtable(void) {
     return &vt[2];
 }
 HLE_FORCE("_ZN2nn3ngc15ProfanityFilterC1Ev", "profanity filter, the word list is in a system save; the host builds none and gives the object a host vtable", void, h_ngc_Ctor, void *self) {
-    void *vt = ngc_vtable(); if (vt && self) memcpy(self, &vt, sizeof vt);
+    void *vt = ngc_vtable(); uint32_t vt32 = g_is_arm32 ? arm32_addr(vt) : 0;
+    if (vt && self) memcpy(self, g_is_arm32 ? (void *)&vt32 : (void *)&vt, g_is_arm32 ? sizeof vt32 : sizeof vt);
 }
 HLE_FORCE("_ZN2nn3ngc15ProfanityFilterD1Ev", "profanity filter", void, h_ngc_Dtor, void *self) { (void)self; }
 HLE_FORCE("_ZN2nn3ngc15ProfanityFilter10InitializeEPvm", "profanity filter init; the host has no word list", Result, h_ngc_Init, void *self, void *work, uint64_t sz) { (void)self; (void)work; (void)sz; return RES_OK; }

@@ -95,6 +95,7 @@ DM_MOTION_LOG	bool		debug	start	front_android.c	logs the mapped motion once a se
 DM_MOTION_RAW	float		debug	start	front_android.c	opt in to preserving measured acceleration and angular velocity during strong phone flicks instead of the automatic `DM_BTN_SHAKE` waveform. Off by default; no profile enables it until Android hand/directional throws and aiming are qualified. Requires an active gyroscope; no gyro or `DM_MOTION=0` ke
 DM_MOVIE	str		debug	?	main.c	
 DM_MOVIE_AAC_MPEG_ORDER	str		debug	?	audioconverter_mediacodec.c	
+DM_MOVIE_ASYNC	bool	0	profile	start	hle_movie.c	1 = movie packets are decoded on threads of their own and the send returns at once, as the SDK's does. Rune Factory 4 Special: with every input free again at once its player's message queue filled up and the film stood still
 DM_MOVIE_AUDIO_SLOTS	int		profile	start	hle_movie.c	audio output buffers of a movie with sound (4 up to the decoder's maximum). Default: the maximum
 DM_MOVIE_EOS_EMPTY	bool	0	profile	start	hle_movie.c	1 = an H.264 movie's end-of-stream flag comes back on an empty output after the last picture, not on the last picture: Unreal 4's Electra player drops a flagged output unread and waits for every packet's picture, so FNAF: Security Breach's intro film never ended
 DM_MOVIE_FAST	bool		profile	start	movie_avc.c hle_nvn.c nvn_deswizzle.c	the movie frame's NEON NV12 -> RGBA conversion (bit-exact) and block-linear copies a whole GOB at a time (the same addresses). MMBN Legacy Collection Vol. 1 and 2: 30 -> 60 fps on an Odin 2 in Standard mode
