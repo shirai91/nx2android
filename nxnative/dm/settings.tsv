@@ -161,6 +161,7 @@ DM_NVN_SKIP_FS	str		debug,ios	?	nvn_mtl.m
 DM_NVN_SKIP_SMALL	int		debug,ios	?	nvn_mtl.m	
 DM_NVN_SNAPRAW	str		debug,ios	?	nvn_mtl.m	Also save the raw bytes (converting an HDR target to an 8-bit image truncates; first-line text header: width height format bytes-per-row)
 DM_NVN_STORAGE_FIRST_USE	int		debug	?	gfx_vk_tex.c	
+DM_NVN_SYNC_POLL_MS	int		profile	start	hle_nvn.c	a nvnSyncWait shorter than this many ms, on a sync whose GPU work is not done, waits for that work up to this long: Hades II polls its ring sync with timeout 0 and refills the ring when the poll fails (its room light bakes drew noise while the GPU was still on them)
 DM_NVN_T2T_FROM	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_T2T_TRACE	str		debug,ios	?	nvn_mtl.m	
 DM_NVN_TBDR	str		debug,ios	?	nvn_mtl.m	

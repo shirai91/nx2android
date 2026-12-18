@@ -11,3 +11,7 @@ package	org.nx2a.hades2
 orientation	landscape
 readme_image	docs/images/hades-ii.jpg
 readme_tag	v0.1.2
+# Its vertex, index and uniform ring is guarded by a timeout-0 poll of the sync two submissions back, and refilled when the poll fails. A room's light bake (up to
+# 64 passes, one submission) can keep the GPU busy past that poll here, and the passes not run yet drew the next frames' data: colour noise and wrong shapes in
+# the room's light (found in Oceanus and later regions, 2026-12-18). The poll now waits for the bake's GPU work
+env	DM_NVN_SYNC_POLL_MS=5000
