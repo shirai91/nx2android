@@ -129,7 +129,7 @@ typedef struct { int action; float x, y; } AInputEvent;
 #define AMotionEvent_getPointerCount(e) ((void)(e),1u)
 #define AMotionEvent_getX(e,i) ((void)(i),(e)->x)
 #define AMotionEvent_getY(e,i) ((void)(i),(e)->y)
-static _Atomic int g_edit, g_sp_on, g_set_sharp, g_set_opacity = 60, g_set_display;
+static _Atomic int g_edit, g_sp_on, g_rm_on, g_set_sharp, g_set_opacity = 60, g_set_display;
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
@@ -140,6 +140,7 @@ static void menu_do(int item) { actions++; last_action=item; }
 static void menu_close(void) {}
 static void ed_key(uint64_t bit) { (void)bit; }
 static void sp_key(uint64_t bit) { (void)bit; }
+static void rm_key(uint64_t bit) { (void)bit; }
 ''' + state + csrc.function(front, 'static void menu_sharp(') + csrc.function(front, 'static void menu_opacity(') + next(line for line in front.splitlines(True) if line.startswith('static void menu_tab(int t)')) + csrc.function(front, 'static void menu_touch(') + csrc.function(front, 'static void menu_key(') + r'''
 static void touch(int action, float x, float y, float W, float H) {
     AInputEvent e={action,x,y}; menu_touch(&e,W,H);
@@ -152,9 +153,9 @@ int main(void) {
         atomic_store(&g_menu_tab,1); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
         assert(ov_menu_body_count(1)==7 && ov_menu_scroll_limit(1)==2);   // Game: Display after Sharpness makes seven without External resolution
         menu_btn_available=1;
-        assert(ov_menu_body_count(0)==8 && ov_menu_scroll_limit(0)==3);   // Gamepad: Touch input + Menu button + Stick area make eight without the audio action
+        assert(ov_menu_body_count(0)==9 && ov_menu_scroll_limit(0)==4);   // Gamepad: Touch input + Menu button + Stick area + Remap buttons make nine without the audio action
         menu_btn_available=0;
-        assert(ov_menu_body_count(0)==7 && ov_menu_scroll_limit(0)==2);
+        assert(ov_menu_body_count(0)==8 && ov_menu_scroll_limit(0)==3);
         menu_btn_available=1;
         for (int offset=0;offset<=2;offset++) for (int slot=0;slot<OVM_VIEW_ROWS;slot++) {
             ov_menu_rowrect(p,slot,r);
