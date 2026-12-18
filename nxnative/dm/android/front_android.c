@@ -106,6 +106,11 @@ static int g_menu_reveal_ptr = -1;                // pointer id that tapped the 
 #define MENU_REVEAL_NS 4000000000ll
 #define MENU_FADE_NS    500000000ll
 int dm_menu_btn_available(void) { return atomic_load(&g_menu_btn) != 0; }
+// A game that works in one operation mode only (Perky Little Things: its touch panel is 1280x720 in both modes and Defold takes it as window pixels, so docked taps land at
+// two thirds of where they are made) pins it: DM_OPMODE_LOCK=1 (a profile's env row) keeps the mode env.txt and the profile give (DM_OPMODE, op_mode), takes no settings.txt
+// docked= over it, and leaves the pause menu's Mode row out
+static int opmode_locked(void) { const char *e = getenv("DM_OPMODE_LOCK"); return e && e[0] == '1'; }
+int dm_menu_mode_available(void) { return !opmode_locked(); }
 int dm_menu_btn_autohide(void) { return atomic_load(&g_set_menu_autohide); }
 static _Atomic int g_set_labels = -1;   // a controller's face buttons by their label (1) or their position (0); -1: as env.txt says (pad_labels)
 // the player's own layout (overlay_layout.h dm_overlay_custom): [0] the saved one (settings.txt ui= rows), [1] the layout editor's while it is open; per layout
@@ -149,7 +154,7 @@ static void settings_load(void) {
         else if (fps_opt_parse(line)) {}
         else if (sscanf(line, "sr=%d", &v) == 1) atomic_store(&g_set_sr, v != 0);
         else if (sscanf(line, "sharpness=%d", &v) == 1) atomic_store(&g_set_sharp, v < 0 ? 0 : v > 100 ? 100 : v / 25 * 25);
-        else if (sscanf(line, "docked=%d", &v) == 1) setenv("DM_OPMODE", v ? "1" : "0", 1);   // over env.txt's: the host reads it once, at its first query
+        else if (sscanf(line, "docked=%d", &v) == 1) { if (!opmode_locked()) setenv("DM_OPMODE", v ? "1" : "0", 1); }   // over env.txt's (unless DM_OPMODE_LOCK): the host reads it once, at its first query
         else if (sscanf(line, "opacity=%d", &v) == 1) atomic_store(&g_set_opacity, v < OV_OPACITY_MIN ? OV_OPACITY_MIN : v > OV_OPACITY_MAX ? OV_OPACITY_MAX : v);
         else if (sscanf(line, "grid=%d", &v) == 1) atomic_store(&g_set_grid, v != 0);
         else if (sscanf(line, "stick_zone=%d", &v) == 1) atomic_store(&g_set_zone, v != 0);
@@ -823,7 +828,7 @@ static void menu_do(int item) {
     else if (fps_opt_press(item)) settings_save();   // the counter's rows, corner, colour, outline and size
     else if (item == OVM_SR) { atomic_store(&g_set_sr, !atomic_load(&g_set_sr)); settings_save(); }   // the next present draws the frame again through it
     else if (item == OVM_SHARP) return;   // (the slider is dragged, or stepped with left and right, as the opacity's)
-    else if (item == OVM_MODE) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
+    else if (item == OVM_MODE && !opmode_locked()) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
     else if (item == OVM_PAD) { atomic_store(&g_set_labels, !pad_labels()); settings_save(); }   // at once (pad_labels)
     else if (item == OVM_DISPLAY) { menu_display((atomic_load(&g_set_display) + 1) % OV_DISPLAY_N); return; }   // a press steps Fit, Fill, Stretch and round
     else if (item == OVM_ZONE) { atomic_store(&g_set_zone, !atomic_load(&g_set_zone)); atomic_fetch_add(&g_fps_ver, 1); settings_save(); }   // (no bit of dm_menu_state is free: the change count draws the panel again)

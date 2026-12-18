@@ -106,6 +106,7 @@ __attribute__((weak)) int dm_menu_state(void) { return -1; }
 __attribute__((weak)) int dm_menu_scroll_position(void) { return 0; }
 __attribute__((weak)) int dm_menu_audio_available(void) { return 0; }
 __attribute__((weak)) int dm_menu_btn_available(void) { return 1; }
+__attribute__((weak)) int dm_menu_mode_available(void) { return 1; }
 __attribute__((weak)) int dm_menu_btn_autohide(void) { return 0; }
 __attribute__((weak)) float dm_menu_btn_fade(int64_t now) { (void)now; return 1.0f; }
 __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_android.c: the counter's options, packed (overlay_layout.h fpso_*)

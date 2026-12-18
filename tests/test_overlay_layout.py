@@ -21,11 +21,12 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, ui_zh;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, mode_available = 1, ui_zh;
 int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
+int dm_menu_mode_available(void) { return mode_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -103,6 +104,11 @@ int main(void) {
     menu_btn_available = 0;
     assert(ov_menu_item(0, 3) == -1);
     menu_btn_available = 1;
+    // a profile that pins the operation mode (DM_OPMODE_LOCK): the Game tab has no Mode row
+    assert(ov_menu_item(1, 5) == OVM_MODE);
+    mode_available = 0;
+    assert(ov_menu_item(1, 5) == -1 && ov_menu_body_count(1) == 6);
+    mode_available = 1;
     audio_available = 0;
     assert(ov_menu_item(0, OVM_ROWS - 2) == -1);
     audio_available = 1;
