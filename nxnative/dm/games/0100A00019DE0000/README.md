@@ -11,6 +11,12 @@
 | Tested build and device | v655360 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) |
 | App package | `org.nx2a.hades2` |
 
+The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
+
+| Row | What it does |
+|---|---|
+| `DM_NVN_SYNC_POLL_MS=5000` | a nvnSyncWait shorter than this many ms, on a sync whose GPU work is not done, waits for that work up to this long: Hades II polls its ring sync with timeout 0 … |
+
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
 
