@@ -288,6 +288,7 @@ class Port:
     def __init__(self, opts):
         self.o = opts
         self.cfg = config.load()
+        self.cfg_settings = {}   # the configuration's pause menu defaults (settings), read in _run
         self.result = {}
         self.unpacked = {}   # NSZ / XCZ → its NSP in <build folder>/tmp/dumps/, while the port needs it
 
@@ -312,6 +313,12 @@ class Port:
             o.dump, o.folder = o.folder, o.folder.parent
         elif not o.folder.is_dir(): raise BuildError(f'not a folder: {o.folder}')
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
+        # the configured defaults (config.json, porter.local.json) where the command line gave none
+        if not o.vulkan_driver and (d := self.cfg.get('vulkan_driver')): o.vulkan_driver = d; say(f'Vulkan driver from the configuration (vulkan_driver): {d}')
+        if not o.no_menu_button and self.cfg.get('menu_button', '').lower() == 'off': o.no_menu_button = True; say('no on-screen menu button (configuration menu_button off)')
+        try: self.cfg_settings = config.settings_rows(self.cfg)
+        except ValueError as e: raise BuildError(f'configuration {e}')
+        if self.cfg_settings: say('pause menu defaults from the configuration (settings): ' + ' '.join(f'{k}={v}' for k, v in self.cfg_settings.items()))
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
         if o.vulkan_driver:
@@ -1314,7 +1321,7 @@ class Port:
                              aoc=self.aoc, sysdata=self.sysdata, romfs_mods=getattr(self, 'mod_romfs', []), language=self.lang, languages=self.languages, package=self.package,
                              env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else [])
                              + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else []) + ([f'DM_PRESENT_ASPECT={self.o.aspect}'] if self.o.aspect else [])
-                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings=TOUCH_SETTINGS if self.o.touch else None,
+                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings={**self.cfg_settings, **(TOUCH_SETTINGS if self.o.touch else {})} or None,
                              files={**self.fps_files, **font_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)

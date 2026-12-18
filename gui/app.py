@@ -431,12 +431,12 @@ class SetupTab(QWidget):
         if p: e.setText(p)
 
     def load(self):
-        for k, v in config.load().items():
+        for k, v in config.load_own().items():   # config.json's own values, which save() writes back
             if k in self.edits: self.edits[k].setText(v)
         self.check()
 
     def save(self):
-        c = config.load()
+        c = config.load_own()   # porter.local.json's values stay out of config.json
         for k, e in self.edits.items(): c[k] = e.text().strip()
         config.save(c); self.check()
 

@@ -7,7 +7,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 os.environ['NX2A_HOME'] = tempfile.mkdtemp(prefix='nx2a_test_home_')
 
-from porter import config, datapack, pipeline, profiles   # noqa: E402
+from porter import config, datapack, paths, pipeline, profiles   # noqa: E402
 from porter.upstream import android_profile, game          # noqa: E402
 
 # The pipeline's messages hold "→" (mem_profile's alias region line): stdout as porter.cli.main sets it, or the Windows release runner's cp1252 pipe fails the test
@@ -302,6 +302,24 @@ class Misc(unittest.TestCase):
     def test_config_roundtrip(self):
         config.set_value('device', 'abc:5555'); self.assertEqual(config.load()['device'], 'abc:5555')
         with self.assertRaises(KeyError): config.set_value('nope', 'x')
+
+    def test_config_local_layer(self):   # porter.local.json: set values win over config.json, empty ones do not; relative paths from the repository; never saved
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_local_'))
+        try:
+            local = t / 'porter.local.json'
+            local.write_text(json.dumps({'language': 'de', 'device': '', 'vulkan_driver': 'drivers/x.so', 'menu_button': 'off', 'settings': 'overlay=0 rumble=0 labels=1', 'nope': 1}), encoding='utf-8')
+            config.set_value('device', 'own:5555')
+            with mock.patch.dict(os.environ, {'NX2A_LOCAL': str(local)}):
+                c = config.load()
+                self.assertEqual((c['language'], c['device'], c['menu_button']), ('de', 'own:5555', 'off'))
+                self.assertEqual(c['vulkan_driver'], str(paths.REPO / 'drivers/x.so'))
+                self.assertEqual(config.settings_rows(c), {'overlay': '0', 'rumble': '0', 'labels': '1'})
+                self.assertNotIn('nope', c)
+                config.set_value('out', '/o')   # a save writes config.json's own values only
+                self.assertEqual(config.load_own()['language'], '')
+            self.assertEqual(config.load()['language'], '')   # with NX2A_HOME and no NX2A_LOCAL: no local layer
+            with self.assertRaises(ValueError): config.settings_rows({'settings': 'overlay'})
+        finally: shutil.rmtree(t, ignore_errors=True)
 
     def test_version_code_grows_with_updates(self):
         self.assertLess(pipeline.version_code('v0'), pipeline.version_code('v65536'))
