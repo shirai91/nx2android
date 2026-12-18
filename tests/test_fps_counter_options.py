@@ -28,6 +28,7 @@ class FpsCounterOptions(unittest.TestCase):
 #include "overlay_layout.h"
 static _Atomic int g_fps_opts = FPSO_DEFAULT, g_fps_ver;
 int dm_ui_zh(void) { return 0; }
+int dm_menu_lossless_import_available(void) { return 1; }
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 1; }
 int dm_menu_btn_available(void) { return 1; }
@@ -38,11 +39,11 @@ int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (vo
 static int parse(const char *line) { return fps_opt_parse(line); }
 int main(int argc, char **argv) {
     assert(argc == 2);   // a scratch file in the test's own folder (tmpfile() on MinGW with msvcrt makes it in the drive's root)
-    // four tabs, nine logical rows each (fixed 5-row viewport with scroll); the Counter tab: the five rows (FPS, SOC, BAT, driver, graph)
+    // four tabs, eleven logical rows each (fixed 5-row viewport with scroll); the Counter tab: the five rows (FPS, SOC, BAT, driver, graph)
     // then blanks; the Style tab: the four choices then blanks
-    assert(OVM_TABS == 4 && OVM_PER_TAB == 9 && OVM_ROWS == 11);
-    assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 10) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == -1);
+    assert(OVM_TABS == 4 && OVM_PER_TAB == 11 && OVM_ROWS == 13);
+    assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, OVM_ROWS - 1) == OVM_RESUME);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == OVM_FRAMEGEN && ov_menu_item(1, 10) == OVM_FG_TARGET && ov_menu_item(1, 11) == OVM_FG_IMPORT);
     const int counter[5] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
     for (int r = 0; r < 5; r++) { assert(ov_menu_item(2, r + 1) == counter[r]); assert(ov_menu_item(3, r + 1) == style[r]); }
     assert(ov_menu_item(2, 6) == -1 && ov_menu_item(2, 7) == -1 && ov_menu_item(2, 8) == -1 && ov_menu_item(2, 9) == -1 && ov_menu_item(3, 5) == -1 && ov_menu_item(3, 6) == -1 && ov_menu_item(3, 7) == -1 && ov_menu_item(3, 8) == -1 && ov_menu_item(3, 9) == -1);
@@ -109,7 +110,7 @@ int main(int argc, char **argv) {
         self.assertIn('d >> 22, d >> 12 & 0x3ff, d & 0xfff', core)
         line = next(l for l in present.splitlines() if l.startswith('#define OV_FPS_CHARS'))
         chars = line.split('"')[1]
-        for name in ('TURNIP', 'QCOM', 'ARM', 'IMG', 'NVIDIA', 'AMD', 'INTEL', 'ID 0123456789ABCDEF.'):
+        for name in ('RENDER', 'DISPLAY', 'PRESENT', '渲染', '显示', '提交', 'TURNIP', 'QCOM', 'ARM', 'IMG', 'NVIDIA', 'AMD', 'INTEL', 'ID 0123456789ABCDEF.'):
             for ch in name:
                 self.assertIn(ch, chars, f'{ch!r} of {name} is not a counter character')
 
