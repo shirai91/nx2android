@@ -1,0 +1,39 @@
+# Ys VIII: Lacrimosa of DANA (Falcom's own engine; SDK 4.5.0, NVN), update v1 (display 1.05). Keys in dm/games/README.md
+# Its whole RomFS is one archive, data.dat (magic FAFULLFS), with the shaders as stored GLSLC outputs (.nvn): gfx/tools/shader_split.py falcom_members
+
+# ---- Identity ----
+title_id	01007F200B0C0000
+program_id	01007F200B0C0000
+
+# ---- App ----
+name	Ys VIII: Lacrimosa of DANA
+ipa	YsViiiLacrimosaOfDana.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v1	1.05	main=f7c4835fd8ae9d1001e3910bbc981dce	subsdk0=303578054faefc2198114b62e408c498	sdk=e01ad5381c948c4ec3b0bb210b08d5c8
+package	v1
+shader_versions	v1
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	data.dat
+zip_store	.dat:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Ys VIII: Lacrimosa of DANA shaders
+
+# ---- Rendering ----
+# 3D scenes draw under SetRenderEnableConditional
+render_cond	on

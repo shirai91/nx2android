@@ -16,7 +16,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_MOVIE_EOS_EMPTY=1` | 1 = an H.264 movie's end-of-stream flag comes back on an empty output after the last picture, not on the last picture: Unreal 4's Electra player drops a … |
-| `DM_VK_LRZ_TOUCH=0` | drop the LRZ touches: the one-texel depth read before passes that load a depth-stencil buffer (brings NEO's menu-wipe flicker back) the texel written back into … |
+| `DM_VK_LRZ_TOUCH=0` | the LRZ touches for Adreno: 0 = none, 1 = all, else a sum of bits: 2 = the one-texel depth read before passes that load a depth-stencil buffer (without it … |
 | `DM_VK_ASYNC_PIPE=0` | 0 = new pipelines are built on the replay thread, not in the background |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).

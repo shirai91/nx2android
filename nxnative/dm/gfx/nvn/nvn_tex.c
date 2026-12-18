@@ -184,6 +184,9 @@ int nvn_tex_sparse_tiles(const nvn_texdesc *d, uint32_t *tw, uint32_t *th, uint3
         uint32_t lwb = blk(mip(w * sx, n), t.bw) * t.bpb, lh = dpl >= 2 ? blk(mip(h * sy, n), t.bh) : 1, ld = dpl >= 3 ? mip(z, n) : 1;
         if (lwb < gw * 64 || lh < 8u << L.tileH || ld < 1u << L.tileD) break;
     }
+    // No tiled level (a texture smaller than one tile is all mip tail): NVN then gives a tile size of 0 (SDK 4.5.0, sdk+0x2d453c). Ys VIII makes its small textures sparse and, when the width
+    // is not 0, asserts that its w × h × bpp copy fills whole tiles: told 128×128 for its 32×32 "white" texture, it printed "nBuffSize >= allocSize" forever before the first frame
+    if (!n) *tw = *th = *td = 0;
     return (int)n;
 }
 
