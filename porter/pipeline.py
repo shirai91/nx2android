@@ -286,6 +286,21 @@ def inspect(folder, keys=None):
     return info
 
 
+def pick_language(asked, configured, have):
+    """The game language to pack: asked (--language), else configured (config.json, porter.local.json), else English; have: the game's languages.
+    A language asked for that the game lacks stops the port; the configured one is a wish for every port, so a game without it is ported in English (logged)"""
+    lang_in = asked or configured
+    if lang_in and lang_in.strip().lower() == 'system': return 'system'
+    want = nsp.language_code(lang_in) if lang_in else 'en-US'
+    if not want: raise BuildError(f'unknown game language {lang_in!r}')
+    try: return nsp.game_language(want, bool(lang_in), have)
+    except BuildError:
+        if asked: raise
+        lang = nsp.game_language('en-US', False, have)
+        say(f'the game has no {want} (the configured language {lang_in!r}); its languages: {nsp.language_list(have)}: falling back to {lang}')
+        return lang
+
+
 class Port:
     def __init__(self, opts):
         self.o = opts
@@ -530,14 +545,8 @@ class Port:
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
-        lang_in = o.language or self.cfg.get('language')
         self.languages = nacp.languages(self.game / 'control.nacp') or nacp.languages(self.base / 'control.nacp')
-        if lang_in and lang_in.strip().lower() == 'system':
-            self.lang = 'system'
-        else:
-            want = nsp.language_code(lang_in) if lang_in else 'en-US'
-            if not want: raise BuildError(f'unknown game language {lang_in!r}')
-            self.lang = nsp.game_language(want, bool(lang_in), self.languages)
+        self.lang = pick_language(o.language, self.cfg.get('language'), self.languages)
         say(f'app: {self.app_name} {self.display} ({self.package}), game language {self.lang}')
 
     def mem_profile(self):

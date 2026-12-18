@@ -321,6 +321,14 @@ class Misc(unittest.TestCase):
             with self.assertRaises(ValueError): config.settings_rows({'settings': 'overlay'})
         finally: shutil.rmtree(t, ignore_errors=True)
 
+    def test_configured_language_falls_back_to_english(self):   # porter.local.json's language de: a game without German is ported in English; --language de stops
+        self.assertEqual(pipeline.pick_language(None, 'de', ['en-US', 'de', 'ja']), 'de')
+        self.assertEqual(pipeline.pick_language(None, 'de', ['en-US', 'ja']), 'en-US')
+        self.assertEqual(pipeline.pick_language(None, 'de', ['en-GB', 'fr']), 'en-GB')
+        self.assertEqual(pipeline.pick_language(None, 'de', ['ja']), 'ja')   # no English either: its first, as a port without a language
+        with self.assertRaises(pipeline.BuildError): pipeline.pick_language('de', None, ['en-US', 'ja'])
+        self.assertEqual(pipeline.pick_language('fr', 'de', ['en-US', 'fr']), 'fr')
+
     def test_version_code_grows_with_updates(self):
         self.assertLess(pipeline.version_code('v0'), pipeline.version_code('v65536'))
         self.assertEqual(pipeline.version_code('v196608'), 196609)

@@ -71,6 +71,8 @@ A developer who wants defaults of their own for one checkout, without changing t
 }
 ```
 
+A configured `language` the game does not have is no error: the port falls back to English (or the game's first language without English) and says so in its log. A language given with `--language` that the game lacks still stops the port.
+
 The GUI's Port tab starts with these defaults filled in (Game language, Vulkan driver, No menu button, Pause menu defaults). Changing one there overrides it for that port: porter takes `--language en`, `--vulkan-driver system`, `--menu-button` and `--settings` over the configuration.
 
 The tests set `NX2A_HOME`, and then no `porter.local.json` is read unless `NX2A_LOCAL` names one, so your defaults never change a test.

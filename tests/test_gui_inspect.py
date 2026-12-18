@@ -215,7 +215,10 @@ class PortDefaults(unittest.TestCase):   # the port options start as the configu
         self.assertEqual((tab.language.currentData(), tab.driver.text(), tab.no_menu_button.isChecked(), tab.pause_settings.text()),
                          ('de', '/d/libvulkan_freedreno.so', True, 'labels=1 rumble=0'))
         a = self.args(tab, cfg)
-        self.assertEqual((a[a.index('--language') + 1], a[a.index('--vulkan-driver') + 1], a[a.index('--settings') + 1]), ('de', '/d/libvulkan_freedreno.so', 'labels=1 rumble=0'))
+        self.assertNotIn('--language', a)   # the configured language is porter's to take (English for a game without it)
+        self.assertEqual((a[a.index('--vulkan-driver') + 1], a[a.index('--settings') + 1]), ('/d/libvulkan_freedreno.so', 'labels=1 rumble=0'))
+        tab.language.setCurrentIndex(tab.language.findData('fr')); a = self.args(tab, cfg)
+        self.assertEqual(a[a.index('--language') + 1], 'fr')
         self.assertIn('--no-menu-button', a)
 
     def test_tab_overrides_the_defaults(self):

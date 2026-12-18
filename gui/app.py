@@ -275,8 +275,8 @@ class PortTab(QWidget):
             QMessageBox.warning(self, 'prod.keys', 'Set the path of your prod.keys on the Setup tab first.'); self.win.tabs.setCurrentIndex(1); return
         args = ['port', self.folder.text().strip(), '--progress', 'json']
         if self.app_name.text().strip(): args += ['--app-name', self.app_name.text().strip()]
-        if self.language.currentData(): args += ['--language', self.language.currentData()]
-        elif self.defaults.get('language'): args += ['--language', 'en']   # English chosen here over the configuration's language
+        if self.language.currentData() and self.language.currentData() != self.defaults.get('language'): args += ['--language', self.language.currentData()]   # the configured one is left to porter, which falls back to English for a game without it
+        elif not self.language.currentData() and self.defaults.get('language'): args += ['--language', 'en']   # English chosen here over the configuration's language
         if self.out.text().strip(): args += ['--out', self.out.text().strip()]
         if self.install.isChecked():
             args.append('--install')
