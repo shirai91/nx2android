@@ -183,7 +183,7 @@ GPU_DRIVERS = {'NintendoSDK_OpenGL', 'NintendoSDK_Vulkan'}
 
 
 # ---- Shader sources: decided from the game files at every build, not kept in the profile (scripts/build_ipa_from_nsp.py; shader_split.py reads what those steps write) ----
-def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_packs=0, legacy_paks=0, gl_names=0, gl_src=0, gl_files=0, oodle_pkz=0, oodle_gfpak=0, io_shaders=0):
+def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_packs=0, legacy_paks=0, gl_names=0, gl_src=0, gl_files=0, oodle_pkz=0, oodle_gfpak=0, io_shaders=0, nvn_files=0):
     """{name: (value, reason)}: graphics (vulkan when main imports Vulkan functions and not nvnBootstrapLoader; gl when it imports eglCreateWindowSurface and names glShaderSource, so it compiles
     GLSL through OpenGL (gl_names: how often main has that name; Absolum imports the same EGL functions for SDL3 but renders with NVN and names no GL function); else nvn; vkGetInstanceProcAddr
     alone is SDL's Vulkan loader, which Balatro's LÖVE links and never uses), vk_capture (a Vulkan game without SPIR-V files generates its shaders at run time), gl_capture (an OpenGL game with no
@@ -197,7 +197,9 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
     vk = sum(1 for s in imports if re.match(r'vk[A-Z]', s) and s != 'vkGetInstanceProcAddr'); vulkan = bool(vk) and 'nvnBootstrapLoader' not in imports
     # eglCreateContext alone: a GL context with no window surface that hands its frames to an NVN window (nvnTextureBuilderSetGLTextureName: Freddy Fazbear's Pizzeria
     # Simulator, Ultimate Custom Night); the host's GL layer runs it the same way (dm/android/gl_android.c dm_gl_present_texture)
-    gl = not vulkan and ('eglCreateWindowSurface' in imports or 'eglCreateContext' in imports) and bool(gl_names)
+    # With no window surface and NVN shader files in the RomFS (nvn_files), NVN draws the game and GL only a part of a frame into a texture (Rune Factory 4 Special: its 2D portraits,
+    # E-mote): the shaders are split and translated, and the GL layer runs beside the replay
+    gl = not vulkan and not ('eglCreateWindowSurface' not in imports and nvn_files) and ('eglCreateWindowSurface' in imports or 'eglCreateContext' in imports) and bool(gl_names)
     return {'graphics': ('vulkan', f'main imports {vk} Vulkan functions and not nvnBootstrapLoader: the host\'s Vulkan layer (dm/gfx/vk/hle_vk.m)') if vulkan else
                         ('gl', 'main imports EGL and names glShaderSource: it renders with OpenGL and compiles GLSL, the host\'s GL layer (dm/gfx/gl/hle_gl.m)') if gl else ('nvn', 'main imports nvnBootstrapLoader'),
             'vk_capture': (vulkan and not spirv, 'no SPIR-V file in the RomFS: the game generates its shaders at run time (Super Mario Galaxy), captured by booting it on the Mac'),
@@ -229,6 +231,8 @@ def build_sources(exefs, romfs, modules):
     if any(re.match(r'vk[A-Z]', s) for s in imports):   # only a Vulkan game's RomFS is read
         spirv = sum(1 for _, _, head in romfs_files(romfs) if head.startswith(bytes.fromhex('03022307')))
     sys.path.insert(0, str(HERE.parent / 'gfx/tools')); import uepak
+    # Only a 32-bit game is asked: the 64-bit ones with a GL context and no window surface (Freddy Fazbear's Pizzeria Simulator, Ultimate Custom Night) keep the GL layer whatever they ship
+    nvn_files = 0 if is_64bit(Path(exefs) / 'main.npdm') is not False or 'eglCreateWindowSurface' in imports or 'eglCreateContext' not in imports else sum(1 for p, _, head in romfs_files(romfs) if p.lower().endswith(('.bfsha', '.bnsh')) and head[:4] in (b'FSHA', b'BNSH'))
     trinity = 0
     for d, _, names in os.walk(romfs):
         for n in names:
@@ -252,7 +256,7 @@ def build_sources(exefs, romfs, modules):
                     if h[:8] == b'GFLXPACK' and struct.unpack_from('<I', h, 0x10)[0]:
                         f.seek(struct.unpack_from('<Q', h, 0x18)[0]); e = f.read(4); oodle_gfpak += len(e) == 4 and struct.unpack_from('<H', e, 2)[0] == 3
     return shader_sources(imports, glsl_src, glslc_mods, spirv, len(uepak.unreal_paks(str(romfs), legacy=False)), trinity, len(uepak.legacy_decoder_paks(str(romfs))), gl_names, gl_src, gl_files, oodle_pkz,
-                          oodle_gfpak, len(uepak.io_shader_tocs(str(romfs))))   # #425: a supported IoStore shader library need not have a companion pak
+                          oodle_gfpak, len(uepak.io_shader_tocs(str(romfs))), nvn_files)   # #425: a supported IoStore shader library need not have a companion pak
 
 
 def va_heap(sysres, imports):   # virtual address memory (an NPDM system resource) and a heap: the alias / heap split is a starting point the heap check corrects (Wonder, Tears of the Kingdom; Engage's pool is its own measurement)

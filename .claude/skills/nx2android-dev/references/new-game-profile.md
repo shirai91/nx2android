@@ -7,6 +7,8 @@ A profile is data only: `nxnative/dm/games/<base game's title ID>/` with upstrea
 Run `python -m porter inspect "<game folder>"`. The port refuses:
 - a game whose `main` renders with Vulkan or OpenGL (the Android host replays NVN only);
 - one whose shaders need a step upstream runs by booting the game on a Mac (PKZ archives). GLSLC captures, Oodle archives, Unreal shader archives and Unreal paks with inline shaders (profile key `ue_legacy_decode device`; a provisional profile needs no key, the repository's does) are made on the Android device instead (docs/ARCHITECTURE.md), so those ports need adb and the device.
+- a 32-bit (AArch32) game without a profile. With one (`arch 32` in game.tsv) its code is translated to 64-bit: docs/ARCHITECTURE.md, "32-bit games"; start from `010051D00E3A4000` (Rune Factory 4 Special).
+
 The game folder for any port, test or check is `.gamedump/<App>/` in the main checkout (git-ignored; `<App>` is the APK's name, e.g. `HadesII`), also from a worktree, and never a folder elsewhere on the PC: hard-link the downloaded NSP / NSZ / XCI files into it (`ln`, no copy; the downloads must be on the repo's volume, and `CLAUDE.local.md` names their folder; porter decompresses NSZ and XCZ itself), and never write into the downloaded game's folder. The port's `_build`/`_survey` folders, APK and data pack then land there too, and the folder is deleted when the work is done (§5). If the game has an iOS profile in `dm/games/` (52 do), its constants are already proven: start from it.
 
 ## 1. Experimental port
