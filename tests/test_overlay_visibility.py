@@ -50,6 +50,7 @@ static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, 
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -64,6 +65,19 @@ static int dm_opmode(void) { return 0; }
 static void dm_set_opmode(int mode) { (void)mode; }
 static int pad_labels(void) { return 0; }
 static void menu_tab(int tab) { (void)tab; }
+static void dm_lan_hold(int held) { (void)held; }   // hle_ldn.c, and front_android.c's copy of its view
+static int dm_lan_held(void) { return 0; }
+static void lan_refresh(void) {}
+static _Atomic int g_set_lan, g_set_lan_ps;
+static void *g_act;
+static void dm_lan_android_start(void *act) { (void)act; }   // lan_android.c: the Wi-Fi locks
+static void dm_lan_android_power_save(int on) { (void)on; }   // lan_android.c: the Wi-Fi lock follows the power save switch
+static void dm_lan_android_hold(int held) { (void)held; }   // lan_android.c: the Wi-Fi locks follow Local Play
+static void hold_sync(void) {}
+static void *lan_name_entry(void *arg) { return arg; }   // the user name's text entry (no thread is started here)
+#define pthread_t int
+#define pthread_create(t, attr, fn, arg) ((void)(t), (void)(attr), (void)(fn), (void)(arg), 1)
+#define pthread_detach(t) ((void)(t))
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}

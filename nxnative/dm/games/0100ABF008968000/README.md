@@ -16,6 +16,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_VK_CUBE_WIDEN=1` | 1 = a cube read through fewer than six faces of a cube-compatible image takes the whole cube (Pokemon Sword's reflection probe; otherwise refused and read as … |
+| `DM_UID=auto` | the local user's Uid low word in hex (1-16 digits), or auto: a random value made once per install (uid.txt in internal storage); each device needs its own for … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

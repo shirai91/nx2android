@@ -18,7 +18,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `DM_VK_CB_DRAWS=0` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_VK_ASYNC_PIPE=0` | 0 = new pipelines are built on the replay thread, not in the background |
 | `DM_YIELD_BACKOFF=0` | back off after this many ms of repeated yields (ms[:start ms]); 0 = plain spin |
-| `DM_LAN=1` | local wireless play over the LAN (ldn): 1 = on |
+| `DM_LAN=1` | local wireless play over the LAN (ldn): on for every game (the pause menu's Multiplayer tab, Local Play off until the player turns it on); 0 = off, no … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
