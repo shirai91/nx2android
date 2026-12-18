@@ -17,17 +17,26 @@ static void bind_program(const p_bind_program *bp) {
     // prog_key's index is the position in the program's shader array (as the game passed them to SetShaders), not the stage: the stage is the bundle's.
     int vk_shader_stage(uint64_t key);
     uint32_t mask = bp->stages ? (uint32_t)bp->stages & 0x3f : 0x3f;
+    // On Maxwell 3D hardware, VertexB is not disabled when binding a non-NULL program that carries non-vertex graphics stages but no vertex stage
+    // (e.g. nn::gfx without separation passing ALL_GRAPHICS_BITS for a fragment-only program, as in planetarian): keep the previous vertex stage
+    // unless bp->prog is NULL, supplies a vertex stage, has no non-vertex graphics stage (empty/compute-only), or has an unmapped stage.
+    vkshader_t *prev_vs = bp->prog ? S.sh[0] : NULL;
+    int got_vs = 0, got_gfx = 0, missed = 0;
     for (int st = 0; st < 6; st++) if (mask >> st & 1) S.sh[st] = NULL;
     S.prog = bp->prog;
     if (S.prog) for (unsigned i = 0; i < 6; i++) {
         uint8_t k[8]; if (!prog_key(S.prog, i, k)) break;
         uint64_t kk = key64(k); int st = kk ? vk_shader_stage(kk) : -1;
         if (kk && st < 0) {   // the draw or dispatch is skipped. Logged once per shader (the first 16 binds were 4 shaders of Xenoblade Chronicles 3 over and over, which hid others)
+            missed = 1;
             static uint64_t seen[256]; static int nseen; int known = 0; for (int j = 0; j < nseen; j++) if (seen[j] == kk) { known = 1; break; }
             if (!known && nseen < 256) { seen[nseen++] = kk; void vk_shader_missing(uint64_t key); vk_shader_missing(kk); shader_dump(S.prog, i, kk); } }
         if (st < 0 || st > 5 || !(mask >> st & 1)) continue;
         S.sh[st] = vk_shader(kk, st);
+        if (st == 0) got_vs = 1;
+        else if (st < 5) got_gfx = 1;
     }
+    if (bp->prog && (mask & 1) && !got_vs && !missed && got_gfx && prev_vs) S.sh[0] = prev_vs;
     S.prog_ok = S.sh[0] || S.sh[5];   // a vertex-only program draws depth only (prepare_draw)
 }
 typedef struct {
