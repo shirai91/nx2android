@@ -24,6 +24,9 @@ static int is_vk_name(const char *name) {
     return name && name[0] == 'v' && name[1] == 'k' && name[2] >= 'A' && name[2] <= 'Z';
 }
 
+// The device driver's entry point for a vk* name, NULL without one (for the lookups by name, hle_ro.c)
+void *hle_vk_import(const char *name) { return is_vk_name(name) && dm_vk_import ? dm_vk_import(name) : NULL; }
+
 // ---------- Unimplemented imports: named stubs (the statically assembled stub table in entry.S, the k-th = movz x9,#k; b unimpl_entry) ----------
 #define MAX_STUB 4096                 // Matches the .rept count in entry.S
 static unsigned g_nstub;
