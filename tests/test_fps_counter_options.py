@@ -41,14 +41,17 @@ int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (vo
 static int parse(const char *line) { return fps_opt_parse(line); }
 int main(int argc, char **argv) {
     assert(argc == 2);   // a scratch file in the test's own folder (tmpfile() on MinGW with msvcrt makes it in the drive's root)
-    // four tabs (a fifth, Multiplayer, only when the build has local play), thirteen logical rows each (fixed 5-row viewport with scroll); the Counter tab:
-    // the five rows (FPS, SOC, BAT, driver, graph) then blanks; the Style tab: the four choices then blanks
+    // four tabs (a fifth, Multiplayer, only when the build has local play), fourteen logical rows each (fixed 5-row viewport with scroll); the Counter tab:
+    // the eight rows (FPS, SOC, BAT, power, time left, energy per frame, driver, graph) then blanks; the Style tab: the four choices then blanks
     assert(OVM_TABS == 5 && ov_menu_tabs() == 4 && OVM_PER_TAB == 14 && OVM_ROWS == 16);
     assert(ov_menu_item(0, 0) == OVM_TAB && ov_menu_item(3, 15) == OVM_RESUME);
     assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, 8) == -1 && ov_menu_item(1, 9) == -1);
-    const int counter[5] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
-    for (int r = 0; r < 5; r++) { assert(ov_menu_item(2, r + 1) == counter[r]); assert(ov_menu_item(3, r + 1) == style[r]); }
-    assert(ov_menu_item(2, 6) == -1 && ov_menu_item(2, 7) == -1 && ov_menu_item(2, 8) == -1 && ov_menu_item(2, 9) == -1 && ov_menu_item(3, 5) == -1 && ov_menu_item(3, 6) == -1 && ov_menu_item(3, 7) == -1 && ov_menu_item(3, 8) == -1 && ov_menu_item(3, 9) == -1);
+    const int counter[8] = {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_PWR, OVM_ROW_TIME, OVM_ROW_EPF, OVM_ROW_DRV, OVM_ROW_GRAPH}, style[5] = {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1};
+    for (int r = 0; r < 8; r++) assert(ov_menu_item(2, r + 1) == counter[r]);
+    for (int r = 0; r < 5; r++) assert(ov_menu_item(3, r + 1) == style[r]);
+    // a row's bit is its item's distance from OVM_ROW_FPS (gfx_vk_present.c draws the switch from it)
+    assert(1 << (OVM_ROW_PWR - OVM_ROW_FPS) == FPSO_PWR && 1 << (OVM_ROW_TIME - OVM_ROW_FPS) == FPSO_TIME && 1 << (OVM_ROW_EPF - OVM_ROW_FPS) == FPSO_EPF && 1 << (OVM_ROW_GRAPH - OVM_ROW_FPS) == FPSO_GRAPH);
+    assert(ov_menu_item(2, 9) == -1 && ov_menu_item(2, 9) == -1 && ov_menu_item(3, 5) == -1 && ov_menu_item(3, 6) == -1 && ov_menu_item(3, 7) == -1 && ov_menu_item(3, 8) == -1 && ov_menu_item(3, 9) == -1);
     assert(!strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
     float p[4] = {0, 0, 1000, 700};
     for (int t = 0; t < ov_menu_tabs(); t++) { float r[4]; ov_menu_rowrect(p, 0, r); assert(ov_menu_tab_at(r[0] + (t + 0.5f) * r[2] / ov_menu_tabs(), p) == t); }
@@ -63,7 +66,9 @@ int main(int argc, char **argv) {
     assert(parse("fps_rows=0\n") && fpso_rows(atomic_load(&g_fps_opts)) == 0);
     assert(parse("fps_rows=16\n") && fpso_rows(atomic_load(&g_fps_opts)) == 16);   // the graph alone
     assert(parse("fps_rows=17\n") && fpso_rows(atomic_load(&g_fps_opts)) == 17);
-    assert(parse("fps_rows=32\n") && fpso_rows(atomic_load(&g_fps_opts)) == 7 && parse("fps_rows=-1\n") && fpso_rows(atomic_load(&g_fps_opts)) == 7);
+    assert(parse("fps_rows=96\n") && fpso_rows(atomic_load(&g_fps_opts)) == 96 && fpso_pos(atomic_load(&g_fps_opts)) == FPSO_TL);   // power and time left
+    assert(parse("fps_rows=224\n") && fpso_rows(atomic_load(&g_fps_opts)) == 224);   // power, time left, energy per frame
+    assert(parse("fps_rows=256\n") && fpso_rows(atomic_load(&g_fps_opts)) == 7 && parse("fps_rows=-1\n") && fpso_rows(atomic_load(&g_fps_opts)) == 7);
     assert(parse("fps_pos=3\n") && parse("fps_colour=4\n") && parse("fps_outline=4\n") && parse("fps_size=0\n"));
     o = atomic_load(&g_fps_opts);
     assert(fpso_pos(o) == 3 && fpso_colour(o) == 4 && fpso_outline(o) == 4 && fpso_size(o) == 0);
@@ -85,6 +90,10 @@ int main(int argc, char **argv) {
     assert(fps_opt_press(OVM_ROW_SOC) && fpso_rows(atomic_load(&g_fps_opts)) == 7);
     assert(fps_opt_press(OVM_ROW_GRAPH) && fpso_rows(atomic_load(&g_fps_opts)) == 23 && fpso_pos(atomic_load(&g_fps_opts)) == FPSO_TL);   // (the bit does not reach the corner)
     assert(fps_opt_press(OVM_ROW_GRAPH) && fpso_rows(atomic_load(&g_fps_opts)) == 7);
+    assert(fps_opt_press(OVM_ROW_TIME) && fpso_rows(atomic_load(&g_fps_opts)) == 71 && fpso_pos(atomic_load(&g_fps_opts)) == FPSO_TL);
+    assert(fps_opt_press(OVM_ROW_PWR) && fpso_rows(atomic_load(&g_fps_opts)) == 103);
+    assert(fps_opt_press(OVM_ROW_EPF) && fpso_rows(atomic_load(&g_fps_opts)) == 231 && fpso_pos(atomic_load(&g_fps_opts)) == FPSO_TL);
+    assert(fps_opt_press(OVM_ROW_PWR) && fps_opt_press(OVM_ROW_TIME) && fps_opt_press(OVM_ROW_EPF) && fpso_rows(atomic_load(&g_fps_opts)) == 7);
     for (int i = 0; i < FPSO_POS_N; i++) assert(fpso_pos(atomic_load(&g_fps_opts)) == i && fps_opt_press(OVM_POS));
     for (int i = 0; i < FPSO_COLOUR_N; i++) fps_opt_press(OVM_COLOUR);
     for (int i = 0; i < FPSO_OUTLINE_N; i++) fps_opt_press(OVM_OUTLINE);
@@ -113,7 +122,7 @@ int main(int argc, char **argv) {
         self.assertIn('d >> 22, d >> 12 & 0x3ff, d & 0xfff', core)
         line = next(l for l in present.splitlines() if l.startswith('#define OV_FPS_CHARS'))
         chars = line.split('"')[1]
-        for name in ('TURNIP', 'QCOM', 'ARM', 'IMG', 'NVIDIA', 'AMD', 'INTEL', 'ID 0123456789ABCDEF.'):
+        for name in ('TURNIP', 'QCOM', 'ARM', 'IMG', 'NVIDIA', 'AMD', 'INTEL', 'ID 0123456789ABCDEF.', 'PWR 12.5W', 'TIME 2:35', 'CHG', 'FRAME 140mJ'):
             for ch in name:
                 self.assertIn(ch, chars, f'{ch!r} of {name} is not a counter character')
 
@@ -121,7 +130,8 @@ int main(int argc, char **argv) {
         for k, v in (('fps_rows', '31'), ('fps_pos', '3'), ('fps_colour', '4'), ('fps_outline', '0'), ('fps_size', '2')):
             self.assertIn(v, android_profile.SETTINGS[k])
         self.assertIn('16', android_profile.SETTINGS['fps_rows'])
-        self.assertNotIn('32', android_profile.SETTINGS['fps_rows'])
+        self.assertIn('255', android_profile.SETTINGS['fps_rows'])
+        self.assertNotIn('256', android_profile.SETTINGS['fps_rows'])
         self.assertNotIn('4', android_profile.SETTINGS['fps_pos'])
 
 

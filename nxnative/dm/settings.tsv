@@ -209,6 +209,7 @@ DM_PAD_LABEL	bool		debug	start	front_android.c	a physical controller's face butt
 DM_PAD_MERGE	bool		debug	?	front_android.c front_mac.m	
 DM_PAD_XBOX	bool		debug	start	front_android.c	a physical controller's face buttons go to the game by their label (an Xbox controller's A is the game's A) instead of by their position (the Switch's: the bottom button is B, the right one A). The game's prompts name the button (A to confirm, B to go back), which an Xbox controller's labels match a
 DM_PIN_REPLAY	str	0	profile	?	perf_android.c	pin the replay thread to fast cores: 0 = no, "prime" = the fastest core, "need" = the fastest core only while the replay is slow, other values = the big cores
+DM_POWER_LOG	bool		profile	start	front_android.c	the power log: every 60 s on battery one `[perf] power` line (mean draw in W, fps, mJ per frame, temperatures, time left), sampled with or without the counter; 0 turns it and its sampling off
 DM_PREEMPT	int		debug	?	hle_thread.c	
 DM_PRELOAD	str		debug	?	main.c	Exercise the early-start path on Mac (on iOS it is called from the App's main())
 DM_PRESENT_ASPECT	str		porter	start	gfx_vk_present.c	the picture's aspect, W:H, when a mod makes the game draw a wider scene into its 16:9 frame (porter --aspect); unset: the frame's own. The pause menu's Display Fit and Fill keep it, Stretch fills the window
