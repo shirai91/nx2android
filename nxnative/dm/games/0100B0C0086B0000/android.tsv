@@ -11,6 +11,9 @@
 # 60 fps (frame time p50 16.6 ms, GPU 3.7-4.4 ms), a 30-minute soak in Block Man's stage (same process). Earlier on Qualcomm's driver: Block, Acid and Impact Man's stages,
 # a boss intro, the weapon menu and the Speed / Power Gear; the sound checked with DM_AUDREN_DUMP and devtools/pcm_glitches.py (no repeated blocks, gaps or clicks).
 # The bosses were not fought to the end, and the Wily stages were not reached.
+# On a derived profile of update 1.0.2 (v131072), tested 2026-12-18 on an AYN Thor (Adreno 740, Android 13) with Turnip 26.3.1: the eyes of Mega Man, the enemies and
+# the bosses drew as black ovals. The eye meshes are alpha-tested cutouts (the log shows nvnColorStateSetAlphaTest calls), and the Android backend ignores NVN's
+# alpha test unless DM_VK_ALPHA_TEST=1; with it the eyes draw (title, load menu and Impact Man's stage checked). The registered v65536 build was not re-tested.
 status	playable
 tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.megaman11
@@ -18,3 +21,4 @@ orientation	landscape
 vulkan_driver	turnip
 readme_image	docs/images/mega-man-11.jpg
 readme_tag	v0.5.1
+env	DM_VK_ALPHA_TEST=1
