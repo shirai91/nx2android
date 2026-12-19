@@ -26,6 +26,28 @@ class VkLookupDetection(unittest.TestCase):
         self.assertEqual(graphics(['vkCreateInstance', 'vkGetInstanceProcAddr']), 'vulkan')
         self.assertEqual(graphics(['vkGetInstanceProcAddr']), 'nvn')
 
+    def test_both_apis(self):   # Muv-Luv REMASTERED: a Vulkan renderer beside an NVN device for its movies
+        both = [*pg.VK_DRAWS, 'nvnBootstrapLoader']
+        self.assertEqual(graphics(both, main_spirv=470), 'vulkan')
+        self.assertEqual(graphics(both), 'nvn')
+        self.assertEqual(graphics(both, main_spirv=470, main_nvn=1), 'nvn')
+        self.assertEqual(graphics([*both, 'glslcCompile'], main_spirv=470), 'nvn')
+        self.assertEqual(graphics(both, main_spirv=470, romfs_nvn=1), 'nvn')   # it draws with the NVN programs in its RomFS
+        self.assertEqual(graphics(['vkCreateInstance', 'nvnBootstrapLoader'], main_spirv=1), 'nvn')
+
+    def test_nvn_programs_in_the_romfs(self):
+        import struct, tempfile
+        from pathlib import Path
+        ctl = bytearray(0x800); ctl[:4] = pg.NVN_CTL_MAGIC; struct.pack_into('<I', ctl, 0x704, 0x240)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t); (t / 'data').mkdir()
+            (t / 'data/empty').write_bytes(b''); (t / 'data/a.spv').write_bytes(pg.SPIRV_MAGIC + bytes(0x900))
+            (t / 'data/chance.tex').write_bytes(b'x' * 0x101 + pg.NVN_CTL_MAGIC + bytes(0x900))   # the four bytes alone, off a word boundary
+            (t / 'data/chance2.tex').write_bytes(b'x' * 0x100 + pg.NVN_CTL_MAGIC + b'\xff' * 0x900)   # and with no code length behind them
+            self.assertEqual(pg.nvn_program_files(t), 0)
+            (t / 'data/pack.arc').write_bytes(b'ARC0' + bytes(0xffc) + ctl); self.assertEqual(pg.nvn_program_files(t), 1)
+            (t / 'data/b.bnsh').write_bytes(b'BNSH' + bytes(0x40)); self.assertEqual(pg.nvn_program_files(t), 2)
+
 
 if __name__ == '__main__':
     unittest.main()
