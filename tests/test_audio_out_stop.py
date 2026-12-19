@@ -44,6 +44,9 @@ class AudioOutStopTest(unittest.TestCase):
     def test_unclaimed_releases_count_against_queue_capacity(self):
         self.run_fixture('capacity')
 
+    def test_played_samples_count_frames_the_game_appended(self):
+        self.run_fixture('played')
+
     def test_backend_changes_are_safe_for_the_silent_sink(self):
         binary = self.binary.with_name('audio_out_stop_tsan')
         subprocess.run([*self.compile_command, '-fsanitize=thread', '-g', '-o', str(binary)], check=True, timeout=60)
