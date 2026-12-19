@@ -215,6 +215,15 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// nxnative: queries whether the host has subgroup quad operations in fragment shaders, for shuffles that stay inside their pixel quad.
+        /// </summary>
+        /// <returns>True to write such shuffles as quad broadcasts, false to keep them as subgroup shuffles</returns>
+        bool QueryHostSupportsQuadBroadcast()
+        {
+            return false;
+        }
+
+        /// <summary>
         /// Queries host shader subgroup size.
         /// </summary>
         /// <returns>Host shader subgroup size in invocations</returns>

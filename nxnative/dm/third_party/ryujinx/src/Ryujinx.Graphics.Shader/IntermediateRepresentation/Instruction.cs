@@ -100,6 +100,7 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
         Negate,
         PackDouble2x32,
         PackHalf2x16,
+        QuadBroadcast,
         ReciprocalSquareRoot,
         Return,
         Round,
