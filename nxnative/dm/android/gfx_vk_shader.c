@@ -7,6 +7,8 @@
 #include "nvn_hmap.h"
 #include "zstd.h"
 #include "vk_spv_vertex.h"
+#include "spv_pack96.h"
+#include <stdatomic.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <fcntl.h>
 #include <string.h>
@@ -338,6 +340,23 @@ static VkDescriptorSetLayout shader_layout(const VkDescriptorSetLayoutBinding *b
     }
     return layout;
 }
+// DM_SPV_PACK96=1, DM_SPV_PACK32=1 (start-up, opt-in): pack two 96x1x1 -> 192x1x1 or 32x1x1 -> 64x1x1 compute workgroups without barriers, Workgroup memory, or subgroup ops
+static size_t spv_fit_pack_one(const uint32_t *code, size_t nw, uint64_t key, uint32_t wg_sz, const char *env, _Atomic int *logged, uint32_t **out) {
+    const char *e = getenv(env); int on = e && *e == '1';
+    *out = NULL;
+    if (!on || nw < 5 || !spv_pack_wg_wanted(code, nw, wg_sz)) return 0;
+    size_t cap = nw + SPV_PACK96_EXTRA; uint32_t *o = malloc(cap * 4);
+    size_t k = o ? spv_pack_wg(code, nw, o, cap, wg_sz) : 0;
+    if (!k) { free(o); return 0; }
+    if (atomic_fetch_add(logged, 1) < 12) VKLOG("shader %016llx: packed %ux1x1 -> %ux1x1 compute workgroup (%s=1)", (unsigned long long)key, wg_sz, wg_sz * 2u, env);
+    *out = o; return k;
+}
+static size_t spv_fit_pack96(const uint32_t *code, size_t nw, uint64_t key, uint32_t **out) {
+    static _Atomic int l96, l32;
+    size_t k = spv_fit_pack_one(code, nw, key, 96u, "DM_SPV_PACK96", &l96, out);
+    if (k) return k;
+    return spv_fit_pack_one(code, nw, key, 32u, "DM_SPV_PACK32", &l32, out);
+}
 static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet);
 vkshader_t *vk_shader(uint64_t key, int stage) { return vk_shader_q(key, stage, 0); }
 // A geometry shader's input primitive is fixed when it is translated, and Maxwell's shader header doesn't give it: shader_vk.py translates each geometry shader for
@@ -452,6 +471,7 @@ static vkshader_t *vk_shader_q(uint64_t key, int stage, int quiet) {
           i += n; } }
     if (vk_quirk(VQ_S2F_MASK)) { uint32_t n2 = 0, sites = 0, *w2 = spv_s2f_mask(w, nw, &n2, &sites);
         if (w2) { free(w); w = w2; nw = n2; static int said; if (!said++) VKLOG("shaders: float(select(b, -1, 0)) rewritten as a float select (quirk s2f_mask; shader %016llx: %u)", (unsigned long long)key, sites); } }
+    if (stage == 5) { uint32_t *pw = NULL; size_t pn = spv_fit_pack96(w, (size_t)nw, key, &pw); if (pn) { free(w); w = pw; nw = (uint32_t)pn; } }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;
