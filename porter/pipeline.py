@@ -213,7 +213,21 @@ def stack_headroom(tsv, gb):
     every thread's stack at a random free address in the stack region (nn::os::detail::StackGuardManager::MapAtRandomAddress) and aborts, without a message, when it finds none:
     Dungeon Village 2 (Kairosoft, Unity) makes 8 MB stacks and filled the default 256 MB with its 41st thread, 1.3 s in. The Android host reserves the block with MAP_NORESERVE, so it
     costs no memory. → (old stack, new stack), or None when the profile is left as it is (gb 0 or None too)"""
-    add = (gb or 0) << 30
+    return grow_stack(tsv, (gb or 0) << 30, 'for a game with many threads')
+
+
+UNITY_STACK = 2 << 30
+def unity_stack(tsv, markers):
+    """A provisional profile of a Unity game (markers: profile_guess.facts_of main_markers) gets the 2 GB stack region Horizon gives a 39-bit process. Its thread pool makes workers with 8 and
+    16 MB stacks in bursts, and in 256 MB the SDK finds no gap for one by chance: FINAL FANTASY VI aborted now and then while loading a save, and three
+    older profiles have the region for the same abort. The survey's guess (dm/games/profile_guess.py) keeps 256 MB, for the 5 GB block an iPhone can reserve.
+    → (old stack, new stack), or None when the profile is left as it is"""
+    if not markers & {'Unity', 'Unity IL2CPP'}: return None
+    m = re.search(r'^mem_stack\t(\S+)', tsv.read_text(encoding='utf-8'), re.M)
+    return grow_stack(tsv, max(0, UNITY_STACK - (int(m.group(1), 0) if m else 0x10000000)), 'as Horizon has, for Unity\'s bursts of threads with 8 and 16 MB stacks')
+
+
+def grow_stack(tsv, add, why):   # mem_stack and mem_reserve + add bytes, with a comment that says why
     lines = tsv.read_text(encoding='utf-8').splitlines()
     rows = {l.split('\t', 1)[0]: i for i, l in enumerate(lines) if '\t' in l and not l.startswith('#')}
     if not add or 'mem_reserve' not in rows: return None
@@ -221,7 +235,7 @@ def stack_headroom(tsv, gb):
     lines[rows['mem_reserve']] = f'mem_reserve\t{reserve + add:#x}'
     if 'mem_stack' in rows: lines[rows['mem_stack']] = f'mem_stack\t{stack + add:#x}'
     else: lines.insert(rows['mem_reserve'] + 1, f'mem_stack\t{stack + add:#x}')
-    lines.insert(rows['mem_reserve'], f'# porter: {add >> 30} GB more stack region than the default ({stack:#x}), and the block with it, for a game with many threads')
+    lines.insert(rows['mem_reserve'], f'# porter: {add / 2**30:g} GB more stack region than the default ({stack:#x}), and the block with it, {why}')
     tsv.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return stack, stack + add
 
@@ -449,6 +463,7 @@ class Port:
                 facts = nsp.survey(self.o.folder, self.app, fam, self.o.keys, NXNATIVE, PY, self.env)
                 facts['survey'] = f'<NSP folder>/{tid}_survey/survey.md'
                 nsp.write_profile(d, self.app, facts)
+                if grown := unity_stack(d / 'game.tsv', facts['F'].get('main_markers', set())): say(f'Unity: stack region mem_stack {grown[0]:#x} → {grown[1]:#x}')
             self.provisional = True
             say('[RED] provisional game profile: values guessed from the survey, the game may not start')
         elif not (d / 'game.tsv').is_file() or (g.dir / 'game.tsv').stat().st_mtime > (d / 'game.tsv').stat().st_mtime:   # the iOS profile as it is now

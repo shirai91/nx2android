@@ -359,6 +359,17 @@ class Misc(unittest.TestCase):
         for bad in (-1, pipeline.STACK_HEADROOM_MAX + 1):
             with self.assertRaises(pipeline.BuildError): pipeline.stack_headroom_gb(bad)
 
+    def test_unity_stack_region(self):   # a provisional Unity profile: Horizon's 2 GB stack region, the alias and heap regions unchanged; another engine's, or one that has it already, as it is
+        d = profile_dir([('status', 'experimental')])
+        try:
+            t = d / 'game.tsv'; base = t.read_text(encoding='utf-8')
+            t.write_text(base + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\n', encoding='utf-8'); before = t.read_text(encoding='utf-8')
+            self.assertIsNone(pipeline.unity_stack(t, {'NVN', 'Unreal'})); self.assertIsNone(pipeline.unity_stack(t, set())); self.assertEqual(t.read_text(encoding='utf-8'), before)
+            self.assertEqual(pipeline.unity_stack(t, {'NVN', 'Unity IL2CPP'}), (0x10000000, 0x80000000))
+            g = game.load(d.name); self.assertEqual((g.int('mem_reserve'), g.int('mem_alias'), g.int('mem_stack')), (0x1b0000000, 0x118000000, 0x80000000))
+            done = t.read_text(encoding='utf-8'); self.assertIsNone(pipeline.unity_stack(t, {'Unity'})); self.assertEqual(t.read_text(encoding='utf-8'), done)
+        finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
+
     def test_mt_replay_option(self):   # --mt-replay: off unless given; the port's env rows then end with DM_VK_MT_REPLAY=1 (gfx_vk_dq.c)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--mt-replay']).mt_replay); self.assertFalse(cli._parser().parse_args(['port', 'x']).mt_replay)
