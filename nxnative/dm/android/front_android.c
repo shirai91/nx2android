@@ -163,7 +163,7 @@ int dm_menu_btn_available(void) { return atomic_load(&g_menu_btn) != 0; }
 // docked= over it, and leaves the pause menu's Mode row out
 static int opmode_locked(void) { const char *e = getenv("DM_OPMODE_LOCK"); return e && e[0] == '1'; }
 int dm_menu_mode_available(void) { return !opmode_locked(); }
-// DM_FPS_CHOICE=1 (a profile's env row, for a game whose frame limit hle_fpslock.c writes): the pause menu's Frame rate row sets DM_FPS_TARGET to 30 or 60 while the game
+// DM_FPS_CHOICE=1 (a profile's env row, for a game whose frame limit hle_fpslock.c writes or whose profile has fps_ceiling 30, which 60 lifts: dm_pacing.c): the pause menu's Frame rate row sets DM_FPS_TARGET to 30 or 60 while the game
 // runs, kept in settings.txt (fps_target=) over env.txt's, which is the default
 static int fps_choice(void) { const char *e = getenv("DM_FPS_CHOICE"); return e && e[0] == '1'; }
 int dm_menu_rate_available(void) { return fps_choice(); }
