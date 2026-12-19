@@ -145,6 +145,7 @@ void dm_fps_lock_tick(void) {
                   if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src); return; }
         target = t; state = 0;
     }
+    { const char *s; int t = dm_pacing_target(&s); if (t) { target = t; src = s; } }   // the pause menu's Frame rate changes it while the game runs (DM_FPS_CHOICE)
     if (g_nimp) { imp_tick(base, target); return; }
     for (int r = 0; r < nrow; r++) {
         int k = rows[r]; uint64_t obj = (uint64_t)(uintptr_t)base;

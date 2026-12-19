@@ -549,6 +549,9 @@ int main(int argc, char **argv) {
             assert(saves == 1 && dm_overlay_visible() == 1); controls(1);
             menu_do(OVM_OVERLAY);
             assert(saves == 2 && dm_overlay_visible() == 2); controls(0);
+            setenv("DM_FPS_TARGET", "30", 1); menu_do(OVM_RATE); assert(!dm_overlay_rate60());   // Frame rate: only where the profile offers it
+            setenv("DM_FPS_CHOICE", "1", 1); menu_do(OVM_RATE); assert(dm_overlay_rate60() && !strcmp(getenv("DM_FPS_TARGET"), "60"));
+            menu_do(OVM_RATE); assert(!dm_overlay_rate60()); unsetenv("DM_FPS_CHOICE"); unsetenv("DM_FPS_TARGET");
             menu_do(OVM_DISPLAY); assert(atomic_load(&g_set_display) == OV_FILL); menu_do(OVM_DISPLAY); menu_do(OVM_DISPLAY);   // a press steps Fit, Fill, Stretch and round
             assert(atomic_load(&g_set_display) == OV_FIT);
         }
