@@ -327,8 +327,8 @@ __attribute__((weak)) uint64_t dm_nvn_interval_changes(void) { return 0; }   // 
 __attribute__((weak)) int dm_opmode(void) { return 0; }   // hle_oe.c: 0 handheld, 1 docked (DM_ADAPT_OPMODE_RESET)
 static int fps_pin(void);
 static int fps_cap_step(void) {
-    static int s = -1;
-    if (s < 0) { s = dm_fps_ceiling() == 30 ? 2 : 0; if (s) LOG("[perf] frame rate capped at 30 fps (the profile's fps_ceiling; porter's --fps60 lifts it)"); }
+    static _Atomic int last; int s = dm_fps_ceiling() == 30 ? 2 : 0;   // (the pause menu's Frame rate row changes it while the game runs, DM_FPS_CHOICE)
+    if (atomic_exchange(&last, s) != s) LOG("%s", s ? "[perf] frame rate capped at 30 fps (the profile's fps_ceiling; porter's --fps60 lifts it)" : "[perf] frame rate cap lifted (the pause menu's Frame rate)");
     return s;
 }
 static int64_t g_period_now;   // the period dm_present_period_adapt last returned (the game's, or the adaptive step's when longer), ns
