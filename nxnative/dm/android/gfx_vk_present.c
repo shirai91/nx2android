@@ -222,14 +222,31 @@ static int swap_make(void) {
     if (g_sfmt != g_want) VKRED_ONCE(95, "the surface offers no format %d for the window texture: its picture is %s", g_want, g_want == VK_FORMAT_R8G8B8A8_SRGB ? "darker" : "lighter");
     g_sext = (VkExtent2D){(uint32_t)ANativeWindow_getWidth(w), (uint32_t)ANativeWindow_getHeight(w)};   // the window as it is now; Android's compositor rotates (identity transform)
     if (!g_sext.width || !g_sext.height) g_sext = caps.currentExtent;
-    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
+    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount;
+    { const char *e = getenv("DM_VK_SWAP_IMAGES"); int si_n = e && *e ? atoi(e) : 0; if (si_n > 0) n = (uint32_t)si_n < caps.minImageCount ? caps.minImageCount : (uint32_t)si_n; }
+    if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
+    VkPresentModeKHR pm = VK_PRESENT_MODE_FIFO_KHR;
+    { VkPresentModeKHR pms[16]; uint32_t npm = 16; char avail[96] = "";
+      if (vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &npm, pms) >= 0) {
+          size_t ao = 0;
+          for (uint32_t i = 0; i < npm && ao + 16 < sizeof avail; i++)
+              ao += (size_t)snprintf(avail + ao, sizeof avail - ao, "%s%d", i ? "," : "", (int)pms[i]);
+          const char *e = getenv("DM_VK_PRESENT_MODE");
+          VkPresentModeKHR want_pm = VK_PRESENT_MODE_FIFO_KHR;
+          if (e && !strcmp(e, "mailbox")) want_pm = VK_PRESENT_MODE_MAILBOX_KHR;
+          else if (e && !strcmp(e, "fifo_relaxed")) want_pm = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+          else if (e && !strcmp(e, "immediate")) want_pm = VK_PRESENT_MODE_IMMEDIATE_KHR;
+          for (uint32_t i = 0; i < npm; i++) if (pms[i] == want_pm) { pm = want_pm; break; }
+      }
+      static int pm_said; if (!pm_said++) VKLOG("present mode %d (available: %s; minImageCount %u max %u, chosen %u)", (int)pm, avail, caps.minImageCount, caps.maxImageCount, n);
+    }
     int want = 1; { const char *e = getenv("DM_VK_PRETRANSFORM"); if (e && *e) want = atoi(e) != 0; }
     VkSurfaceTransformFlagBitsKHR turn = (VkSurfaceTransformFlagBitsKHR)(caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR));
     g_pre = want && turn && (caps.supportedTransforms & turn) && V.has_dynrender && rot_setup() ? turn : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     g_next = g_pre == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? g_sext : (VkExtent2D){g_sext.height, g_sext.width};
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, NULL, 0, g_surf, n, g_sfmt, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, g_next, 1,
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, g_pre,
-        (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_PRESENT_MODE_FIFO_KHR, 1, VK_NULL_HANDLE};
+        (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, pm, 1, VK_NULL_HANDLE};
     VkResult r = vkCreateSwapchainKHR(V.dev, &ci, NULL, &g_swap);
     if (r) { VKLOG("[RED] swapchain creation failed: %d", r); swap_destroy(); return 0; }
     g_nsimg = 8; vkGetSwapchainImagesKHR(V.dev, g_swap, &g_nsimg, g_simg);
