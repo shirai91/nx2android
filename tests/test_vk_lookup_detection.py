@@ -26,6 +26,14 @@ class VkLookupDetection(unittest.TestCase):
         self.assertEqual(graphics(['vkCreateInstance', 'vkGetInstanceProcAddr']), 'vulkan')
         self.assertEqual(graphics(['vkGetInstanceProcAddr']), 'nvn')
 
+    def test_both_apis(self):   # Muv-Luv REMASTERED: a Vulkan renderer beside an NVN device for its movies
+        both = [*pg.VK_DRAWS, 'nvnBootstrapLoader']
+        self.assertEqual(graphics(both, main_spirv=470), 'vulkan')
+        self.assertEqual(graphics(both), 'nvn')
+        self.assertEqual(graphics(both, main_spirv=470, main_nvn=1), 'nvn')
+        self.assertEqual(graphics([*both, 'glslcCompile'], main_spirv=470), 'nvn')
+        self.assertEqual(graphics(['vkCreateInstance', 'nvnBootstrapLoader'], main_spirv=1), 'nvn')
+
 
 if __name__ == '__main__':
     unittest.main()
