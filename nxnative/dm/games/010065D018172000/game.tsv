@@ -25,9 +25,11 @@ zip_store	.assets:.bank:.bundle:.dat:.json:.ress:.metallib
 # the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
 # An 8 GB alias region (reserve = alias + 0x28000000), as Rune Factory 3 Special: Unity maps over 3 GB of address regions beside StandardAllocator's, and with the survey's
 # 4.38 GB the 33rd region found no free range at 0.6 s (AllocateAddressRegion 0x1803) and the game crashed at start
-mem_reserve	0x228000000
+mem_reserve	0x298000000
 mem_alias	0x200000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0xCD500000
 # the NPDM declares 16 MB of system resource
 sys_resource	0x1000000

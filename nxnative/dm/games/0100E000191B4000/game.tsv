@@ -23,9 +23,11 @@ zip_store	.acb6baa662e1bffb0821e319ed6ce39b036:.awb0268000d2d47d443e50814f44140a
 
 # ---- Memory ----
 # the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
-mem_reserve	0x228000000
+mem_reserve	0x298000000
 mem_alias	0x200000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0x80000000
 # the NPDM declares 16 MB of system resource
 sys_resource	0x1000000

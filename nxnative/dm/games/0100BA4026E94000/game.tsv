@@ -28,9 +28,11 @@ zip_store	.assets:.bank:.bundle:.dat:.json:.nro:.ress:.metallib
 # + 256 MB stack region). nninitStartup hands pool − used to StandardAllocator as one address region, and Unity reserves its own beside it. With the Switch's pool (0xCD500000)
 # that region was 3.14 GB and Unity's regions filled the rest: AllocateAddressRegion refused at +4.37 GB of the alias region (4.05 GB reserved, 1.13 GB mapped) and the game
 # crashed before its first screen. A 1 GB pool, as Blasphemous 2's: the alias region's high-water mark then stays near +2.5 GB. The sdk build gets the node-area cut (dm/tools/sdk_patches.py)
-mem_reserve	0x140000000
+mem_reserve	0x1b0000000
 mem_alias	0x118000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0x40000000
 sys_resource	0x1000000
 

@@ -13,9 +13,11 @@ shader_versions	v196608
 modules	main subsdk0 sdk
 romfs_marker	Data/data_1.unity3d
 zip_store	.bnk:.dat:.resource:.unity3d:.wmv:.metallib
-mem_reserve	0x100000000
+mem_reserve	0x170000000
 mem_alias	0x10000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0xCD500000
 sys_resource	0x0
 mem_used	0x9d6c000

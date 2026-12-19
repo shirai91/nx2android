@@ -25,9 +25,11 @@ zip_store	.acb:.assets:.awb:.dat:.png:.tldat:.usm:.metallib
 # ---- Memory ----
 # NPDM system resource: 16 MiB. The Xperia 1 V reached +4.26 GiB in the 4.375 GiB alias range during the opening without a refusal.
 # This is the layout used on the tested phones, not a physical RAM requirement or a Mac heap-check result.
-mem_reserve	0x140000000
+mem_reserve	0x1b0000000
 mem_alias	0x118000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0xCD500000
 sys_resource	0x1000000
 

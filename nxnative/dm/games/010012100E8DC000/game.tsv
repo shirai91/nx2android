@@ -23,9 +23,11 @@ zip_store	.dat:.ress:.metallib
 
 # ---- Memory ----
 # main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
-mem_reserve	0x100000000
+mem_reserve	0x170000000
 mem_alias	0x10000000
-mem_stack	0x10000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity's bursts of threads with 8 and 16 MB stacks can fill the 256 MB default, and the SDK then aborts
+# (0100AA001415E000, loading a save). A precaution, not tested on this game; the reserve grows by the same 1.75 GB
+mem_stack	0x80000000
 app_pool	0xCD500000
 # the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
 sys_resource	0x0
