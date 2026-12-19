@@ -88,6 +88,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         public bool IsMainFunction { get; private set; }
         public bool MayHaveReturned { get; set; }
         public bool WasNonUniformAccessDeclared { get; set; }
+        public bool WasQuadDeclared { get; set; }
 
         public CodeGenContext(
             StructuredProgramInfo info,

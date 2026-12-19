@@ -118,6 +118,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Add(Instruction.Negate,                   GenerateNegate);
             Add(Instruction.PackDouble2x32,           GeneratePackDouble2x32);
             Add(Instruction.PackHalf2x16,             GeneratePackHalf2x16);
+            Add(Instruction.QuadBroadcast,            GenerateQuadBroadcast);
             Add(Instruction.ReciprocalSquareRoot,     GenerateReciprocalSquareRoot);
             Add(Instruction.Return,                   GenerateReturn);
             Add(Instruction.Round,                    GenerateRound);
@@ -1075,6 +1076,22 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         private static OperationResult GenerateShiftRightU32(CodeGenContext context, AstOperation operation)
         {
             return GenerateBinaryS32(context, operation, context.Delegates.ShiftRightLogical);
+        }
+
+        private static OperationResult GenerateQuadBroadcast(CodeGenContext context, AstOperation operation)
+        {
+            if (!context.WasQuadDeclared)
+            {
+                context.AddCapability(Capability.GroupNonUniformQuad);
+                context.WasQuadDeclared = true;
+            }
+
+            SpvInstruction value = context.GetFP32(operation.GetSource(0));
+            SpvInstruction index = context.GetU32(operation.GetSource(1));   // a constant (ShufflePass)
+
+            SpvInstruction result = context.GroupNonUniformQuadBroadcast(context.TypeFP32(), context.Constant(context.TypeU32(), (int)Scope.Subgroup), value, index);
+
+            return new OperationResult(AggregateType.FP32, result);
         }
 
         private static OperationResult GenerateShuffle(CodeGenContext context, AstOperation operation)

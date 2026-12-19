@@ -118,4 +118,41 @@ class PerVertexInterface(unittest.TestCase):
         self.assertTrue(any(a[2:] == (11, 3) for a in decorated), 'actual clip stores require the ClipDistance member')
 
 
+    def shuffle_shader(self, lane, mask, quad):
+        # A fragment shader: SHFL.IDX R0 = RZ of lane, then EXIT with R0-R3 as colour target 0.
+        code = bytearray(0x80)
+        struct.pack_into('<I', code, 0, 0x62 | (5 << 10))
+        struct.pack_into('<I', code, 72, 0xf)
+        shfl = int('1110111100010' + '0' * 51, 2) | (255 << 8) | (7 << 16) | (lane << 20) | (1 << 28) | (1 << 29) | (mask << 34) | (7 << 48)
+        struct.pack_into('<2Q', code, 0x58, shfl, 0xe30000000007000f)
+        key = f'shfl-{lane}-{mask:x}-{quad}'
+        binary = self.out / f'{key}.bin'; binary.write_bytes(code)
+        job = dict(key=key, stage='fs', code=str(binary), tex={}, img={}, attr={}, fout={}, debug=False, reduced=True, subgroup=128, quad_broadcast=quad)
+        jobs = self.out / f'{key}.json'; jobs.write_text(json.dumps([job]), encoding='utf-8')
+        subprocess.run(['dotnet', str(self.out / 'xlate/dmsh_xlate.dll'), str(jobs), str(self.out)], check=True, capture_output=True)
+        data = (self.out / f'{key}.spv').read_bytes(); words = struct.unpack(f'<{len(data) // 4}I', data)
+        ops = []; i = 5
+        while i < len(words):
+            n, op = words[i] >> 16, words[i] & 0xffff
+            self.assertGreater(n, 0)
+            ops.append((op, words[i + 1:i + n])); i += n
+        return ops
+
+    def test_shuffle_inside_the_pixel_quad_is_a_quad_broadcast(self):
+        # Vulkan runs helper invocations for quad operations, not for a subgroup shuffle (Tales of Berseria Remastered's shadow map had holes along every triangle edge).
+        for lane in range(4):
+            ops = self.shuffle_shader(lane, 0x1c03, True); constants = {a[1]: a[2] for op, a in ops if op == 43 and len(a) == 3}
+            self.assertEqual([constants[a[4]] for op, a in ops if op == 365], [lane])   # OpGroupNonUniformQuadBroadcast
+            self.assertFalse(any(op == 345 for op, _ in ops))   # OpGroupNonUniformShuffle
+            self.assertEqual(sum((op, a) == (17, (68,)) for op, a in ops), 1)   # OpCapability GroupNonUniformQuad
+
+    def test_other_shuffles_stay_subgroup_shuffles(self):
+        # A lane of the whole warp, a lane past the clamp, and the Apple chain (no quad_broadcast in its jobs).
+        for lane, mask, quad in ((1, 0x1f, True), (3, 0x1c01, True), (1, 0x1c03, False)):
+            with self.subTest(lane=lane, mask=mask, quad=quad):
+                ops = self.shuffle_shader(lane, mask, quad)
+                self.assertTrue(any(op == 345 for op, _ in ops))
+                self.assertFalse(any(op == 365 or (op, a) == (17, (68,)) for op, a in ops))
+
+
 if __name__ == '__main__': unittest.main()
