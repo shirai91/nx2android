@@ -116,9 +116,35 @@ static void played_samples_count_per_channel(void *key) {
     h_au_Stop(key);
 }
 
+static void ahead_covers_a_late_refill(void *key) {
+    aout *a = ao(key);
+    enum { F = 240 };   // 5 ms blocks of stereo, the device's callback takes the same
+    assert(a->ch == 2 && a->ahead_cap == 480 * 4);
+    static int16_t samples[6][F * 2]; int16_t out[F * 2], next = 1; gbuf b[6];
+    for (int i = 0; i < 6; i++) { for (int k = 0; k < F * 2; k++) samples[i][k] = (int16_t)(i * F * 2 + k + 1); b[i] = (gbuf){samples[i], sizeof samples[i], sizeof samples[i]}; }
+    atomic_store(&a->state, STATE_STARTED); a->backend = BK_AU;
+#define PLAY() do { pull_device(a, (uint8_t *)out, sizeof out); for (int k = 0; k < F * 2; k++) assert(out[k] == next++); } while (0)
+    for (int i = 0; i < 3; i++) assert(h_au_Append(key, &b[i]));
+    PLAY();   // one block to the device, two held: all three are the game's again
+    for (int i = 0; i < 3; i++) assert(h_au_Released(key) == &b[i]);
+    PLAY(); PLAY();   // the game is late; without the held blocks the queue was dry here
+    assert(atomic_load(&a->under_n) == 0);
+    for (int i = 3; i < 6; i++) assert(h_au_Append(key, &b[i]));
+    PLAY(); PLAY(); PLAY();
+    assert(atomic_load(&a->under_n) == 0);
+    pull_device(a, (uint8_t *)out, sizeof out);   // nothing left anywhere: silence, counted
+    for (int k = 0; k < F * 2; k++) assert(out[k] == 0);
+    assert(atomic_load(&a->under_n) == 1);
+    assert(h_au_Append(key, &b[0]) && h_au_Append(key, &b[1]));
+    pull_device(a, (uint8_t *)out, sizeof out); assert(a->ahead_n == sizeof out);
+    a->backend = BK_NONE; h_au_Stop(key);
+    assert(a->ahead_n == 0);   // a restart does not begin with the old sound
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     assert(setenv("DM_AUDIO", "0", 1) == 0);
+    if (!strcmp(argv[1], "ahead")) assert(setenv("DM_AUDIO_AHEAD_MS", "10", 1) == 0);
     uint32_t key = 0;
     dispatch_semaphore_t event = dispatch_semaphore_create(0);
     _Alignas(uint32_t) const uint8_t param[8] = {0};
@@ -129,6 +155,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "empty")) stop_wakes_guest(&key, event, 0);
     else if (!strcmp(argv[1], "capacity")) capacity_counts_releases_until_reclaimed(&key);
     else if (!strcmp(argv[1], "played")) played_samples_count_per_channel(&key);
+    else if (!strcmp(argv[1], "ahead")) ahead_covers_a_late_refill(&key);
     else if (!strcmp(argv[1], "backend")) {
         // Let the real silent sink observe backend state during repeated lifecycle changes.
         for (int i = 0; i < 20; i++) {
