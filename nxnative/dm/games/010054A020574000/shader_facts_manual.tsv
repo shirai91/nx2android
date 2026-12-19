@@ -1,0 +1,33 @@
+# Hand-written translation facts, merged over shader_facts.tsv by shader_split.py.
+# Atelier Yumia 1.0.1 (010054A020574000): texture-buffer slots observed in the first boot, opening and battle tutorial on Adreno 830.
+# Shared Gust entries also carry the complete mapping verified in the Ryza DX profiles.
+03ab391dddcf305f	{"tex":{"0":"buffer","29":"buffer","30":"buffer"}}
+09f19e48eb2f141d	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+1c1a94e1ea87d644	{"tex":{"0":"buffer"}}
+1e16c914ea1864a2	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+1ed9d2f881df7305	{"tex":{"0":"buffer"}}
+3466678cad0cd790	{"tex":{"0":"buffer","29":"buffer","30":"buffer","31":"buffer"}}
+515fd43fffba4593	{"tex":{"0":"buffer"}}
+51eb1d8a72c2d7ae	{"tex":{"17":"buffer","18":"buffer"}}
+5d31b6fcd9d6932c	{"tex":{"0":"buffer","29":"buffer"}}
+6e2c98b7dd8460ec	{"tex":{"0":"buffer","1":"buffer","2":"buffer","3":"buffer"}}
+76055f9ad40d8687	{"tex":{"0":"buffer","1":"buffer"}}
+817819db18625123	{"tex":{"0":"buffer","29":"buffer","30":"buffer"}}
+931abafd2f30d13c	{"tex":{"0":"buffer","1":"buffer"}}
+94822c132af350e8	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+97c11170c0051890	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+a4e3927b2c1d58bd	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+ac7434bb8cfea34f	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+aec3d74c360f2068	{"tex":{"0":"buffer","1":"buffer","2":"buffer"}}
+c416ce4aa523d231	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+c7616b9f27eb6ba0	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+d8bb39dd997e498d	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer","25":"buffer"}}
+de38a53097212a3c	{"tex":{"0":"buffer","29":"buffer","30":"buffer","31":"buffer"}}
+e24b56cc97faf7c9	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+ed7785e8c8fc53c9	{"tex":{"0":"buffer"}}
+f2ad23e10ed3833c	{"tex":{"0":"buffer","1":"buffer","29":"buffer","30":"buffer"}}
+fa04235648a07be5	{"tex":{"16":"buffer","17":"buffer","18":"buffer","19":"buffer","20":"buffer","21":"buffer"}}
+fe8ac189228a5e4f	{"tex":{"0":"buffer","29":"buffer"}}
+# d383f5ed4a9f79d9 and b9cddf2137cc9b62 (the keyguide sprite vertex shaders) take no answer: their slots hold a 2D ASTC atlas in the sprite draws and texture
+# buffers (the sprite tables) in others. With no answer the atlas draws read the 2D texture as rows and a buffer bound there reads a dummy (a "[RED] ... reads a
+# dummy" line in the log, no visible effect seen); a "buffer" answer would make the atlas draws read only row 0.
