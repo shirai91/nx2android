@@ -300,6 +300,7 @@ DM_VK_CUBE_WIDEN	bool	0	profile	start	gfx_vk_tex.c	1 = a cube read through fewer
 DM_VK_DBG_DRAW	int		debug	live	gfx_vk_exec.c	bisection aids: skip command kinds; 1 no draw calls, 2 no vertex buffers, 4 no descriptor sets
 DM_VK_DEFER_CLEAR	bool	0	profile	live	gfx_vk_exec.c	opt-in (default 0): on 0-draw deferred clear passes, drop unmodified attachments (loadOp != CLEAR) and forward full-image cleared depth copies as vkCmdClearDepthStencilImage (saves two 1080p attachment load/store round trips per frame on The Great Ace Attorney Chronicles)
 DM_VK_DISPLAY_STORAGE	bool	0	profile	start	gfx_vk_tex.c	1 = a display texture may also be bound as a storage image without the NVN IMAGE flag (gfx_vk_tex.c)
+DM_VK_DIV_GUARD	bool	0	profile	start	gfx_vk_shader.c	1 = guard integer-gated normalized reciprocal blocks against |divisor| <= FLT_MIN so 0*+Inf does not blow out lighting in raymarch shaders (default 0: as translated)
 DM_VK_DQ_SPIN	bool		debug	start	gfx_vk_dq.c	the two-stage replay's threads wait for each other in sched_yield loops, as before they spun briefly and then slept (A/B)
 DM_VK_DRIVER	str		porter	start	gfx_vk_core.c	the Vulkan driver library in the APK (porter --vulkan-driver, e.g. Turnip)
 DM_VK_DYN_UBO	bool		debug	start	gfx_vk_shader.c	no dynamic uniform-buffer offsets (descriptor reuse drops)
