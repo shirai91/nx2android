@@ -1793,9 +1793,7 @@ int mtl_fps_target(void) { return DM_GAME_FPS_TARGET > 0 ? DM_GAME_FPS_TARGET : 
 // its holds are the frame step's (Breath of the Wild's VFR override fixes its step at one vsync, which a 30 fps ceiling would run at half speed)
 extern uint8_t *dm_fps_state;
 int dm_fps_ceiling(void) {
-    static int c = -1;
-    if (c < 0) { c = dm_pacing_ceiling(); if (c != 30 || dm_fps_state) c = 0; }   // dm_pacing.c
-    return c;
+    return !dm_fps_state && dm_pacing_ceiling() == 30 ? 30 : 0;   // dm_pacing.c; asked each time: the pause menu's Frame rate row changes it (DM_FPS_CHOICE)
 }
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
 void mtl_prog_release(prog_t *p) { (void)p; }
