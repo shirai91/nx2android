@@ -531,7 +531,9 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRendering
 // queue was full ran it at 11,000 updates a second on one core, the game's sound about 50 times faster than the output. Waiting keeps the queue full instead: the render thread then
 // only plays queued frames, and the driver's own updates render every frame. A queued frame does not signal the renderer event: the SDK signals it in each render, and a game woken by a
 // queued frame updated with nothing rendered since, which rendered the next catch-up frame, and so on (Big Brain Academy: Brain vs. Brain, one catch-up per update instead of 37 a run)
-HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
+// On the big host stack: a catch-up frame is the SDK's whole command generation and DSP on the game's own sound thread, plus the host's log lines. That thread only expects the update's
+// copying and can have a small stack: Muv-Luv Remastered's (fz::sound::PcmChannel) ran past its stack bottom in the LOG of render_once, SIGSEGV in fprintf after 31 s, only when that line was due
+HLE_FORCE_BIG("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
           Result, h_ars_Update, uint8_t *sys, void *o, size_t on, void *p, size_t pn, const void *in, size_t inn) {
     static Result (*orig)(void *, void *, size_t, void *, size_t, const void *, size_t); if (!orig) orig = gsym("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
     if (g_second > 0 && g_sys_main && sys != g_sys_main) return orig(sys, o, on, p, pn, in, inn);   // the second renderer (DM_AUDREN_SECOND): the render thread renders it every frame
