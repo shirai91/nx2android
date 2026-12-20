@@ -22,9 +22,15 @@ static void bind_program(const p_bind_program *bp) {
     if (S.prog) for (unsigned i = 0; i < 6; i++) {
         uint8_t k[8]; if (!prog_key(S.prog, i, k)) break;
         uint64_t kk = key64(k); int st = kk ? vk_shader_stage(kk) : -1;
-        if (kk && st < 0) {   // the draw or dispatch is skipped. Logged once per shader (the first 16 binds were 4 shaders of Xenoblade Chronicles 3 over and over, which hid others)
-            static uint64_t seen[256]; static int nseen; int known = 0; for (int j = 0; j < nseen; j++) if (seen[j] == kk) { known = 1; break; }
-            if (!known && nseen < 256) { seen[nseen++] = kk; void vk_shader_missing(uint64_t key); vk_shader_missing(kk); shader_dump(S.prog, i, kk); } }
+        if (kk && st < 0) {   // the draw or dispatch is skipped. Logged and captured once per shader (no 256-shader cap per run)
+            static nvn_hmap seen = {.klen = sizeof(uint64_t)};
+            if (!nvn_hm_get(&seen, &kk)) {
+                nvn_hm_put(&seen, &kk, (void *)1);
+                void vk_shader_missing(uint64_t key);
+                vk_shader_missing(kk);
+                shader_dump(S.prog, i, kk);
+            }
+        }
         if (st < 0 || st > 5 || !(mask >> st & 1)) continue;
         S.sh[st] = vk_shader(kk, st);
     }

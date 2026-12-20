@@ -13,10 +13,17 @@
 # despite barriers; fixed in the core (gfx_vk_exec.c prepare_draw, rd_read): blades left black 900-2,300 a frame -> 0, on-screen flicker 4-8 -> 0.0-0.5, 30 fps held.
 # Hundreds of its effect and model shaders are in no game file: the app captures each one a draw misses, and the next port with --install translates them
 # (260 so far, 2026-10-27, from the opening, the first field and its battles); until then such draws are skipped, so the status is wip until the shaders are ported.
+# 60 fps (2026-12-21, AYN Odin 2 Portal, update 2.2.1 v720896, Turnip 26.0.0, --fps60): the profile's own fpslock.tsv (vsync interval 1 and UI speed outside
+# cutscenes, 30 in cutscenes, the render scale held at 1.0) and patches.py's frame-step stubs (dynamic resolution target 1/60 s, the ether-gathering crash fix, the
+# event-player margin). The game's render scale is 0.7 at boot (about 504p docked). Opening battle, same scene: docked at 1.0 = GPU 25 ms, 30 fps; handheld at 1.0
+# (720p) with the pause menu's Super resolution (SGSR 1.0 to 1080p, 50%) = GPU 13-15 ms, frame p50 16.7 ms, 40-60 fps; the drops to 40 are the replay's CPU time
+# (about 11 ms a frame), not the GPU.
 status	wip
-tested	v655360 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+tested	v720896 AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.xc3
 orientation	landscape
 env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+vulkan_driver	turnip
 readme_image	docs/images/xenoblade-chronicles-3.jpg
 readme_tag	v0.1.0

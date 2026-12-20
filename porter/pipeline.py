@@ -1093,6 +1093,16 @@ class Port:
         if self.g.get('fps_target', '0') != '0':
             self.fps_env = ['DM_FPS_TARGET=60']; PROG.end('the game profile\'s own frame-rate cap (fps_target), at 60'); return
         img, bid = fpslocker.nso_image(self.game / 'ExeFS/main')
+        prof_tsv = self.g.table('fpslock.tsv')
+        if prof_tsv.is_file():
+            lines = prof_tsv.read_text(encoding='utf-8').splitlines()
+            pbids = [ln.split('\t', 1)[1].strip() for ln in lines if ln.startswith('build\t')]
+            if pbids and pbids[0] == bid:
+                rows = [ln for ln in lines if ln.strip() and not ln.lstrip().startswith('#') and not ln.startswith('build\t')]
+                self.fps_env = ['DM_FPS_TARGET=60', 'DM_FPS_HOLD=off', f'DM_FPS_LOCKS={datapack.files_folder(self.package)}/fpslock.tsv', 'DM_PRESENT_INTERVAL=display']
+                self.fps_files = {'fpslock.tsv': prof_tsv}
+                say(f'60 fps: game profile fpslock.tsv ({len(rows)} memory write(s)) for main build {bid[:16].upper()}')
+                PROG.end(f'{len(rows)} memory write(s) from game profile fpslock.tsv'); return
         src = fpslocker.url(self.g.id, bid); d = self.aw / 'fpslock'; d.mkdir(exist_ok=True); cache = d / f'{bid[:16].upper()}.yaml'
         PROG.set(step='fetching the FPSLocker-Warehouse config')
         try: text = fpslocker.fetch(self.g.id, bid)
