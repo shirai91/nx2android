@@ -1,0 +1,10 @@
+# Xenoblade Chronicles 3 (2.2.0 / 2.2.1) conditional 60 fps memory writes; read by hle_fpslock.c (DM_FPS_LOCKS)
+# entry <TAB> value type <TAB> main offsets (all but the last name a pointer) <TAB> values at 30 fps <TAB> at 60 fps <TAB> compare (type, offsets, operator, value; - = always)
+build	82d187fe9ef9be921b8e1b1cddf7bd28
+vsync_interval	int32	0x1b42db0	2,2	1,1	int8 0x1ba1a98 == 0
+ui_speed	float	0x1ba1a90,0x80	0.0333333333	0.0166666667	int8 0x1ba1a98 == 0
+cutscene_vsync	int32	0x1b42db0	2,2	2,2	int8 0x1ba1a98 != 0
+cutscene_ui	float	0x1ba1a90,0x80	0.0333333333	0.0333333333	int8 0x1ba1a98 != 0
+# rrs_lock_100: the game's render scale (0.7 at boot = ~504p docked) held at 1.0. Odin 2 Portal, opening battle (2026-12-21): docked 1.0 = GPU 25 ms, 30 fps;
+# handheld 1.0 (720p) + SGSR 1.0 to 1080p = GPU 13.5-15 ms, 40-60 fps
+rrs_lock_100	float	0x1ba3970,0xaa0,0x1c	1.0,1.0,1.0,1.0	1.0,1.0,1.0,1.0	-
