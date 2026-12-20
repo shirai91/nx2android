@@ -18,9 +18,9 @@ class CopyBeforeCheck(unittest.TestCase):
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), ns)
         self.check = ns['check_before_copy']
 
-    def recognize(self, escape, between=(0x91012252,)):   # the block's write to x18
+    def recognize(self, escape, between=(0x91012252,), gap=32):   # the block's write to x18
         at = 0x1000
-        words = [NOP] * 32   # the mov is outside the 16-instruction window the caller passes
+        words = [NOP] * gap   # the mov is outside the 16-instruction window the caller passes
         words += [0x2a1203e0, B(0x1084, escape)]            # mov w0, w18; b escape
         words += list(between) + [B(0x108c, escape)]        # the out-of-line block: writes x18, leaves
         words += [0x7100125f, 0x54ffffa8,                    # cmp w18, #4; b.hi 0x1088
@@ -39,6 +39,10 @@ class CopyBeforeCheck(unittest.TestCase):
         for escape in (0x1088, 0x1090, 0x1098, 0x109c, 0x10a0):   # into itself (a loop), the cmp, the load, and the add or the br: the last two would dispatch on the block's x18
             with self.subTest(escape=hex(escape)):
                 self.assertIsNone(self.recognize(escape))
+
+    def test_a_copy_more_than_64_instructions_back(self):
+        # Mario + Rabbids Kingdom Battle subsdk0+0x7340b8: mov w18, w17 is 71 instructions before the load, three other jump tables on x1 in between
+        self.assertIsNotNone(self.recognize(0x1400, gap=112))   # the check's branch escapes past the br
 
     def test_a_conditional_branch_between_rejects(self):
         self.assertIsNone(self.recognize(0x1200, between=(0x91012252, 0x54000020)))   # b.eq 0x108c
