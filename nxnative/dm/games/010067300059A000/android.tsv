@@ -1,0 +1,37 @@
+# Mario + Rabbids Kingdom Battle 1.9.589692 (v589824): the Android keys beside game.tsv.
+#
+# Tested 2026-12-05 (first playable, keys below) and again after the rewriter changes of this PR, 2026-12-20: Honor Magic Vs3 (FLC-AN00, folded, the outer
+# display, 2376x1060), Adreno 740, Android 16, the device's Vulkan driver. 26-30 fps of the game's 30.
+# From a saved File 1: A at the title, A at Main Story, A at the file, then the left stick moves the party.
+#
+# Porting notes (2026-12-05; rewritten when the rewriter rules moved into this repository):
+# - Memory (game.tsv): the guest block is 13 GB (mem_reserve) with a 12.375 GB alias region (mem_alias); the NPDM declares 16 MB of system resource.
+#   Snowdrop's own 12 GB region (three 4 GB ranges), the SDK's 64 MB node area and the 100 MB C-library heap need the 13 GB; the region ends at +12.09 GB.
+# - Snowdrop's three-pool page allocator (main+0xea2190): its constructor reserves three adjacent 4 GB ranges (large pages, 512 KB pages, 64 KB pages) in one
+#   12 GB region and does not check reservation failure (the first 64 KB page then writes to NULL). dm/tools/snowdrop_pools.py finds the constructor by its
+#   structure, without a build ID; patch_nso.py gives it the profile's `snowdrop_pools` sizes (large, 512 KB pages, 64 KB pages in MB), or leaves the
+#   ranges alone for "original". The compact 3 GB layout (2048 / 512 / 512) crashed in the first battle: a pool that outgrew its range asks the SDK for
+#   4 GB more, placed past the end of the old range where the SDK, which aligns each new region, has not mapped them. With "original" (4 GB each, 12 GB in
+#   all) the 12 GB fit the alias region and the game plays.
+# - SDK 4.4.0 (9de92bad67c4150268943ab4843ace65) cuts in dm/tools/sdk_patches.py: the older VammManager carves a 1 GB node area (limit at sdk+0x93dfc,
+#   occupied length at +0x93e8c) and aligns regions of 1 GB and more to 1 GB (+0x93fe0); cut to a 64 MB node area and 32 MB alignment so the regions fit
+#   the host's alias region.
+# - The stock rewriter could not rewrite subsdk0 (GLSLC): the jump table at subsdk0+0x7340b8 checks w17 and indexes with w18, copied from w17 71
+#   instructions earlier, with two other jump tables on x1 in between (check_before_copy in dm/tools/patch_nso.py now looks back 128 instructions).
+status	wip
+tested	1.9.589692 Honor Magic Vs3 (Adreno 740, Android 16)
+package	org.nx2a.t010067300059a000
+readme_image	docs/images/mario-rabbids-kingdom-battle.jpg
+readme_tag	v0.5.1
+orientation	landscape
+# The eye adaptation writes its 52 R32F exposure values into a storage buffer texture at a pool offset the driver's texel buffer alignment
+# refuses: bound as zeros, the exposure flickered between white and right (gfx_vk_tex.c, DM_VK_X_TBUF_COPY).
+env	DM_VK_X_TBUF_COPY=1
+# The depth of field's small R16F storage image does not fill its big sibling on this driver (Adreno 740): without the fill-up the whole
+# scene is blurred from the empty sibling (gfx_vk_exec_xfb.inc, DM_VK_FILLUP).
+env	DM_VK_FILLUP=f192225f9ed11fdf
+# The environment probes' six face colours: the game downsamples the sky cube into a 32x32 RGBA16F LINEAR texture in CPU-visible
+# memory, averages it on the CPU and hands the result to the probe scatter kernel (157e980caf6ee032) as its constant buffer. Without the
+# copy-back the CPU read the pool's stale bytes (another structure's positions): the shadows were black, the grass over-exposed yellow,
+# and the two command buffers' different stale content alternated every frame (a yellow flicker). gfx_vk_exec_copies.inc t2t_lin_back.
+env	DM_VK_LIN_COPY_BACK=1
