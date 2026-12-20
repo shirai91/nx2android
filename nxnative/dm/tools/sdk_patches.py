@@ -1,6 +1,16 @@
 # The rewriter's patches of Nintendo SDK module builds (sdk), which several games can ship: dm/tools/patch_nso.py applies those of a module's NSO build ID, whatever the game.
 # A patch of a game's own module (main) goes in its profile's patches.py (dm/games/<id>/patches.py). CUTS as described in patch_nso.py ("Registered patches")
 CUTS = {
+  # Mario + Rabbids Kingdom Battle 1.9.589692 (v589824) sdk (SDK 4.4.0): the older VammManager reserves a 1 GB node area (constructor at sdk+0x93dd8, the limit at
+  # +0x93dfc and the occupied length at +0x93e8c) and aligns a region to its size class, 1 GB for 1 GB and more (AllocateAddressRegion at sdk+0x93fc0, +0x93fe0).
+  # Snowdrop's three-pool allocator (main, dm/tools/snowdrop_pools.py) reserves its region right after StandardAllocator's; with the 1 GB node area and the 1 GB
+  # alignment a region cannot be placed in the host's alias region (0x318000000 on the Android build, 12.375 GB): 64 MB node area and 32 MB alignment, as on
+  # Pokémon Legends: Arceus's SDK 11.4.0 build below, let the game boot and reach play
+  '9de92bad67c4150268943ab4843ace65': [
+    (0x93dfc, 'e9030232', '0980a052', 'VammManager constructor: node area limit orr w9,wzr,#0x40000000 → mov w9,#0x4000000 (64 MB)'),
+    (0x93e8c, 'ea030232', '0a80a052', 'VammManager constructor: length of the node area registered as an occupied region orr w10,wzr,#0x40000000 → mov w10,#0x4000000 (64 MB)'),
+    (0x93fe0, 'ea030232', '0a40a052', 'AllocateAddressRegion: alignment of regions of 1 GB and more orr w10,wzr,#0x40000000 → mov w10,#0x2000000 (32 MB, as from 32 MB up)'),
+  ],
   # Fire Emblem Engage 2.0.0 (v327680) sdk: AddressRegionManager node area 0x3fe00000 (about 1 GB) → 0x3e00000 (62 MB).
   # The constructor (sdk+0x346420) carves the node area out of the start of the alias region (a unit heap of 0x30-byte nodes, mapped only as used) before AllocateAddressRegion hands out regions.
   # The hardware alias region is 64 GB, so the 1 GB does not matter there; the host's alias region is only 5.375 GB (iOS caps a single reservation at 6 GB), and after StandardAllocator's 3.14 GB block (1 GB aligned)
