@@ -106,11 +106,22 @@ static int g_ev_layout;   // 1: the handle's second word is the event itself (SD
 // Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
 // on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
 // (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
+// The state byte alone does not tell a live event from memory reused since: Dokyusei: Bangin' Summer (SDK 17) passes an event on its stack and destroys it right after the open. By the
+// first render the byte was leftover data (0, 32, 72, 120 ...), and in about 1 of 4 starts it was 1 or 2: the SDK then signalled that memory (SIGSEGV or an abort within 1 s of the start).
+// So a local event (state 1) must also keep what it had at the open: its state, and the three bytes EventType never changes while it lives (InitializeEvent writes +0x11 initially
+// signalled, +0x12 clear mode, +0x13 initialised; FinalizeEvent clears the last: SDK 17 sdk+0x12f810, +0x12f870), and its wait list's two pointers are never NULL
+static uint8_t g_ev_st0, g_ev_fix0[3];
+static int ev_alive(const uint8_t *ev) {
+    uint8_t st = ev[0x28]; if (st != 1 && st != 2) return 0;
+    if (g_ev_layout != 2) return 1;
+    if (st != g_ev_st0) return 0;
+    return st == 2 || (!memcmp(ev + 0x11, g_ev_fix0, sizeof g_ev_fix0) && ((void *const *)ev)[0] && ((void *const *)ev)[1]);
+}
 static void ev_check(void) {
     if (!g_ev_layout || g_ev_layout == 3 || !g_handle[1]) return;   // layout 3: the host owns the binding, nothing to replace
     void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
     if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
-    uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
+    uint8_t st = ((const uint8_t *)ev)[0x28]; if (ev_alive(ev)) return;
     static uint64_t own[32]; static int made;
     if (!made) { Result (*cse)(void *, int, int) = gsym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"); Result rc = cse ? cse(own, 1, 0) : RES_FAIL; made = 1;
                  LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
@@ -256,7 +267,8 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
           int clear = ((const uint8_t *)ev0)[0x12];   // the local event's clear mode (EventType +0x12), kept
           static void (*destroy)(void *); if (!destroy) destroy = gsym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
           if (destroy) { destroy(ev0); hle_rebind_system_event(ev0, clear); st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = st == 2 ? 3 : 0; } }
-      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
+      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0;
+          if (g_ev_layout == 2) { g_ev_st0 = st; memcpy(g_ev_fix0, (const uint8_t *)ev1 + 0x11, sizeof g_ev_fix0); } }
       LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : g_ev_layout == 3 ? "made inter-process, signalled by its handle" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
