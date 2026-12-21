@@ -22,6 +22,7 @@ typedef struct { UInt32 componentType, componentSubType, componentManufacturer, 
 
 #define kAudioFormatLinearPCM 0x6C70636D            /* 'lpcm' */
 #define kAudioFormatMPEG4AAC 0x61616320             /* 'aac ' */
+#define kAudioFormatMPEG4AAC_HE 0x61616368          /* 'aach' */
 #define kAudioFormatFlagIsFloat (1u << 0)
 #define kAudioFormatFlagIsBigEndian (1u << 1)
 #define kAudioFormatFlagIsSignedInteger (1u << 2)

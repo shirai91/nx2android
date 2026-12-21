@@ -23,11 +23,11 @@ struct dm_audio_converter {
 
 OSStatus AudioConverterNew(const AudioStreamBasicDescription *in, const AudioStreamBasicDescription *out, AudioConverterRef *c) {
     *c = NULL;
-    if (in->mFormatID != kAudioFormatMPEG4AAC || out->mFormatID != kAudioFormatLinearPCM || out->mBitsPerChannel != 16 || (out->mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved)) ||
+    if ((in->mFormatID != kAudioFormatMPEG4AAC && in->mFormatID != kAudioFormatMPEG4AAC_HE) || out->mFormatID != kAudioFormatLinearPCM || out->mBitsPerChannel != 16 || (out->mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved)) ||
         in->mChannelsPerFrame != out->mChannelsPerFrame || !in->mChannelsPerFrame || in->mChannelsPerFrame > 8) return kAudio_UnimplementedError;
     AudioConverterRef a = calloc(1, sizeof *a); if (!a) return -1;
     const char *e = getenv("DM_MOVIE_AAC_MPEG_ORDER"); a->mpeg_order = e && !strcmp(e, "1");
-    a->in = *in; a->out = *out; a->och = (int)in->mChannelsPerFrame; *c = a; return noErr;
+    a->in = *in; if (!a->in.mFramesPerPacket) a->in.mFramesPerPacket = 1024; a->out = *out; a->och = (int)in->mChannelsPerFrame; *c = a; return noErr;
 }
 // one descriptor of an ES descriptor: its tag and its body; the length is in 7-bit groups, a set top bit meaning more follow
 static const uint8_t *descr(const uint8_t *p, const uint8_t *e, int *tag, size_t *n) {
@@ -116,9 +116,9 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef c, AudioConverterComp
     size_t fb = 2u * c->out.mChannelsPerFrame, cap = out->mBuffers[0].mDataByteSize / fb;
     if (want > cap) want = (UInt32)cap;
     OSStatus st = noErr;
-    // packets in while what is decoded or in flight is short of the request (1024 frames per AAC-LC packet), and always the first one offered: hle_movie.c offers one packet per fill
+    // packets in while what is decoded or in flight is short of the request (1024 frames per AAC-LC packet, 2048 with SBR), and always the first one offered: hle_movie.c offers one packet per fill
     // and asks for one packet's frames, so a packet left untaken would be lost
-    for (int first = 1; first || c->npend / fb + (size_t)(c->nin - c->nout) * 1024 < want; first = 0) {
+    for (int first = 1; first || c->npend / fb + (size_t)(c->nin - c->nout) * c->in.mFramesPerPacket < want; first = 0) {
         UInt32 np = 1; AudioBufferList bl = {1, {{c->in.mChannelsPerFrame, 0, NULL}}}; AudioStreamPacketDescription *pd = NULL;
         st = proc(c, &np, &bl, &pd, ref);
         if (st || !np || !bl.mBuffers[0].mData || !bl.mBuffers[0].mDataByteSize) break;
@@ -129,7 +129,7 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef c, AudioConverterComp
         UInt32 len = bl.mBuffers[0].mDataByteSize; if (len > n) len = (UInt32)n;
         if (b) memcpy(b, bl.mBuffers[0].mData, len);
         AMediaCodec_queueInputBuffer(c->mc, (size_t)i, 0, b ? len : 0, (uint64_t)c->pts, 0);
-        c->pts += 1024 * 1000000ll / (int64_t)(c->in.mSampleRate > 0 ? c->in.mSampleRate : 48000); c->nin++;
+        c->pts += c->in.mFramesPerPacket * 1000000ll / (int64_t)(c->in.mSampleRate > 0 ? c->in.mSampleRate : 48000); c->nin++;
     }
     // the decoder's output. c2.android.aac.decoder (Legion Y700) keeps two packets in flight and answers within about 1 ms (measured over the first 60 fills): only more in flight than that
     // is waited for; what comes later goes out with the next fill
