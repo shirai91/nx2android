@@ -2,7 +2,7 @@
 // The stream asks for low latency and the unit's own format (interleaved 16-bit or float PCM at its rate and channel count); AAudio's data callback
 // calls the unit's render callback with one AudioBuffer over AAudio's buffer, so the host's pull code (hle_audio.c pull_device) is unchanged.
 // A stream that disconnects (headphones unplugged, another app taking exclusive audio) stops calling back; the host's watchdog then retries the start,
-// which opens a new stream.
+// which opens a new stream. AudioUnitUninitialize closes the stream too, and the next start opens one (no new AudioUnitInitialize needed).
 #include <AudioToolbox/AudioToolbox.h>
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -30,12 +30,16 @@ struct dm_audio_unit {
     _Atomic int failed;    // the error callback came (disconnected): the next start opens a new stream
     _Atomic int held, in_cb;   // held: stopped, the stream calls back with silence and never into the host (AudioOutputUnitStop); in_cb: data callbacks running
     uint64_t held_frames;  // silence played since the stop: past HOLD_MAX the stream stops itself
+    _Atomic int ended;     // it did: what is left of it is only to be closed
 };
 static struct dm_audio_component g_output;
 static _Atomic int32_t g_output_device;
 void dm_aaudio_set_device(int32_t id) { atomic_store(&g_output_device, id); }
 int32_t dm_aaudio_get_device(void) { return atomic_load(&g_output_device); }
 int dm_aaudio_route_stale(AudioUnit u) { return u && u->requested_device != atomic_load(&g_output_device); }
+
+// The held stream has stopped itself, but is still open: until it is closed Android keeps the output endpoint it played through (hle_audio.c au_watchdog closes it)
+int dm_aaudio_hold_ended(AudioUnit u) { return u && u->st && atomic_load(&u->ended); }
 
 AudioComponent AudioComponentFindNext(AudioComponent after, const AudioComponentDescription *d) {
     return !after && d && d->componentType == kAudioUnitType_Output ? &g_output : NULL;
@@ -67,6 +71,7 @@ static aaudio_data_callback_result_t on_data(AAudioStream *st, void *ud, void *a
     if (atomic_load(&u->held)) {   // stopped: silence, and the host's output (which it may have freed) is not touched
         memset(audio, 0, (size_t)frames * u->fmt.mBytesPerFrame); atomic_fetch_add(&u->sample_time, (uint64_t)frames);
         int end = (u->held_frames += (uint64_t)frames) > (uint64_t)(u->fmt.mSampleRate * HOLD_MAX_S);
+        if (end) atomic_store(&u->ended, 1);
         atomic_fetch_sub(&u->in_cb, 1); (void)st; return end ? AAUDIO_CALLBACK_RESULT_STOP : AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
     AudioBufferList bl = {1, {{u->fmt.mChannelsPerFrame, (UInt32)frames * u->fmt.mBytesPerFrame, audio}}};
@@ -85,7 +90,7 @@ static void on_error(AAudioStream *st, void *ud, aaudio_result_t err) {
 // requestStop only asks: the data callback may still be running after it returns, and the host frees the output it pulls from once the unit is stopped
 // (hle_audio.c au_close; games close and open outputs when the operation mode changes). So ending a stream (uninitialize, dispose, opening a new one) waits
 // until it is stopped, and a stream that does not get there within a second is closed
-static void close_stream(AudioUnit u) { if (u->st) { AAudioStream_close(u->st); u->st = NULL; } }
+static void close_stream(AudioUnit u) { if (u->st) { AAudioStream_close(u->st); u->st = NULL; } atomic_store(&u->ended, 0); }
 static void stop_stream(AudioUnit u) {
     if (!u->st) return;
     aaudio_stream_state_t s = AAUDIO_STREAM_STATE_UNKNOWN;
