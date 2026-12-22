@@ -373,6 +373,7 @@ DM_VK_QUIRK_FEEDBACK_COPY	bool		debug	start	gfx_vk_quirks.c	force the feedback_c
 DM_VK_QUIRK_GS_SPLIT	bool		debug	start	gfx_vk_quirks.c	force the gs_split quirk row (gfx_vk_quirks.c): 1 lets profiles' geometry-shader splits run on a GPU other than Adreno, 0 stops them
 DM_VK_QUIRK_LRZ_TOUCH	bool		debug	start	gfx_vk_quirks.c	force the lrz_touch quirk row (gfx_vk_quirks.c): the default of DM_VK_LRZ_TOUCH (on for Adreno)
 DM_VK_QUIRK_S2F_MASK	bool		debug	start	gfx_vk_quirks.c	force the s2f_mask quirk row (gfx_vk_quirks.c): shaders' int-to-float conversions of a select between -1 and 0 become float selects at load (on for PowerVR)
+DM_VK_QUIRK_UNORM_TRUNC	bool		debug	start	gfx_vk_quirks.c	force the unorm_trunc quirk row (gfx_vk_quirks.c): shaders' trunc of a texel component * 255.0 takes the product moved 0.25 away from zero, their floor of one the product + 0.25, so an 8-bit texel read at half precision keeps its integer (on for PowerVR)
 DM_VK_QUIRK_VB_REBIND	bool		debug	start	gfx_vk_quirks.c	force the vb_rebind quirk row (gfx_vk_quirks.c): every draw binds its vertex buffers again (on for PowerVR)
 DM_VK_QUIRK_ZC_FLUSH	bool		debug	start	gfx_vk_quirks.c	force the zc_flush quirk row (gfx_vk_quirks.c): each submission cleans the CPU cache over the zero-copy pages the CPU wrote (on for Mali)
 DM_VK_QUIRK_ZC_UNCACHED	bool		debug	start	gfx_vk_quirks.c	force the zc_uncached quirk row (gfx_vk_quirks.c): zero-copy hardware buffers allocated for rare CPU access, which the gralloc maps uncached (on for PowerVR)
