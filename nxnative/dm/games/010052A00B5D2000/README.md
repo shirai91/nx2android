@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `010052A00B5D2000` |
-| Tested with nx2android | `v0.6.0` |
+| Tested with nx2android | `v0.5.1` |
 | Tested build and device | v131072 Samsung Galaxy S23 Ultra SM-S918B (Snapdragon 8 Gen 2, Adreno 740, Android 17) |
 | App package | `org.nx2a.t010052a00b5d2000` |
 
