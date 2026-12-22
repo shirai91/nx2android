@@ -1652,6 +1652,51 @@ static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last 
     // of the replay thread, now 9%, and frames went from about 42 to 38 ms
 }
 static vksub_t *cur(void) { if (g_cur < 0) die("[vk] no open submission"); return &g_slot[g_cur]; }
+// The submit thread (DM_VK_SUBMIT_THREAD, quirk submit_thread): the replay hands each finished submission to a FIFO and goes on recording; one thread calls
+// vkQueueSubmit in FIFO order. Timeline semaphores only: the completion thread may then wait on a value whose submission is still in the FIFO.
+// Anything else that uses the queue (present, device-idle waits) must call vk_sq_drain first, or it overtakes work it depends on
+#define SUBQ 64
+typedef struct { VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb; uint64_t sig; } subjob;
+static subjob g_sq[SUBQ]; static uint64_t g_sq_head, g_sq_tail;   // submitted / enqueued, under g_sq_mu
+static pthread_mutex_t g_sq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_sq_cv = PTHREAD_COND_INITIALIZER, g_sq_done = PTHREAD_COND_INITIALIZER;
+static int g_sq_on = -1;
+extern uint64_t g_ns_submit;
+static void queue_submit(const VkSubmitInfo *si, VkFence fe, const char *what) {
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, si, fe); pthread_mutex_unlock(&g_vk_queue_mu);
+    clock_gettime(CLOCK_MONOTONIC, &t1); __atomic_fetch_add(&g_ns_submit, (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec)), __ATOMIC_RELAXED);
+    if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit%s: %d (device lost?)", what, r); }
+}
+static void *sq_main(void *a) {
+    (void)a; pthread_setname_np(pthread_self(), "vk submit");
+    for (;;) {
+        pthread_mutex_lock(&g_sq_mu); while (g_sq_head == g_sq_tail) pthread_cond_wait(&g_sq_cv, &g_sq_mu);
+        subjob j = g_sq[g_sq_head % SUBQ]; pthread_mutex_unlock(&g_sq_mu);
+        VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &j.sig};
+        VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, j.sig ? &ts : NULL, 0, NULL, NULL, j.ncb, j.cbs, j.sig ? 1u : 0u, &g_timeline};
+        queue_submit(&si, VK_NULL_HANDLE, " (submit thread)");
+        pthread_mutex_lock(&g_sq_mu); g_sq_head++; pthread_cond_broadcast(&g_sq_done); pthread_mutex_unlock(&g_sq_mu);
+    }
+    return NULL;
+}
+static int sq_on(void) {   // replay thread
+    if (g_sq_on < 0) {
+        const char *e = getenv("DM_VK_SUBMIT_THREAD"); int on = e && *e ? atoi(e) != 0 : vk_quirk(VQ_SUBMIT_THREAD);
+        pthread_t t; if (on && V.has_timeline && !pthread_create(&t, NULL, sq_main, NULL)) pthread_detach(t); else on = 0;
+        VKLOG("submit thread: %s (DM_VK_SUBMIT_THREAD%s)", on ? "on" : "off", V.has_timeline ? "" : "; needs timeline semaphores");
+        __atomic_store_n(&g_sq_on, on, __ATOMIC_RELEASE);
+    }
+    return g_sq_on;
+}
+static void sq_push(const VkCommandBuffer *cbs, uint32_t n, uint64_t sig) {
+    pthread_mutex_lock(&g_sq_mu); while (g_sq_tail - g_sq_head >= SUBQ) pthread_cond_wait(&g_sq_done, &g_sq_mu);
+    subjob *j = &g_sq[g_sq_tail % SUBQ]; memcpy(j->cbs, cbs, n * sizeof *cbs); j->ncb = n; j->sig = sig;
+    g_sq_tail++; pthread_cond_signal(&g_sq_cv); pthread_mutex_unlock(&g_sq_mu);
+}
+void vk_sq_drain(void) {   // returns once everything handed to the submit thread before the call is in the queue
+    if (__atomic_load_n(&g_sq_on, __ATOMIC_ACQUIRE) <= 0) return;
+    pthread_mutex_lock(&g_sq_mu); uint64_t t = g_sq_tail; while (g_sq_head < t) pthread_cond_wait(&g_sq_done, &g_sq_mu); pthread_mutex_unlock(&g_sq_mu);
+}
 int vk_sub_open(void) { return g_cur >= 0; }
 // A long submission is recorded into several command buffers, submitted together in order: Adreno's driver refuses a command buffer past some size at
 // vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY), which NEO's handheld frames reached at about the 712th draw. The caller has ended the render pass.
@@ -1671,9 +1716,8 @@ static void vk_cmd_split_(void) {
         if (s->up_used) { vk_img_barrier_all(s->up); if (vkEndCommandBuffer(s->up) < 0) s->cb_err = 1; cbs[n++] = s->up; }
         cbs[n++] = s->main;
         if (!s->cb_err) {
-            VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, n, cbs, 0, NULL};
-            pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
-            if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit (part): %d (device lost?)", r); }
+            if (sq_on()) sq_push(cbs, n, 0);
+            else { VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, n, cbs, 0, NULL}; queue_submit(&si, VK_NULL_HANDLE, " (part)"); }
             { static int n; if (n++ < 3) VKLOG("a long submission: part %d sent early", s->nmain_used); }
             s->nmain_sent = s->nmain_used;
             if (s->up_used) {   // the next part records its uploads into a fresh upload buffer
@@ -2843,8 +2887,8 @@ uint64_t mtl_sub_commit(void) {
         if (f > NFRING) mtl_wait(f - NFRING, ~0ull);
         fe = g_fring[f % NFRING]; VKCHK(vkResetFences(V.dev, 1, &fe)); si.pNext = NULL; si.signalSemaphoreCount = 0;
     }
-    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, fe); pthread_mutex_unlock(&g_vk_queue_mu); clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
-    if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
+    if (sq_on()) sq_push(cbs, ncb, f);   // (fe is null: the submit thread runs with timeline semaphores only)
+    else queue_submit(&si, fe, "");
     s->fence = f;
     cpend *c = calloc(1, sizeof *c); c->fence = f; c->frame = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED); c->n = s->npost; c->rslot = g_cur; c->slot = s->no_ts ? -1 : g_cur; s->no_ts = 0;
     c->npass = g_npass[g_cur]; memcpy(c->pmeta, g_pmeta[g_cur], sizeof(pass_meta) * (size_t)c->npass);

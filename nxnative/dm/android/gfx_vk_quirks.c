@@ -51,6 +51,11 @@ static const struct {
     // sun to full, so Link's hair and clothes shaded flat and bright with dark patches where the byte was 68-92 (the Switch presumably reads the byte exactly)
     {VQ_UNORM_TRUNC, "unorm_trunc", "DM_VK_QUIRK_UNORM_TRUNC", powervr,
      "an 8-bit texel reads back at half precision, so trunc(texel * 255) can lose 1: texel * 255 moves 0.25 away from zero before a trunc, up before a floor"},
+    // PowerVR CXTP-48-1536 (Pixel 11 Pro, driver 1.662.3024): the driver kicks each render pass inside vkQueueSubmit (RGXKickTA) and often blocks there for
+    // queue space. The Legend of Zelda: Breath of the Wild's replay thread spent ~10 ms of each 33 ms frame in it; on a thread of its own, the replay went from
+    // 28.5 to 18.3 ms and frames shown late from 24% to 7% (Great Plateau cliff, 1,700 frames)
+    {VQ_SUBMIT_THREAD, "submit_thread", "DM_VK_QUIRK_SUBMIT_THREAD", powervr,
+     "vkQueueSubmit is slow and blocks: submissions go to the queue from a thread of their own, in order"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 
