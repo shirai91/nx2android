@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**181 / 221 ported**
+**182 / 222 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -175,6 +175,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] ROMANCE OF THE THREE KINGDOMS XIV with the Diplomacy and Strategy Expansion Pack (三國志14 with 威力加強版) · `0100CD4012DCA000` · 30 fps, as on the Switch
 - [x] Romancing SaGa 2: Revenge of the Seven · `010045301B86C000` · experimental · 30 fps
 - [x] Rune Factory 3 Special · `0100E000191B4000` · playable · 60 fps, about 51% GPU on the Adreno 740
+- [x] Rune Factory 4 Special · `010051D00E3A4000` · playable · 60 fps, the first 32-bit game
 - [x] Rune Factory 5 · `01002F7013224000` · playable · 30 fps, as on the Switch
 - [x] Sakuna: Of Rice and Ruin · `0100B1400E8FE000` · 60 fps in dungeons and combat, 30 elsewhere (the game's own)
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
