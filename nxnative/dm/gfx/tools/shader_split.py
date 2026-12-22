@@ -62,6 +62,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak, ea
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
 GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
 LOOSE_MONO = tuple(GAME.words('shader_loose_monolith', ''))   # extensions of loose Monolith files that carry HCPS shader archives (Xenoblade Chronicles: Definitive Edition: .wishp .wismt .wismda .wiefb .wimdo); empty: none are scanned
+INLINE = GAME.get('shader_inline', 'off') == 'on'   # main holds control sections each followed at once (control +0x20 bytes on, no alignment) by its code area (raw_shaders; Sakuna: Of Rice and Ruin); off: only the code-built addresses
 OCTANE = GAME.get('shader_octane', 'off') == 'on'   # Octane zips are read (octane_members / octane_shaders; Toy Story 3 Complete Edition); off: such files go the way they always did
 STAGE5 = GAME.get('shader_stage5_compute', 'off')   # stage 5 of an SLCT program with no code-area header is read as compute (Xenoblade Chronicles X: Definitive Edition's sts.ard; Xenoblade Chronicles: Definitive Edition gets the same from shader_loose_monolith): on / off
 if STAGE5 not in ('on', 'off'): sys.exit(f'{GAME.id}: shader_stage5_compute must be on or off: {STAGE5}')
@@ -1136,6 +1137,9 @@ def raw_shaders(d, label, known=()):
         for k in ([code_of[c]] if c in code_of else sorted((k for k in ((c + nctl + 15) & ~15, c - n) if k in built and c in built and near(k) < 0x400), key=near)):
             code = d[k:k + n]; st = glslc_stage(ctl, code) if k >= 0 and CTL_MAGIC not in code else None
             if st and not check(label, st, ctl, code): out.append((f'{label}#RAW@{c:#x}', st, ctl, code)); why = None; break
+        if why and INLINE and c + nctl + n <= len(d):   # the code area right after the control section: it must pass the stage, header and length checks
+            code = d[c + nctl:c + nctl + n]; st = glslc_stage(ctl, code) if CTL_MAGIC not in code else None
+            if st and not check(label, st, ctl, code): out.append((f'{label}#RAW@{c:#x}', st, ctl, code)); why = None
         if why: print(f'[RED] {label} control section @{c:#x}: {why}; left out', flush=True)
     return out
 
@@ -1828,6 +1832,40 @@ def var_pairs(found):
         if '#var' in where: var[where][st] = skey(ctl, code)
     return {(v['vs'], v['ps']) for v in var.values() if 'vs' in v and 'ps' in v}
 
+TGP0 = b'TGP0'
+def tgp0_members(path):
+    """Sakuna TGP0 archive (.arc) → (name, bytes) per .nhshd member; other members are not decoded. Header: 'TGP0', u16 3, u16 2, u32 count (+8), u32 total size (+12), then count × 0x70 bytes
+    {0x60 NUL-padded path, u32 offset, u32 size, u32 flag, u32 0}, then ONE LZ4 block holding every member back to back (offset and size index the decompressed stream)."""
+    import lz4.block
+    with open(path, 'rb') as f:
+        n, total = struct.unpack('<II', f.read(16)[8:16])
+        tab = f.read(n * 0x70)
+        ents = [(tab[i * 0x70:i * 0x70 + 0x60].split(b'\0')[0].decode('utf-8', 'replace'), *struct.unpack_from('<II', tab, i * 0x70 + 0x60)) for i in range(n)]
+        if not any(e[0].lower().endswith('.nhshd') for e in ents): return
+        data = lz4.block.decompress(f.read(), uncompressed_size=total)
+    for nm, off, sz in ents:
+        if nm.lower().endswith('.nhshd'): yield nm, data[off:off + sz]
+
+def nhshd_shaders(d, label):
+    """Sakuna .nhshd: control sections (0x98761234, length u32 at +0x20) each followed by its code area (length u32 at +0x704); a file holds one vertex stage, an optional geometry stage and N pixel variations,
+    so every pixel stage is paired with the file's vertex stage (same '#var' label)."""
+    out = []; c = d.find(CTL_MAGIC)
+    while c >= 0:
+        if c % 4 == 0 and c + 0x708 <= len(d):
+            nctl, ncode = struct.unpack_from('<II', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
+            ctl, code = d[c:c + nctl], d[c + nctl:c + nctl + ncode]
+            st = glslc_stage(ctl, code)
+            if st is None: red(f'{label}@{c:#x}: stage not recognised')
+            elif (why := check(label, st, ctl, code)): red(f'{label}@{c:#x} ({st}): {why}')
+            else: out.append((f'{label}#NHSHD@{c:#x}', st, ctl, code))
+        c = d.find(CTL_MAGIC, c + 4)
+    vs = [o for o in out if o[1] == 'vs']
+    res = []
+    for w, st, ctl, code in out:
+        if st == 'ps' and vs: res += [(f'{w}#var', 'vs') + vs[0][2:], (f'{w}#var', 'ps', ctl, code)]
+        elif st != 'vs': res.append((f'{w}#var', st, ctl, code))
+    return res or out
+
 BND2 = b'bnd2'
 IGA = b'IGA\x1a\x0d\0\0\0'   # an Alchemy IGA archive of version 13 starts with it (seedds nxnative dm/gfx/tools/iga.py MAGIC)
 def iga_members(d, label):
@@ -2306,6 +2344,9 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == b'\0\0\2\0' and path.endswith('.gz') and (z := kt_gz(open(path, 'rb').read(), 0x20000)) is not None:   # Ultra Kaiju Monster Rancher's chunked zlib files (128 KB chunks): taken only when the whole file parses as one; anything else reads raw as before
         kt_shaders(z, '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == TGP0:   # a Sakuna TGP0 archive: the .nhshd shaders in its LZ4 stream; keyed on the magic, not the game
+        for nm, d in tgp0_members(path): found += nhshd_shaders(d, f'/{rel}/{nm}')
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:8] == IGA:   # an Alchemy IGA archive (iga_members): the GLSLC outputs in its members; for every game, as seedds nxnative reads them
         import mmap
