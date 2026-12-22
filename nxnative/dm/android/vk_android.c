@@ -213,11 +213,15 @@ static int loader_ready(void) {
     }
     return state > 0;
 }
-// hle.c resolve_import asks here for a vk* name the game imports, before it makes an unimplemented stub
+// hle.c resolve_import asks here for a vk* name the game imports, before it makes an unimplemented stub. Only in a port the porter marked as a Vulkan game (DM_VK_GUEST=1
+// in env.txt, pipeline.py vk_guest): in any other game every vk* import keeps its unimplemented stub, so an NVN or GL game that probes Vulkan never gets a driver instance
 // Nothing is loaded here: a game that imports a Vulkan name and never calls it (SDL's vkGetInstanceProcAddr in an NVN or GL game) runs as before; the driver
 // is loaded by the game's first vkEnumerateInstance*, vkCreateInstance or vk*ProcAddr call (loader_ready), and the slots point at vk_missing until the instance exists
 void *dm_vk_import(const char *name) {
     if (!name || name[0] != 'v' || name[1] != 'k' || name[2] < 'A' || name[2] > 'Z') return NULL;
+    static int guest = -1;
+    if (guest < 0) { const char *e = getenv("DM_VK_GUEST"); guest = e && e[0] == '1'; }
+    if (!guest) return NULL;
     if (!strcmp(name, "vkCreateInstance")) setenv("DM_VK_GUEST_ACTIVE", "1", 1);   // a game that renders with Vulkan: gfx_vk_shader.c needs no shader bundle for it
     void *w = wrapper_of(name);
     return w ? w : slot_stub(name);
@@ -703,7 +707,8 @@ typedef struct {
 // The screen's buffers: a present copies the game's image into one, and the host shows it. Three, so the game draws the next frame while one is copied and one is shown
 #define NFRAME 3
 struct vframe {
-    AHardwareBuffer *ahb; uint32_t w, h, fam;
+    AHardwareBuffer *ahb; uint32_t w, h, fam;   // w x h: the buffer's size, at least 1920x1080
+    uint32_t cw, ch;                   // the frame in it (the swapchain's size), shown cropped from the top-left corner
     VkImage img; VkDeviceMemory mem;   // the buffer on the game's device
     vkimg_t *vk;                       // the buffer on the host's (gfx_vk_present.c)
     VkCommandBuffer cb; VkFence fence;
@@ -847,10 +852,13 @@ static void frames_drop(void) {
     for (int i = 0; i < 16; i++) if (g_blit_pool[i]) { x_vkDestroyCommandPool(g_dev, g_blit_pool[i], NULL); g_blit_pool[i] = VK_NULL_HANDLE; }
     g_present_q = NULL;
 }
-// A buffer of the swapchain's size, its command buffer from the present queue's family, its fence; 0 when one cannot be made
+// A buffer that holds a frame of the swapchain's size, its command buffer from the present queue's family, its fence; 0 when one cannot be made.
+// The buffer is at least 1920x1080, the docked size, and the frame is cropped from it (as gl_android.c's slots): the swapchain follows the operation mode
+// (1920x1080 docked, 1280x720 handheld), and a buffer made again at each change left its host image behind (gfx_vk_present.c frees none), about 8 MB each
 static int frame_fit(vframe_t *f, uint32_t w, uint32_t h, uint32_t fam) {
     if (fam >= 16) fam = 0;
-    if (f->ahb && (f->w != w || f->h != h)) frame_release(f);
+    if (f->ahb && (w > f->w || h > f->h)) frame_release(f);   // only a frame larger than 1920x1080 that outgrows its buffer makes a new one
+    f->cw = w; f->ch = h;
     if (!f->fence) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (x_vkCreateFence(g_dev, &fi, NULL, &f->fence)) return 0; }
     if (f->cb && f->fam != fam) { x_vkFreeCommandBuffers(g_dev, g_blit_pool[f->fam], 1, &f->cb); f->cb = NULL; }
     if (!f->cb) {
@@ -863,6 +871,8 @@ static int frame_fit(vframe_t *f, uint32_t w, uint32_t h, uint32_t fam) {
         f->fam = fam;
     }
     if (f->ahb) return f->vk != NULL;
+    if (w < 1920) w = 1920;
+    if (h < 1080) h = 1080;
     f->w = w; f->h = h;
     AHardwareBuffer_Desc dd = {w, h, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 0, 0, 0};
     if (AHardwareBuffer_allocate(&dd, &f->ahb)) { f->ahb = NULL; VGRED("AHardwareBuffer_allocate %ux%u failed", w, h); return 0; }
@@ -894,7 +904,7 @@ static void *pw_main(void *arg) {
         pthread_mutex_unlock(&pw_mu);
         uint64_t tk = 0;
         VkResult r = x_vkWaitForFences(g_dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
-        if (r == VK_SUCCESS) { int t = dm_pacing_target(NULL); const int crop[4] = {0, 0, (int)f->w, (int)f->h}; tk = vk_present_vkimg(f->vk, crop, 1.0 / (t ? t : 60)); }
+        if (r == VK_SUCCESS) { int t = dm_pacing_target(NULL); const int crop[4] = {0, 0, (int)f->cw, (int)f->ch}; tk = vk_present_vkimg(f->vk, crop, 1.0 / (t ? t : 60)); }
         else VGRED("waiting for a present's copy failed: %d", r);
         pthread_mutex_lock(&pw_mu);
         f->ticket = tk; pw_done = f->seq; f->busy = 0;

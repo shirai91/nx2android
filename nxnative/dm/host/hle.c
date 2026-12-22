@@ -58,7 +58,8 @@ uint64_t resolve_import(module_t *m, const char *name) {
         void *f = dm_gl_import(name);
         if (f) { if (g_flag.imports) LOG("import %s -> GL driver", name); return (uint64_t)hlecount_wrap("HLE", name, f); }
     }
-    // A Vulkan entry point the game imports by name (Hades imports about 100, its Switch Vulkan loader is not loaded): the device driver's, through vk_android.c
+    // A Vulkan entry point the game imports by name (Hades imports about 100, its Switch Vulkan loader is not loaded): the device driver's, through vk_android.c,
+    // only in a port the porter marked as a Vulkan game (DM_VK_GUEST=1); elsewhere dm_vk_import returns NULL and the name gets an unimplemented stub as before
     if (is_vk_name(name) && dm_vk_import) {
         void *f = dm_vk_import(name);
         if (f) { if (g_flag.imports) LOG("import %s -> Vulkan driver", name); return (uint64_t)hlecount_wrap("HLE", name, f); }
