@@ -131,12 +131,12 @@ class OodleHost:
         import subprocess, tempfile
         self.err = tempfile.TemporaryFile()
         self.p = subprocess.Popen([str(host), str(modules)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=dict(env or os.environ, DM_OODLE_SERVE='1'))
-        self.n = 0
+        self.n, self.ended = 0, False   # ended: the host is gone (a stream its decoder refuses leaves it answering)
     def __call__(self, comp, n):
         try:
             self.p.stdin.write(struct.pack('<QQ', len(comp), n)); self.p.stdin.write(comp); self.p.stdin.flush()
             got = struct.unpack('<Q', self.p.stdout.read(8))[0]
-        except (BrokenPipeError, struct.error): got = None
+        except (BrokenPipeError, struct.error): got = None; self.ended = True
         if got != n:
             self.err.seek(0)
             raise ValueError(f'the game\'s Oodle in the Mac host failed on a {len(comp)} → {n} byte stream; ---- host output ----\n' + self.err.read().decode(errors='replace')[-3000:])
