@@ -1,0 +1,37 @@
+# Urban Jungle (Unity 6000.0.59f2, IL2CPP, FMOD), SDK 20.5.19, update v65536 = 1.0.1. Values from the survey, checked by a run on the AYN Thor.
+
+# ---- Identity ----
+title_id	0100304027592000
+program_id	0100304027592000
+
+# ---- App ----
+name	Urban Jungle
+ipa	UrbanJungle.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.0.1	main=f6fb803209f08e6926d9b3e12e146d09	subsdk0=b1b31ebc17b9417164a4f5fea049367e	sdk=8bfebccd6f5c1392597b364b9ab22a8d
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets12.assets.resS
+zip_store	.assets:.dat:.png:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+mem_reserve	0x1B0000000
+mem_alias	0x118000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity starts threads with 8 and 16 MB stacks in bursts, and nn::os::CreateThread places each at a random address in the region;
+# with the 256 MB default other Unity games found no gap now and then and the SDK aborted (0100AA001415E000 and 0100BD9004AB6000 while loading a save). Set as a precaution: the abort was
+# not seen in this game. The reserve grows by the same 1.75 GB
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Urban Jungle shaders

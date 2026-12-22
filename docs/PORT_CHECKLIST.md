@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**172 / 212 ported**
+**173 / 213 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -210,6 +210,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Unicorn Overlord (Asia) · `010054B01AD92000`
 - [x] Unicorn Overlord · `010069401ADB8000` · boots; saving and a full battle not tested yet
 - [x] Untitled Goose Game · `010082400BCC6000`
+- [x] Urban Jungle · `0100304027592000`
 - [x] Village in the Shade · `0100254027E50000`
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
 - [x] Voxelgram · `0100082010A4E000`
