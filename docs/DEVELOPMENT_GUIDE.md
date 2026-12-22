@@ -67,10 +67,12 @@ Restart the app after changing the device language.
 ```
 python -m porter saves list
 python -m porter saves export "D:\Backups\Celeste"
-python -m porter saves import "D:\Backups\Celeste\20261030-141200"
+python -m porter saves import "D:\Backups\Celeste\Celeste_2026_10_30_14_12_00.zip"
 ```
 
-How the export folders are laid out: [ARCHITECTURE.md](ARCHITECTURE.md#saves).
+How the zips are laid out: [ARCHITECTURE.md](ARCHITECTURE.md#saves). An app ported before saves were zips gets them, and the file picker in its pause menu, from [`porter host`](#host-update).
+
+After a change to `SavePicker.java` run `python devtools/make_save_picker.py` (a JDK and an Android SDK) and commit the `save_picker.dex` it makes: builds embed that file, so a port needs neither.
 
 ### Vulkan driver
 

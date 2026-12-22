@@ -15,6 +15,7 @@
 #include "stick_axis.h"
 #include "pixel_font.h"
 #include "saves_android.h"
+#include "save_picker_android.h"
 #include <math.h>
 #include <time.h>
 #include <android/asset_manager.h>
@@ -262,7 +263,7 @@ __attribute__((weak)) void dm_overlay_redraw(void) {}   // the backend presents 
 // audio goes to the silent sink. With Local Play on, the pause menu does not hold it, so local play with others goes on while one player has the menu open (a held game
 // sends nothing to the other players, and they drop it); to hold it then too, drop the lan_play() test from hold_sync's want ----
 static _Atomic int g_running, g_bg, g_menu;
-static _Atomic int g_save_hold;   // 1: Export save copying, 2: the save picker open (a save is not copied while the game writes it)
+static _Atomic int g_save_hold;   // 1: Export save copying, 2: the save panel open (a save is not copied while the game writes it)
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_ime_on;
 static _Atomic int g_tx_on;   // text entry open (front_text_input): the game is held as by the menu
@@ -863,7 +864,7 @@ static void menu_display(int v) {   // Display: the next present places the pict
     if (atomic_exchange(&g_set_display, v) != v) { atomic_fetch_add(&g_fps_ver, 1); settings_save(); dm_haptics_android_tap(); dm_overlay_redraw(); }   // (the change count draws the panel again)
 }
 static void menu_tab(int t) { int n = ov_menu_tabs(); t = (t % n + n) % n; if (atomic_exchange(&g_menu_tab, t) != t) { atomic_store(&g_menu_scroll, 0); dm_haptics_android_tap(); } dm_overlay_redraw(); }
-static void ed_open(void); static void sp_open(void); static void save_export(void);
+static void ed_open(void); static void sp_open(void); static void sp_delete(void); static void save_export(void);
 static void menu_java(jmethodID method, const char *name) {
     if (!g_act || !g_act->vm || !g_act->clazz || !method) return;
     JNIEnv *e = NULL; int attached = 0;
@@ -929,6 +930,7 @@ static void menu_do(int item) {
     else if (item == OVM_OPACITY) return;   // (the slider is dragged, or stepped with left and right)
     else if (item == OVM_EXPORT) { if (atomic_load(&g_sv_st) == OVX_BUSY) return; save_export(); }
     else if (item == OVM_IMPORT) { dm_haptics_android_tap(); sp_open(); return; }
+    else if (item == OVM_DELETE) { dm_haptics_android_tap(); sp_delete(); return; }
     else if (item == OVM_AUDIO) { menu_java(g_audio_menu_method, "audio output"); }
     else if (item == OVM_EXTERNAL_SIZE) { menu_java(g_external_size_menu_method, "external resolution"); }
     else if (item == OVM_EXIT) {   // two presses: the first arms ("Exit game?"), the second ends the game (menu_exit)
@@ -1026,25 +1028,41 @@ static void menu_key(uint64_t bit) {   // a controller key pressed while the men
     else if (bit == DM_BTN_B || bit == DM_BTN_PLUS) menu_close();
 }
 
-// ---- the save manager (saves_android.c): Export save copies the game's committed save to the files folder's saves/ on a thread of its own (the row shows it
-// copying, then the export's name); Import save opens the picker, in the menu's panel (overlay_layout.h OVS_*): the saves there newest first, a page of
-// OVM_VIEW_ROWS - 2 (left and right, L and R page), Back. A save chosen asks first; the import then waits for the next start (the save is not touched while the
-// game runs) and the app ends, as the panel says. A controller: up and down choose, A does, B goes back; a finger taps a row, or outside the panel to go back ----
+// ---- the save manager (saves_android.c): Export save packs the game's committed save on a thread of its own and opens Android's file picker for the place
+// (save_picker_android.c; the row shows it under way, then the outcome). Import save opens the file picker; the file chosen is shown in the menu's panel
+// (overlay_layout.h OVS_*), which asks before the import. The import then waits for the next start (the save is not touched while the game runs) and the app ends, as
+// the panel says. Closing the picker without a file lists the app's own saves/ instead, when it holds any: the backups made before an import, which Android's
+// picker cannot reach; newest first, a page of OVM_VIEW_ROWS - 2 (left and right, L and R page), Back. A device without a file picker gets that list, and exports
+// into saves/. Delete save asks in the same panel, and the save goes at the next start, after a backup into saves/. A controller: up and down choose, A does, B goes
+// back; a finger taps a row, or outside the panel to go back ----
 #define SP_MAX 64
 #define SP_PER (OVM_VIEW_ROWS - 2)
 static pthread_mutex_t g_sp_mu = PTHREAD_MUTEX_INITIALIZER;   // the picker's list and the export's note
-static struct { int n, page, confirm, closing, ptr, row; dm_save_entry e[SP_MAX], pick; } g_sp = {.ptr = -1};
-static char g_sv_note[96];
+// confirm: g_sp.pick is asked about (picked: it is the file picker's file, kept as saves/DM_SAVES_PICKED; other: the title ID of the other game it is of; del: the
+// question is Delete save's); bad: why the file chosen is no save
+static struct { int n, page, confirm, closing, ptr, row, picked, del; dm_save_entry e[SP_MAX], pick; char other[17], bad[160]; } g_sp = {.ptr = -1};
+static _Atomic int g_picking;   // the file picker is open, or its file is being copied
+static char g_sv_note[96], g_sv_tmp[640];
 int dm_save_note(char *out, int cap) { pthread_mutex_lock(&g_sp_mu); snprintf(out, (size_t)cap, "%s", g_sv_note); pthread_mutex_unlock(&g_sp_mu); return atomic_load(&g_sv_st); }
+static void save_hold(int what, int on) { if (on) atomic_fetch_or(&g_save_hold, what); else atomic_fetch_and(&g_save_hold, ~what); hold_sync(); }
+static void export_done(int st, const char *note) {
+    pthread_mutex_lock(&g_sp_mu); snprintf(g_sv_note, sizeof g_sv_note, "%s", note); pthread_mutex_unlock(&g_sp_mu);
+    atomic_store(&g_sv_st, st); atomic_fetch_add(&g_sv_n, 1); dm_overlay_redraw();
+}
+static void export_here(void) {   // no file picker: into the app's own saves/
+    char name[128], err[600]; save_hold(1, 1); int r = dm_saves_export("", name, sizeof name, err, sizeof err); save_hold(1, 0); export_done(r ? OVX_FAILED : OVX_DONE, r ? err : dm_saves_short(name));
+}
 static void *export_run(void *a) {
-    (void)a; char name[64], err[600]; int r = dm_saves_export("", name, sizeof name, err, sizeof err);
-    pthread_mutex_lock(&g_sp_mu); snprintf(g_sv_note, sizeof g_sv_note, "%s", r ? err : name); pthread_mutex_unlock(&g_sp_mu);
-    atomic_store(&g_sv_st, !r ? OVX_DONE : r == -ENOENT ? OVX_NOSAVE : OVX_FAILED); atomic_fetch_add(&g_sv_n, 1); atomic_fetch_and(&g_save_hold, ~1); hold_sync(); dm_overlay_redraw();
+    (void)a; char name[128], err[600]; snprintf(g_sv_tmp, sizeof g_sv_tmp, "%s/.export.zip", dm_saves_dir());
+    int r = dm_saves_export_to(g_sv_tmp, err, sizeof err); save_hold(1, 0);   // (the copy is made: the picker works on it)
+    if (r) { export_done(r == -ENOENT ? OVX_NOSAVE : OVX_FAILED, err); return NULL; }
+    dm_saves_new_name("", name, sizeof name);
+    if (dm_save_pick(g_act, DM_PICK_EXPORT, g_sv_tmp, name)) { unlink(g_sv_tmp); export_here(); }   // else dm_save_picked goes on
     return NULL;
 }
 static void save_export(void) {
-    pthread_t t; atomic_store(&g_sv_st, OVX_BUSY); atomic_fetch_or(&g_save_hold, 1); hold_sync(); dm_overlay_redraw();
-    if (pthread_create(&t, NULL, export_run, NULL)) { atomic_store(&g_sv_st, OVX_FAILED); atomic_fetch_and(&g_save_hold, ~1); hold_sync(); LOG("[RED] [saves] cannot start the export"); } else pthread_detach(t);
+    pthread_t t; atomic_store(&g_sv_st, OVX_BUSY); save_hold(1, 1); dm_overlay_redraw();
+    if (pthread_create(&t, NULL, export_run, NULL)) { atomic_store(&g_sv_st, OVX_FAILED); save_hold(1, 0); LOG("[RED] [saves] cannot start the export"); } else pthread_detach(t);
 }
 static void sp_changed(void) { atomic_fetch_add(&g_sp_ver, 1); dm_overlay_redraw(); }
 static int sp_on_page(void) { int k = g_sp.n - g_sp.page * SP_PER; return k < 0 ? 0 : k > SP_PER ? SP_PER : k; }   // the caller holds g_sp_mu
@@ -1053,22 +1071,63 @@ static int sp_selectable(int row) {   // the rows a controller and a finger can 
     int ok = g_sp.closing ? 0 : g_sp.confirm ? row == OVM_VIEW_ROWS - 2 || row == OVM_VIEW_ROWS - 1 : (row >= 1 && row <= sp_on_page()) || row == OVM_VIEW_ROWS - 1;
     pthread_mutex_unlock(&g_sp_mu); return ok;
 }
-static void sp_open(void) {
+static void sp_list(void) {   // the panel with the app's own saves/
     pthread_mutex_lock(&g_sp_mu);
-    int n = g_sp.n = dm_saves_list(g_sp.e, SP_MAX); g_sp.page = g_sp.confirm = g_sp.closing = 0; g_sp.ptr = -1;
+    int n = g_sp.n = dm_saves_list(g_sp.e, SP_MAX); g_sp.page = g_sp.confirm = g_sp.closing = g_sp.picked = g_sp.del = 0; g_sp.other[0] = g_sp.bad[0] = 0; g_sp.ptr = -1;
     pthread_mutex_unlock(&g_sp_mu);
-    atomic_store(&g_sp_hi, n ? 1 : OVM_VIEW_ROWS - 1); atomic_store(&g_sp_on, 1); atomic_fetch_or(&g_save_hold, 2); hold_sync(); sp_changed();
-    LOG("[saves] picker opened: %d saves in %s", n, dm_saves_dir());
+    atomic_store(&g_sp_hi, n ? 1 : OVM_VIEW_ROWS - 1); atomic_store(&g_sp_on, 1); save_hold(2, 1); sp_changed();
+    LOG("[saves] list opened: %d saves in %s", n, dm_saves_dir());
 }
-static void sp_back(void) {   // the confirmation → the list → the menu (nothing once the import is under way)
-    pthread_mutex_lock(&g_sp_mu); int closing = g_sp.closing, confirm = g_sp.confirm; if (!closing) g_sp.confirm = 0; g_sp.ptr = -1; pthread_mutex_unlock(&g_sp_mu);
+static void sp_open(void) {   // Import save
+    if (atomic_exchange(&g_picking, 1)) return;
+    unlink(dm_saves_picked());
+    if (dm_save_pick(g_act, DM_PICK_IMPORT, dm_saves_picked(), "")) { atomic_store(&g_picking, 0); sp_list(); }   // else dm_save_picked goes on
+}
+static void sp_delete(void) {   // Delete save
+    if (atomic_load(&g_picking)) return;
+    int have = dm_saves_exist();
+    pthread_mutex_lock(&g_sp_mu);
+    g_sp.n = g_sp.page = g_sp.closing = g_sp.picked = 0; g_sp.other[0] = 0; g_sp.ptr = -1; g_sp.del = 1; g_sp.confirm = have; memset(&g_sp.pick, 0, sizeof g_sp.pick);
+    snprintf(g_sp.bad, sizeof g_sp.bad, "%s", have ? "" : TR("the game has not saved yet", "游戏尚未存档"));
+    pthread_mutex_unlock(&g_sp_mu);
+    atomic_store(&g_sp_hi, OVM_VIEW_ROWS - 1); atomic_store(&g_sp_on, 1); save_hold(2, 1); sp_changed();   // (Cancel is the row chosen first)
+}
+static void import_picked(int status, const char *text) {
+    if (!atomic_load(&g_menu)) { unlink(dm_saves_picked()); return; }   // (the menu was closed before a slow copy ended)
+    if (status == DM_PICK_NONE) { sp_list(); return; }
+    if (status == DM_PICK_CANCELLED) { static dm_save_entry e; if (dm_saves_list(&e, 1)) sp_list(); return; }
+    dm_save_entry s = {0}; char other[17] = "", err[300] = "";
+    if (status == DM_PICK_NOT_ZIP) snprintf(err, sizeof err, "%s", TR("it is not a .zip", "不是 .zip 文件"));
+    else if (status != DM_PICK_DONE) snprintf(err, sizeof err, "%s", TR("the file could not be read", "无法读取该文件"));
+    else dm_saves_check_all(dm_saves_picked(), &s, other, err, sizeof err);
+    const char *shown = status == DM_PICK_FAILED ? "" : text; size_t n = strlen(shown), a = n, b = n;   // more than some 40 letters in a row halve their size: a long name loses its middle, its end holds the time
+    if (n > 38) { a = 11; b = n - 24; while (a && (shown[a] & 0xc0) == 0x80) a--; while (b < n && (shown[b] & 0xc0) == 0x80) b++; }
+    snprintf(s.name, sizeof s.name, "%.*s%s%s", (int)a, shown, b > a ? "..." : "", shown + b);
+    if (err[0]) { LOG("[RED] [saves] %s cannot be imported: %s%s%s", text, err, status == DM_PICK_FAILED ? ": " : "", status == DM_PICK_FAILED ? text : ""); unlink(dm_saves_picked()); }
+    pthread_mutex_lock(&g_sp_mu);
+    g_sp.n = g_sp.page = g_sp.closing = g_sp.del = 0; g_sp.ptr = -1; g_sp.pick = s; g_sp.picked = g_sp.confirm = !err[0];
+    snprintf(g_sp.other, sizeof g_sp.other, "%s", other); snprintf(g_sp.bad, sizeof g_sp.bad, "%s", err);
+    pthread_mutex_unlock(&g_sp_mu);
+    atomic_store(&g_sp_hi, err[0] || other[0] ? OVM_VIEW_ROWS - 1 : OVM_VIEW_ROWS - 2);   // (another game's save: Cancel is the row chosen first)
+    atomic_store(&g_sp_on, 1); save_hold(2, 1); sp_changed();
+}
+void dm_save_picked(int what, int status, const char *text) {   // (save_picker_android.c: the app's main thread, or the copy's)
+    LOG("[saves] file picker: %s %s%s%s", what == DM_PICK_EXPORT ? "export" : "import", (const char *[]){"done", "cancelled", "failed", "not available", "not a zip"}[status < 0 || status > 4 ? 2 : status], text[0] ? ": " : "", text);
+    if (what == DM_PICK_IMPORT) { import_picked(status, text); atomic_store(&g_picking, 0); return; }
+    unlink(g_sv_tmp);
+    if (status == DM_PICK_NONE) export_here();
+    else if (status == DM_PICK_CANCELLED) export_done(OVX_IDLE, "");
+    else { if (status) LOG("[RED] [saves] the export was not written: %s", text); export_done(status ? OVX_FAILED : OVX_DONE, status ? text : TR("Exported", "已导出")); }
+}
+static void sp_back(void) {   // the confirmation → the list, or the menu when the file came from the picker → the menu (nothing once the import is under way)
+    pthread_mutex_lock(&g_sp_mu); int closing = g_sp.closing, confirm = g_sp.confirm && !g_sp.picked && !g_sp.del, picked = g_sp.picked; if (!closing) g_sp.confirm = g_sp.picked = 0; g_sp.ptr = -1; pthread_mutex_unlock(&g_sp_mu);
     if (closing) return;
-    dm_haptics_android_tap();
+    dm_haptics_android_tap(); if (picked) unlink(dm_saves_picked());
     if (confirm) { atomic_store(&g_sp_hi, 1); sp_changed(); return; }
-    atomic_store(&g_sp_on, 0); atomic_fetch_and(&g_save_hold, ~2); hold_sync(); atomic_store(&g_menu_hi, -1); dm_overlay_redraw();
+    atomic_store(&g_sp_on, 0); save_hold(2, 0); dm_overlay_redraw();   // (a controller finds the row it left)
 }
-static void *sp_end(void *a) {   // the panel's note shows for a moment, then the app ends; the next start imports the save (saves_android.c dm_saves_start)
-    (void)a; sleep(3); LOG("[saves] the app ends for the import"); _exit(0);
+static void *sp_end(void *a) {   // the panel's note shows for a moment, then the app ends; the next start imports or deletes the save (saves_android.c dm_saves_start)
+    (void)a; sleep(3); LOG("[saves] the app ends for the save manager's request"); _exit(0);
 }
 static void sp_do(int row) {
     if (!sp_selectable(row)) return;
@@ -1076,9 +1135,9 @@ static void sp_do(int row) {
     if (row == OVM_VIEW_ROWS - 1) { sp_back(); return; }
     pthread_mutex_lock(&g_sp_mu);
     if (!g_sp.confirm) { g_sp.pick = g_sp.e[g_sp.page * SP_PER + row - 1]; g_sp.confirm = 1; pthread_mutex_unlock(&g_sp_mu); atomic_store(&g_sp_hi, OVM_VIEW_ROWS - 2); sp_changed(); return; }
-    char name[64]; snprintf(name, sizeof name, "%s", g_sp.pick.name);
+    char name[128]; int del = g_sp.del; snprintf(name, sizeof name, "%s", g_sp.picked ? DM_SAVES_PICKED : g_sp.pick.name);
     pthread_mutex_unlock(&g_sp_mu);
-    if (dm_saves_request_import(name)) return;
+    if (del ? dm_saves_request_delete() : dm_saves_request_import(name)) return;
     pthread_mutex_lock(&g_sp_mu); g_sp.closing = 1; pthread_mutex_unlock(&g_sp_mu);
     atomic_store(&g_sp_hi, -1); sp_changed();
     pthread_t t; if (pthread_create(&t, NULL, sp_end, NULL)) sp_end(NULL); else pthread_detach(t);
@@ -1123,29 +1182,45 @@ static void sp_size(char *out, int cap, const dm_save_entry *s) {
         else snprintf(out, (size_t)cap, "%ld file%s, %lld KB", s->files, s->files == 1 ? "" : "s", (s->bytes + 1023) / 1024);
     }
 }
+static const char *sp_name(const dm_save_entry *s) { return g_sp.picked ? s->name : dm_saves_short(s->name); }
 #define SP_ROW(i, st, ...) do { rows[i].style = st; snprintf(rows[i].left, sizeof rows[i].left, __VA_ARGS__); } while (0)
 int dm_save_rows(ov_srow rows[OVM_VIEW_ROWS]) {   // (gfx_vk_present.c ov_save_panel)
     if (!atomic_load(&g_sp_on)) return 0;
     memset(rows, 0, sizeof(ov_srow) * OVM_VIEW_ROWS);
     pthread_mutex_lock(&g_sp_mu);
-    if (g_sp.closing) {
-        SP_ROW(0, OVS_TITLE, "%s", TR("Importing the save", "正在导入存档")); SP_ROW(1, OVS_ITEM, "%s", g_sp.pick.name); sp_size(rows[1].right, sizeof rows[1].right, &g_sp.pick);
+    if (g_sp.closing && g_sp.del) {
+        SP_ROW(0, OVS_TITLE, "%s", TR("Deleting the save", "正在删除存档"));
+        SP_ROW(2, OVS_NOTE, "%s", TR("The game closes now. Open it again:", "游戏即将关闭，请重新打开："));
+        SP_ROW(3, OVS_NOTE, "%s", TR("it starts from the beginning.", "将从头开始。"));
+    } else if (g_sp.confirm && g_sp.del) {
+        SP_ROW(0, OVS_TITLE, "%s", TR("Delete this game's save?", "确定删除本游戏的存档？"));
+        SP_ROW(1, OVS_ITEM, "%s", TR("The game starts from the beginning.", "所有进度都会删除，游戏将从头开始。"));
+        SP_ROW(2, OVS_NOTE, "%s", TR("The app keeps a backup of it.", "应用内会保留一份备份，直到卸载为止。"));
+        SP_ROW(3, OVS_NOTE, "%s", TR("The game closes: open it again.", "游戏随后关闭，请重新打开。"));
+        SP_ROW(OVM_VIEW_ROWS - 2, OVS_BUTTON, "%s", TR("Delete and close", "删除并关闭")); SP_ROW(OVM_VIEW_ROWS - 1, OVS_BACK, "%s", TR("Cancel", "取消"));
+    } else if (g_sp.closing) {
+        SP_ROW(0, OVS_TITLE, "%s", TR("Importing the save", "正在导入存档")); SP_ROW(1, OVS_ITEM, "%s", sp_name(&g_sp.pick));
         SP_ROW(2, OVS_NOTE, "%s", TR("The game closes now. Open it again:", "游戏即将关闭，请重新打开："));
         SP_ROW(3, OVS_NOTE, "%s", TR("the save is imported as it starts.", "启动时将自动导入该存档。"));
     } else if (g_sp.confirm) {
-        SP_ROW(0, OVS_TITLE, "%s", TR("Import this save?", "确定导入此存档？")); SP_ROW(1, OVS_ITEM, "%s", g_sp.pick.name); sp_size(rows[1].right, sizeof rows[1].right, &g_sp.pick);
-        SP_ROW(2, OVS_NOTE, "%s", TR("Your current save is exported first,", "会先导出当前存档，"));
-        SP_ROW(3, OVS_NOTE, "%s", TR("then the game closes: open it again.", "随后关闭游戏，请重新打开。"));
+        SP_ROW(0, OVS_TITLE, "%s", TR("Import this save?", "确定导入此存档？")); SP_ROW(1, OVS_ITEM, "%s", sp_name(&g_sp.pick));   // the name has the row to itself: beside the size it would be tiny
+        rows[2].style = OVS_NOTE; sp_size(rows[2].left, sizeof rows[2].left, &g_sp.pick);
+        SP_ROW(3, OVS_NOTE, "%s", TR("Your current save is backed up first,", "会先备份当前存档，"));
+        SP_ROW(4, OVS_NOTE, "%s", TR("then the game closes: open it again.", "随后关闭游戏，请重新打开。"));
+        if (g_sp.other[0]) SP_ROW(2, OVS_ITEM, TR("Another game's save (%s)", "注意：这是其他游戏的存档（%s）"), g_sp.other);
         SP_ROW(OVM_VIEW_ROWS - 2, OVS_BUTTON, "%s", TR("Import and close", "导入并关闭")); SP_ROW(OVM_VIEW_ROWS - 1, OVS_BACK, "%s", TR("Cancel", "取消"));
+    } else if (g_sp.bad[0]) {
+        SP_ROW(0, OVS_TITLE, "%s", g_sp.del ? TR("There is no save to delete", "没有可删除的存档") : TR("This file cannot be imported", "无法导入此文件")); SP_ROW(1, OVS_ITEM, "%s", g_sp.pick.name); SP_ROW(2, OVS_NOTE, "%s", g_sp.bad);
+        SP_ROW(OVM_VIEW_ROWS - 1, OVS_BACK, "%s", TR("Back", "返回"));
     } else {
         int pages = (g_sp.n + SP_PER - 1) / SP_PER, k = sp_on_page();
-        SP_ROW(0, OVS_TITLE, "%s", TR("Import a save", "导入存档"));
+        SP_ROW(0, OVS_TITLE, "%s", TR("Backups in the app", "应用内的备份"));
         if (pages > 1) { if (dm_ui_zh()) snprintf(rows[0].right, sizeof rows[0].right, "第 %d / %d 页", g_sp.page + 1, pages); else snprintf(rows[0].right, sizeof rows[0].right, "page %d of %d", g_sp.page + 1, pages); }
-        for (int j = 0; j < k; j++) { const dm_save_entry *s = &g_sp.e[g_sp.page * SP_PER + j]; SP_ROW(1 + j, OVS_ITEM, "%s", s->name); sp_size(rows[1 + j].right, sizeof rows[1 + j].right, s); }
+        for (int j = 0; j < k; j++) { const dm_save_entry *s = &g_sp.e[g_sp.page * SP_PER + j]; SP_ROW(1 + j, OVS_ITEM, "%s", dm_saves_short(s->name)); sp_size(rows[1 + j].right, sizeof rows[1 + j].right, s); }
         if (!g_sp.n) {
             const char *d = strstr(dm_saves_dir(), "Android/data/");
-            SP_ROW(1, OVS_NOTE, "%s", TR("No saves yet. Export one, or put a save folder", "暂无存档。请先导出，或将存档文件夹"));
-            SP_ROW(2, OVS_NOTE, "%s", TR("(a console's, as its save tools copy it) in", "放入以下目录："));
+            SP_ROW(1, OVS_NOTE, "%s", TR("None yet. Put a save (a .zip or a folder,", "暂无存档。请将存档（.zip 或文件夹，"));
+            SP_ROW(2, OVS_NOTE, "%s", TR("as a console's save tools copy it) in", "即主机存档工具导出的格式）放入："));
             SP_ROW(3, OVS_NOTE, "%s", d ? d : dm_saves_dir());
         }
         SP_ROW(OVM_VIEW_ROWS - 1, OVS_BACK, "%s", TR("Back", "返回"));
@@ -1907,6 +1982,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     unsetenv("DM_CTL");   // a release build takes no remote key presses (the control file is a development tool)
 #endif
     // the save manager's requests (saves_android.c), before the host mounts the save: an import chosen in the menu or pushed by porter, an export porter asks for
+    { char label[200]; dm_app_label(act, label, sizeof label); dm_saves_game_name(label); }
     if (dm_saves_start(g_root)) { LOG("[saves] the request asked the app to end: the game is not started"); g_quit = 1; return; }
     if (!romfs_readable(act, sdk)) { g_quit = 1; return; }   // after the save manager's requests, which need no RomFS
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));

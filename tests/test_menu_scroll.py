@@ -159,7 +159,7 @@ int main(void) {
         float W=screens[n][0], H=screens[n][1], p[4], r[4]; ov_menu_rect(W,H,p);
         assert(p[0]>=0 && p[1]>=0 && p[2]<=W && p[3]<=H);
         atomic_store(&g_menu_tab,1); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
-        assert(ov_menu_body_count(1)==7 && ov_menu_scroll_limit(1)==2);   // Game: Display after Sharpness makes seven without External resolution
+        assert(ov_menu_body_count(1)==8 && ov_menu_scroll_limit(1)==3);   // Game: Display after Sharpness and Delete save make eight without External resolution
         menu_btn_available=1;
         assert(ov_menu_body_count(0)==8 && ov_menu_scroll_limit(0)==3);   // Gamepad: Touch input + Menu button + Stick area make eight without the audio action
         menu_btn_available=0;
@@ -202,12 +202,12 @@ int main(void) {
         atomic_store(&g_menu_scroll,0);actions=0;
         ov_menu_rowrect(p,5,r);x=r[0]+r[2]*.2f;y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
-        touch(AMOTION_EVENT_ACTION_MOVE,x,y-3.3f*rh,W,H);
-        touch(AMOTION_EVENT_ACTION_UP,x,y-3.3f*rh,W,H);
-        assert(atomic_load(&g_menu_scroll)==2*OVM_SCROLL_UNITS && actions==0); // no accidental export on swipe
+        touch(AMOTION_EVENT_ACTION_MOVE,x,y-4.3f*rh,W,H);
+        touch(AMOTION_EVENT_ACTION_UP,x,y-4.3f*rh,W,H);
+        assert(atomic_load(&g_menu_scroll)==3*OVM_SCROLL_UNITS && actions==0); // no accidental export on swipe
         ov_menu_rowrect(p,5,r); x=r[0]+r[2]*.2f; y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H); touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
-        assert(last_action==OVM_IMPORT && actions==1);
+        assert(last_action==OVM_DELETE && actions==1);
         ov_menu_rowrect(p,4,r); x=r[0]+r[2]*.2f; y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
         touch(AMOTION_EVENT_ACTION_MOVE,x,y+20*rh,W,H);
@@ -220,8 +220,8 @@ int main(void) {
             assert(ov_menu_item(1,hi)>=0 && ov_menu_scroll_rowrect(p,1,offset,hi,r));
             if(hi>0 && hi<OVM_ROWS-1) {float slot=ov_menu_scroll_slot(1,offset,hi);assert(slot>=1 && slot+1<=OVM_VIEW_ROWS-1);}
         }
-        atomic_store(&g_menu_scroll,2*OVM_SCROLL_UNITS); atomic_store(&g_menu_hi,ov_menu_body_row(1,ov_menu_body_count(1)-1)); menu_key(DM_BTN_A);
-        assert(last_action==OVM_IMPORT);
+        atomic_store(&g_menu_scroll,3*OVM_SCROLL_UNITS); atomic_store(&g_menu_hi,ov_menu_body_row(1,ov_menu_body_count(1)-1)); menu_key(DM_BTN_A);
+        assert(last_action==OVM_DELETE);
         atomic_store(&g_menu_hi,4); menu_key(DM_BTN_RIGHT); assert(atomic_load(&g_set_display)==OV_FILL);   // the Display row: right and left step its value
         menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_display)==OV_FIT);
         menu_tab(0); assert(atomic_load(&g_menu_scroll)==0);

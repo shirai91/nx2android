@@ -130,9 +130,13 @@ The step-by-step guide is [packaging/INSTALL.md](packaging/INSTALL.md). You need
 
 ## Saves
 
-The game's pause menu (Game tab) has **Export save** and **Import save**: an export is a folder in `Android/data/<package>/files/saves/` on the device, the save's files as a console's save tools copy them, so a save from a console imports the same way. The app's **Saves** tab moves them between the device and the PC.
+The game's pause menu (Game tab) has **Export save**, **Import save** and **Delete save**. The first two open Android's file picker, so you choose the place: the device's storage, an SD card, or a cloud or network folder whose app offers itself there.
 
-An import replaces the save the game has; the app exports that one first on the device (a folder ending `-before-import`). Uninstalling the app deletes its saves and its exports: copy them to the PC first.
+- An export is one zip, named after the game and the time (`HARVESTELLA_2026_12_22_18_06_32.zip`; you can change the name in the picker). The save's files lie in a folder named by the game's title ID, as Switch emulators export and import them.
+- An import takes such a zip, an emulator's export, or a zipped save from a console. The game closes and imports it when you open it again. The save it replaces is kept first as a zip ending `-before-import` in `Android/data/<package>/files/saves/`; to go back to it, press **Import save** and close the file picker without choosing a file: the app then lists these backups.
+- **Delete save** lets the game start from the beginning. It asks first and keeps a backup beside the others (ending `-before-delete`); the save goes when you open the game again.
+
+The desktop app's **Saves** tab moves saves between the device and the PC. Uninstalling the app deletes its saves and the backups in its folder: export the save first.
 
 ## For developers
 
