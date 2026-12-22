@@ -110,6 +110,10 @@ class PortTab(QWidget):
         self.fps60 = QCheckBox('60 fps (the profile\'s own frame-rate cap, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub)')
         self.touch = QCheckBox('Touch game: start with the on-screen gamepad hidden, so every touch but the menu button\'s goes to the game (the pause menu shows it again)')   # porter port --touch
         self.no_menu_button = QCheckBox('No menu button: hide the on-screen menu button; the Back gesture or key, or a controller\'s Home/Menu key, opens the menu (port again to show it)')   # porter port --no-menu-button
+        self.pause_settings = QLineEdit(); self.pause_settings.setPlaceholderText('the profile\'s (e.g. labels=1 rumble=0 overlay=0)')   # porter port --settings
+        self.pause_settings.setToolTip('The pause menu\'s settings on the app\'s first launch, name=value separated by spaces, over the profile\'s:\n'
+                                       'labels=1 face buttons by their label (A is A, a Switch-layout controller), rumble=0 no rumble, overlay=0 no on-screen gamepad,\n'
+                                       'fps=1 frame rate counter, docked=0 handheld mode. The app keeps the player\'s own choices made later in its pause menu.')
         self.driver = QLineEdit(); self.driver.setPlaceholderText('the device\'s own')   # porter port --vulkan-driver
         self.driver.setToolTip('A Vulkan driver library (.so) to pack in the APK and use instead of the device\'s own,\n'
                                'such as Mesa\'s Turnip for Adreno GPUs. Empty: the device\'s driver.\n'
@@ -145,6 +149,7 @@ class PortTab(QWidget):
         f.addRow('', sd_row)
         f.addRow('Package', self.package); f.addRow('versionCode offset', self.vercode); f.addRow('Extra address space', headroom)
         f.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
+        f.addRow('Pause menu defaults', self.pause_settings)
         f.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
         f.addRow('Mods', path_row(self.mods, self.pick_mod_file, self.pick_mod_folder, 'Folder…')); f.addRow('Picture aspect', aspect)
         f.addRow('', self.fps60); f.addRow('', self.touch); f.addRow('', self.no_menu_button); f.addRow('', self.mt_replay); f.addRow('', self.debug); f.addRow('', self.experimental)
@@ -175,6 +180,17 @@ class PortTab(QWidget):
         v.addWidget(split, 1)
         self.tick = QTimer(self); self.tick.timeout.connect(self.on_tick); self.tick.start(1000)
         self.refresh_devices()
+        self.apply_defaults()
+
+    def apply_defaults(self):
+        """The port options start as the configuration says (config.json, with a checkout's porter.local.json over it: porter/config.py), so the defaults every
+        port takes on the command line are what the tab shows, and unticking or clearing one here overrides it (start)"""
+        self.defaults = cfg = config.load()
+        i = self.language.findData(cfg.get('language') or '')
+        if cfg.get('language') and i >= 0: self.language.setCurrentIndex(i)
+        if cfg.get('vulkan_driver'): self.driver.setText('' if cfg['vulkan_driver'] == 'system' else cfg['vulkan_driver'])
+        self.no_menu_button.setChecked(cfg.get('menu_button', '').lower() == 'off')
+        self.pause_settings.setText(cfg.get('settings', ''))
 
     # ---- the game folder ----
     def pick_folder(self):
@@ -259,7 +275,8 @@ class PortTab(QWidget):
             QMessageBox.warning(self, 'prod.keys', 'Set the path of your prod.keys on the Setup tab first.'); self.win.tabs.setCurrentIndex(1); return
         args = ['port', self.folder.text().strip(), '--progress', 'json']
         if self.app_name.text().strip(): args += ['--app-name', self.app_name.text().strip()]
-        if self.language.currentData(): args += ['--language', self.language.currentData()]
+        if self.language.currentData() and self.language.currentData() != self.defaults.get('language'): args += ['--language', self.language.currentData()]   # the configured one is left to porter, which falls back to English for a game without it
+        elif not self.language.currentData() and self.defaults.get('language'): args += ['--language', 'en']   # English chosen here over the configuration's language
         if self.out.text().strip(): args += ['--out', self.out.text().strip()]
         if self.install.isChecked():
             args.append('--install')
@@ -272,8 +289,11 @@ class PortTab(QWidget):
         if self.fps60.isChecked(): args.append('--fps60')
         if self.touch.isChecked(): args.append('--touch')
         if self.no_menu_button.isChecked(): args.append('--no-menu-button')
+        elif self.defaults.get('menu_button', '').lower() == 'off': args.append('--menu-button')   # unticked here over the configuration's menu_button off
         if self.mt_replay.isChecked(): args.append('--mt-replay')
         if self.driver.text().strip(): args += ['--vulkan-driver', self.driver.text().strip()]
+        elif self.defaults.get('vulkan_driver'): args += ['--vulkan-driver', 'system']   # cleared here over the configuration's driver
+        args += ['--settings', self.pause_settings.text().strip()]   # always: an empty field is none, not the configuration's
         if self.shared_font.text().strip(): args += ['--shared-font', self.shared_font.text().strip()]
         for m in filter(None, (x.strip() for x in self.mods.text().split(MOD_SEP.strip()))): args += ['--mod', m]
         aspect = self.aspect.currentData() if self.aspect.currentText() == self.aspect.itemText(self.aspect.currentIndex()) else self.aspect.currentText().strip()
@@ -431,12 +451,12 @@ class SetupTab(QWidget):
         if p: e.setText(p)
 
     def load(self):
-        for k, v in config.load().items():
+        for k, v in config.load_own().items():   # config.json's own values, which save() writes back
             if k in self.edits: self.edits[k].setText(v)
         self.check()
 
     def save(self):
-        c = config.load()
+        c = config.load_own()   # porter.local.json's values stay out of config.json
         for k, e in self.edits.items(): c[k] = e.text().strip()
         config.save(c); self.check()
 

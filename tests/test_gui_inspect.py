@@ -190,3 +190,46 @@ class ModsAndAspect(unittest.TestCase):   # the Mods field (porter port --mod, o
 
 
 if __name__ == '__main__': unittest.main()
+
+
+@unittest.skipIf(QApplication is None, 'PySide6 is needed for the GUI tests')
+class PortDefaults(unittest.TestCase):   # the port options start as the configuration says (porter.local.json over config.json), and the tab overrides them
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def tab(self, cfg):
+        with patch.object(PortTab, 'refresh_devices'), patch('gui.app.config.load', return_value=cfg):
+            tab = PortTab(None)
+        self.addCleanup(tab.deleteLater); tab.folder.setText('/games/x')
+        return tab
+
+    def args(self, tab, cfg):
+        got = []
+        with patch('gui.app.config.load', return_value=cfg), patch.object(tab, 'run', side_effect=got.append): tab.start()
+        return got[0]
+
+    def test_defaults_shown_and_passed(self):
+        cfg = {'keys': '/k', 'language': 'de', 'vulkan_driver': '/d/libvulkan_freedreno.so', 'menu_button': 'off', 'settings': 'labels=1 rumble=0'}
+        tab = self.tab(cfg)
+        self.assertEqual((tab.language.currentData(), tab.driver.text(), tab.no_menu_button.isChecked(), tab.pause_settings.text()),
+                         ('de', '/d/libvulkan_freedreno.so', True, 'labels=1 rumble=0'))
+        a = self.args(tab, cfg)
+        self.assertNotIn('--language', a)   # the configured language is porter's to take (English for a game without it)
+        self.assertEqual((a[a.index('--vulkan-driver') + 1], a[a.index('--settings') + 1]), ('/d/libvulkan_freedreno.so', 'labels=1 rumble=0'))
+        tab.language.setCurrentIndex(tab.language.findData('fr')); a = self.args(tab, cfg)
+        self.assertEqual(a[a.index('--language') + 1], 'fr')
+        self.assertIn('--no-menu-button', a)
+
+    def test_tab_overrides_the_defaults(self):
+        cfg = {'keys': '/k', 'language': 'de', 'vulkan_driver': '/d/x.so', 'menu_button': 'off', 'settings': 'labels=1'}
+        tab = self.tab(cfg)
+        tab.language.setCurrentIndex(tab.language.findData('')); tab.driver.clear(); tab.no_menu_button.setChecked(False); tab.pause_settings.clear()
+        a = self.args(tab, cfg)
+        self.assertEqual((a[a.index('--language') + 1], a[a.index('--vulkan-driver') + 1], a[a.index('--settings') + 1]), ('en', 'system', ''))
+        self.assertIn('--menu-button', a); self.assertNotIn('--no-menu-button', a)
+
+    def test_no_configuration_no_extra_arguments(self):
+        a = self.args(self.tab({'keys': '/k'}), {'keys': '/k'})
+        for x in ('--language', '--vulkan-driver', '--menu-button', '--no-menu-button'): self.assertNotIn(x, a)
+        self.assertEqual(a[a.index('--settings') + 1], '')
