@@ -152,6 +152,7 @@ static void prep_write(void *addr, size_t len) { release_range(addr, len, &g_pre
 // the texture is uploaded and protected again when it is drawn. Textures stay protected until the game writes them, so the protected runs, each splitting its pool's mapping,
 // would grow with every place the player has seen
 void nvn_dirty_release(const void *addr, size_t len) { if (len) release_range(addr, len, &g_released); }
+size_t nvn_dirty_page(void) { return g_pg; }
 uint64_t nvn_dirty_released(void) { return atomic_load(&g_released); }
 // Defragmenting: the pools' pages are a dma-buf's (gfx_vk_core.c zero copy), and the kernel never merges such mappings again, so every protect or unprotect boundary
 // ever made stayed a mapping of its own whatever the protection was now (Xenoblade Chronicles 3: 10,600 read-only mappings with 475 runs of pages protected, 43,000 in

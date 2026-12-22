@@ -15,6 +15,7 @@
 int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp);
 const void *nvn_dirty_span(const void *addr, size_t len);
 void nvn_dirty_protect(const void *addr, size_t len); void nvn_dirty_release(const void *addr, size_t len); uint64_t nvn_dirty_released(void); int nvn_dirty_runs(void);
+size_t nvn_dirty_page(void);
 uint64_t nvn_dirty_now(void);
 
 // ---------------- formats ----------------
@@ -577,22 +578,57 @@ enum { PKG_IDLE = 1800, PKG_KEEP = 60, PKG_RUNS = 8000 };   // about 60 s and 2 
 uint64_t g_tex_frame;
 typedef struct { uint64_t used; vkimg_t *im; } pkg_age;
 static int pkg_age_cmp(const void *a, const void *b) { uint64_t x = ((const pkg_age *)a)->used, y = ((const pkg_age *)b)->used; return x < y ? -1 : x > y; }
+// DM_VK_PKG_RELEASE_OWN (live, default 1): an idle texture gives up only the pages no texture still drawn covers. A page released is stamped as written, and the textures
+// drawn over it (a neighbour sharing an edge page, another texture over the same storage) were uploaded again at their next draw: Tomodachi Life on a Pixel 10 Pro, 65-79
+// uploads and a 160-230 ms frame when the boot screens' textures went idle. 0 = all of its pages, as before
+typedef struct { uintptr_t lo, hi; } pkg_iv;
+static int pkg_iv_cmp(const void *a, const void *b) { uintptr_t x = ((const pkg_iv *)a)->lo, y = ((const pkg_iv *)b)->lo; return x < y ? -1 : x > y; }
+static size_t pkg_iv_merge(pkg_iv *k, size_t n) {   // sorted → disjoint
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) { if (o && k[i].lo <= k[o - 1].hi) { if (k[i].hi > k[o - 1].hi) k[o - 1].hi = k[i].hi; } else k[o++] = k[i]; }
+    return o;
+}
+// The pages of [mem, mem+len) outside the kept intervals (sorted, disjoint, whole pages); → bytes released
+static size_t pkg_release_outside(const uint8_t *mem, size_t len, const pkg_iv *k, size_t nk, uintptr_t pg) {
+    uintptr_t lo = (uintptr_t)mem & ~(pg - 1), hi = ((uintptr_t)mem + len + pg - 1) & ~(pg - 1), at = lo; size_t done = 0, a = 0, b = nk;
+    while (a < b) { size_t m = (a + b) / 2; if (k[m].hi <= lo) a = m + 1; else b = m; }
+    for (size_t i = a; i < nk && k[i].lo < hi && at < hi; i++) {
+        if (k[i].lo > at) { nvn_dirty_release((const void *)at, k[i].lo - at); done += k[i].lo - at; }
+        if (k[i].hi > at) at = k[i].hi;
+    }
+    if (at < hi) { nvn_dirty_release((const void *)at, hi - at); done += hi - at; }
+    return done;
+}
 void vk_tex_sweep(void) {
     if (++g_tex_frame % 300) return;
-    uint64_t idle = 0, lru = 0, before = nvn_dirty_released();
+    struct timespec s0, s1; clock_gettime(CLOCK_MONOTONIC, &s0);
+    const char *oe = getenv("DM_VK_PKG_RELEASE_OWN"); uintptr_t pg = nvn_dirty_page(); int own = pg && !(oe && *oe && !atoi(oe));
+    uint64_t idle = 0, lru = 0, kept = 0, before = nvn_dirty_released();
     pthread_mutex_lock(&g_img_mu);
     pkg_age *v = NULL; size_t nv = 0, cap = 0;
+    pkg_iv *keep = NULL; size_t nk = 0, kcap = 0; vkimg_t **go = NULL; size_t ng = 0, gcap = 0;
     for (int m = 0; m < 2; m++) {
         nvn_hmap *h = m ? &g_by_serial : &g_by_key;
         for (uint32_t i = 0; i < h->cap; i++) {
             vkimg_t *im = h->vals[i];
             if (!im || !im->packaged || im->pkg_released || !im->pkg_mem) continue;
-            if (g_tex_frame - im->pkg_used >= PKG_IDLE) { nvn_dirty_release(im->pkg_mem, im->pkg_len); im->pkg_released = 1; idle++; continue; }
+            if (g_tex_frame - im->pkg_used >= PKG_IDLE) {
+                if (!own) { nvn_dirty_release(im->pkg_mem, im->pkg_len); im->pkg_released = 1; idle++; continue; }
+                if (ng == gcap) { size_t nc = gcap ? gcap * 2 : 1024; vkimg_t **nw = realloc(go, nc * sizeof *go); if (!nw) continue; go = nw; gcap = nc; }
+                go[ng++] = im; im->pkg_released = 1; continue;   // (set now: an image can be in both maps)
+            }
+            if (own) { if (nk == kcap) { size_t nc = kcap ? kcap * 2 : 4096; pkg_iv *nw = realloc(keep, nc * sizeof *keep); if (nw) { keep = nw; kcap = nc; } }
+                if (nk < kcap) keep[nk++] = (pkg_iv){(uintptr_t)im->pkg_mem & ~(pg - 1), ((uintptr_t)im->pkg_mem + im->pkg_len + pg - 1) & ~(pg - 1)}; }
             if (g_tex_frame - im->pkg_used < PKG_KEEP) continue;
             if (nv == cap) { cap = cap ? cap * 2 : 4096; pkg_age *nw = realloc(v, cap * sizeof *v); if (!nw) break; v = nw; }
             v[nv++] = (pkg_age){im->pkg_used, im};
         }
     }
+    if (ng) {
+        if (nk) { qsort(keep, nk, sizeof *keep, pkg_iv_cmp); nk = pkg_iv_merge(keep, nk); }
+        for (size_t i = 0; i < ng; i++) { if (!pkg_release_outside(go[i]->pkg_mem, go[i]->pkg_len, keep, nk, pg)) kept++; idle++; }
+    }
+    free(keep); free(go);
     { int vk_pool_remap_ro(void *mem, size_t len); int nvn_dirty_defrag(int (*)(void *, size_t)); struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); int d = nvn_dirty_defrag(vk_pool_remap_ro); clock_gettime(CLOCK_MONOTONIC, &t1); static uint64_t nd;
         if (d && (nd += d) <= 8) VKLOG("dirty-page tracking: %d pool(s) mapped again in one piece in %.1f ms (%llu so far)", d, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, (unsigned long long)nd); }
     int runs = nvn_dirty_runs();
@@ -606,6 +642,9 @@ void vk_tex_sweep(void) {
     pthread_mutex_unlock(&g_img_mu);
     free(v);
     static uint64_t total; total += idle + lru;
+    clock_gettime(CLOCK_MONOTONIC, &s1);
+    { static int n; if ((idle || lru) && n++ < 12) VKLOG("texture sweep at present %llu: %llu not drawn for %d presents and %llu least recently drawn released (%llu pages; %llu idle ones kept protected, every page under a texture still drawn, DM_VK_PKG_RELEASE_OWN %d) in %.1f ms",
+        (unsigned long long)g_tex_frame, (unsigned long long)idle, PKG_IDLE, (unsigned long long)lru, (unsigned long long)(nvn_dirty_released() - before), (unsigned long long)kept, own, (s1.tv_sec - s0.tv_sec) * 1e3 + (s1.tv_nsec - s0.tv_nsec) / 1e6); }
     if (g_tex_frame % 3000 == 0) VKLOG("images: %llu live, %.0f MB of textures, %llu evicted so far (a newer texture over their memory)", (unsigned long long)g_img_n, g_img_bytes / 1048576.0, (unsigned long long)g_img_evicted);
     { static uint64_t said; uint64_t r = __atomic_load_n(&g_pkg_raced, __ATOMIC_RELAXED);
         if (r != said) { said = r; VKLOG("packaged textures written by the game during their own upload: %llu so far (each uploaded again at its next draw)", (unsigned long long)r); } }
