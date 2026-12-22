@@ -11,7 +11,7 @@ typedef int pthread_mutex_t;
 #define PTHREAD_MUTEX_INITIALIZER 0
 #define pthread_mutex_lock(p) ((void)(p))
 #define pthread_mutex_unlock(p) ((void)(p))
-typedef struct { int depth,stencil,vk; } vkfmt_t;
+typedef struct { int depth,stencil,vk,compressed,dec; } vkfmt_t;
 typedef struct vkimg {
     uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash;
     int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,gpu_w;
@@ -25,6 +25,8 @@ typedef struct vkimg {
 static unsigned written,uploads,created,dropped;
 static unsigned char retired[4096];
 static uint64_t g_tex_frame;
+static int g_storage_usage;
+static int storage_usage(void) {return g_storage_usage;}
 static const vkfmt_t *vk_fmt(int format) {static vkfmt_t f;f=(vkfmt_t){.vk=format};return &f;}
 static vkimg_t *img_new(const tex_t *t,const vkfmt_t *f) {(void)t;vkimg_t *im=calloc(1,sizeof *im);assert(im);im->format=f->vk;im->img=(void*)(uintptr_t)++created;assert(created<sizeof retired);return im;}
 static void alias_link(vkimg_t *im) {(void)im;}
@@ -155,7 +157,8 @@ int main(void) {
     a=base_tex(NVN_FORMAT_RGBA8,1);b=base_tex(NVN_FORMAT_RGBA8_SRGB,2);
     for(int mask=1;mask<=3;mask++){a.has_pkg_data=mask&1;b.has_pkg_data=(mask>>1)&1;assert(!same(a,b));}a.has_pkg_data=b.has_pkg_data=0;
     a.d.flags=b.d.flags=NVN_TEXTURE_FLAGS_LINEAR;assert(!same(a,b));a.d.flags=b.d.flags=0;
-    b.d.flags=NVN_TEXTURE_FLAGS_IMAGE;assert(!same(a,b));b.d.flags=0;
+    b.d.flags=NVN_TEXTURE_FLAGS_IMAGE;assert(!same(a,b));
+    g_storage_usage=1;assert(same(a,b));g_storage_usage=0;b.d.flags=0;   // storage usage is already set for colour images: IMAGE no longer splits them
     b.d.width=16;assert(!same(a,b));b.d.width=8;
     b.d.format=NVN_FORMAT_BGRA8;assert(!same(a,b));b.d.format=NVN_FORMAT_RGBA8_SRGB;
     a.has_layout=b.has_layout=1;assert(!same(a,b));a.has_layout=b.has_layout=0;

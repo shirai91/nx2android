@@ -491,8 +491,12 @@ static vkimg_t *vk_tex_(const tex_t *t) {
     // flags that do not change the storage's layout are not part of the key: on the Switch two textures over the same memory that differ only in them see the
     // same texels. Xenoblade Chronicles 3 renders its shadow maps and depth-stencil buffer through textures with COMPRESSIBLE and samples them through others with
     // IMAGE added; as separate images those were never written, the shadows were total and the stencil's material tags 0, and its lit scene black. IMAGE stays
-    // in the key for colour formats (it gives the image storage usage), not for depth and stencil, which cannot be storage images
-    k.d.flags &= NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT | (f->depth || f->stencil ? 0 : NVN_TEXTURE_FLAGS_IMAGE);
+    // in the key for colour formats (it gives the image storage usage), not for depth and stencil, which cannot be storage images — except with
+    // DM_VK_STORAGE_USAGE, whose img_new already gives every uncompressed colour image storage usage whatever its IMAGE flag says: then IMAGE no longer makes a
+    // difference, and a texture rendered into without it and a sampled texture over the same memory with it must share their image (Disgaea 7: the 1920x1080
+    // B10G11R11 scene target, flags 0x28, and its sampled texture, flags 0x2c; separate images left the sampled one never written and the scene black under the UI)
+    int colour_storage = storage_usage() && !f->compressed && !f->dec;   // img_new's storage_usage() condition for a colour image
+    k.d.flags &= NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT | (f->depth || f->stencil || colour_storage ? 0 : NVN_TEXTURE_FLAGS_IMAGE);
     int keyed = t->pool != NULL;
     // CPU-write marks affect uploads below, never storage identity. Packaged
     // initialization metadata may close a family but cannot split existing peers.
