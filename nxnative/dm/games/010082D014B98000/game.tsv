@@ -1,0 +1,38 @@
+# Wife Quest (Unity 2019.4.33f1, IL2CPP, FMOD), SDK 13.3.2, update v131072 = 1.0.2. Values from the survey, checked by a run on the AYN Thor.
+
+# ---- Identity ----
+title_id	010082D014B98000
+program_id	010082D014B98000
+
+# ---- App ----
+name	Wife Quest
+ipa	WifeQuest.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=f80e84f66f8c094d8d200f28635a0a8e	subsdk0=a8cb97803f7f442a3b6cce1c7cd4ee4a	sdk=357efc198e728cb5d55265aff304f03c
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/data.unity3d
+zip_store	.dat:.resource:.unity3d:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a 4.375 GB alias region
+# (seen on the AYN Thor in the first two areas: address regions up to +3.71 GB of the alias region, 0.71 GB mapped)
+mem_reserve	0x1B0000000
+mem_alias	0x118000000
+# a 2 GB stack region, as Horizon gives a 39-bit process: Unity starts threads with 8 and 16 MB stacks in bursts, and nn::os::CreateThread places each at a random address in the region;
+# with the 256 MB default other Unity games found no gap now and then and the SDK aborted (0100AA001415E000 and 0100BD9004AB6000 while loading a save). Set as a precaution: the abort was
+# not seen in this game. The reserve grows by the same 1.75 GB
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Wife Quest shaders
