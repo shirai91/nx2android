@@ -43,6 +43,7 @@
 #       (shaders_nx.pak) are read, see iga_members; migrated from seedds nxnative (dm/gfx/tools/iga.py) and read for every game as there
 #   · NMPL shader archives (Village in the Shade: data/shader_1_00.dat, an 'FAFULLFSF' pack, stored): one entry per stage, 'NMPL_NVN' + 0xc11c + 'SHADER' then u32 ×8 {0x30, control offset,
 #       code offset, ?, control length, code length, ?, ?} (offsets from the entry); an 'NMPL_DXC' entry of the PC build sits before each. Vertex / pixel alternate, paired in order, see nmpl_shaders
+#   · Falcom packs (Ys VIII: data.dat, 14.6 GB, 'FAFULLFS', stored): whole GLSLC outputs as members (nxshader/*.nvn), read through the pack's own table, see falcom_members
 # Code area: 0x30 header + (graphics) 0x50 SPH + instructions; header magic 0x12345678 for graphics, 0x12345679 for compute. The control section starts with 0x98761234, +0x704 = code area length,
 #   +0x700 = start of the c1 constant segment within the code area; for compute +0x748 thread group xyz (u32 ×3), +0x754 shared memory bytes (checked one by one against PC reflection on D2R's 22 compute shaders).
 # Stage: BNSH uses the stage slot; BAHS uses bits 10..13 of SPH word 0 (1 vertex 2 hull 3 domain 4 geometry 5 pixel), and a compute header means compute.
@@ -165,7 +166,7 @@ def mshd_shaders(d, label):
     if len(out) % 2: red(f'{label} MSHD: {len(out)} stages, not in pairs')
     return out
 
-NMPL = b'NMPL_NVN'
+NMPL, FAFULL = b'NMPL_NVN', b'FAFULLFS'
 def nmpl_shaders(d, label):
     out, e = [], d.find(NMPL)
     while e >= 0:
@@ -181,6 +182,24 @@ def nmpl_shaders(d, label):
     for i in range(len(out) - 1):
         if out[i][1] == 'vs' and out[i + 1][1] == 'ps': w = out[i][0] + '#var'; out[i], out[i + 1] = (w,) + out[i][1:], (w,) + out[i + 1][1:]
     return out
+
+def falcom_members(path):
+    """Nihon Falcom's pack (Ys VIII: data.dat, 28,635 members in 14.6 GB, all stored): 'FAFULLFS', u64 member count, u64 name block offset, u64 its length, u64 table offset; the table has a
+    0x30-byte entry per member {u64 hash, u64 name offset in the block, u64 0, u64 length, u64 offset, u64 time}. → [(name, offset, length)] of the members that start with a GLSLC output, so
+    the pack is never read whole (on an 8 GB PC that filled the swap). None when the table does not fit the file or no member is one: the whole-file readers take it as before (Village in the
+    Shade's NMPL pack)"""
+    size = os.path.getsize(path)
+    with open(path, 'rb') as f:
+        h = f.read(0x28)
+        if len(h) < 0x28 or h[:8] != FAFULL: return None
+        n, names_at, names_len, table = struct.unpack_from('<4Q', h, 8)
+        if not n or table + 0x30 * n > size or names_at + names_len > size: return None
+        f.seek(names_at); names = f.read(names_len); f.seek(table); t = f.read(0x30 * n); out = []
+        for _, nm, _, ln, off, _ in struct.iter_unpack('<6Q', t):
+            if nm >= names_len or off + ln > size: return None
+            f.seek(off)
+            if ln >= 0x48 and f.read(4) == b'\x91\x68\x86\x19': out.append((names[nm:names.find(b'\0', nm)].decode('utf-8', 'replace'), off, ln))
+    return out or None
 
 def lcd1_inflate(path):
     """A Lancarse LCD1 file ('LCD1', u32 inflated length, one zlib stream; Cardfight!! Vanguard Dear Days 2's *.lgx) → its inflated bytes; None when the stream does not inflate to that length
@@ -2149,6 +2168,10 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == b'LCD1' and (z := lcd1_inflate(path)) is not None:   # a Lancarse LCD1 file: the GLSLC outputs in its zlib stream; a file that only starts with the same 4 bytes goes on below
         found += glslc_shaders(z, '/' + rel, need=False)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:8] == FAFULL and (members := falcom_members(path)) is not None:   # a Falcom pack: the GLSLC outputs among its members
+        with open(path, 'rb') as f:
+            for nm, off, n in members: f.seek(off); found += glslc_shaders(f.read(n), f'/{rel}/{nm}')
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == NLG_DICT:
         nlg_shaders(path, '/' + rel, found)
