@@ -20,6 +20,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `docked=0` | pause menu default on first launch: docked mode (1) or handheld mode (0) |
 | `pacing game` | frame pacing preset: DM_FPS_TARGET=0, DM_ADAPTIVE_FPS=0 |
 | `DM_VK_CUBE_ATT_1LAYER=1` | 1 = a cube render target is drawn through its first face only, not all six layers |
+| `DM_VK_CROSS_BRIDGE=1` | 1 = bridge cross-chunk vertex, index and indirect buffers across pool chunks (gfx_vk_core.c vk_cross_buf); 0 = off |
 | `DM_VK_ALPHA_TEST=1` | 1 = apply NVN's alpha test (SetAlphaTest / SetAlphaRef): fragments whose colour-0 alpha fails the comparison are discarded |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
@@ -49,4 +50,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- After the first mission's cutscenes the floor is not drawn. A 4.6 MB vertex range crosses the end of a 256 MB pool chunk, and the GPU reads zeros past it. #646 (`DM_VK_CROSS_BRIDGE`) fixes it; the profile sets it once #646 is in main.
+- After the first mission's cutscenes the floor is not drawn. A 4.6 MB vertex range crosses the end of a 256 MB pool chunk, and the GPU reads zeros past it. The profile sets `DM_VK_CROSS_BRIDGE=1` (#646), which bridges such ranges across the chunks. Ports made before this row was added lack it: add the line `DM_VK_CROSS_BRIDGE=1` to the data pack's `env.txt` and restart the game.
