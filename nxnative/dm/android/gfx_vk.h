@@ -151,6 +151,7 @@ struct vkimg {
     tex_t *bc_tex; int bc_seeded;   // and, for an image of a BC format the device lacks, its texture until vk_bc_seed reads the blocks from guest memory, and whether it ran
     int bc_tried;                   // a block-compressed image: a stand-in was tried for it (one attempt: one log line, no image made at every pass)
     uint64_t pool; int64_t off, size; int flags;   // its storage (pool, offset, layout size) and NVN texture flags: images over the same memory find each other
+    uint32_t pix;                     // 1 + its place among its pool's images (gfx_vk_tex.c imgpool); 0: in none
     struct vkimg *ovl[8]; int novl;   // the other images over some of the same memory (a texture of another description over it: on the Switch it sees these texels)
     uint64_t wseq, rseen;             // when it was last rendered to (gfx_vk_tex.c g_wseq); the newest overlapping write already reported
     vkimg_t *fb_twin;                 // an attachment a draw of its pass samples: the copy that draw samples instead (gfx_vk_exec_draws.inc fb_copy)
