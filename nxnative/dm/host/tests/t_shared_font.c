@@ -21,7 +21,7 @@ void *guest_sym(const char *name) {
     CHECK(!strcmp(name, "_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj"), "original symbol lookup");
     return missing ? NULL : original;
 }
-module_t g_mod[MAX_MOD];
+static module_t g_mod_slots[128]; module_t *g_mod = g_mod_slots;
 int g_nmod;
 uint64_t g_t0_ns;
 uint64_t now_ns(void) { return 0; }

@@ -62,6 +62,11 @@ HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten o
     module_t *m = nro_find(sha);
     if (!m) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: no rewritten NRO with SHA-256 %s… (%u bytes): it is not in the patched modules' nro.tsv", hx, n); return RO_FAIL; }
     if (module_sym(m, "EOS_Platform_Create")) { pthread_mutex_unlock(&g_ro_mu); LOG("ro::LoadModule: refused %s (%s…): an online SDK (Epic Online Services), not loaded; the game plays offline", m->name, hx); return RO_FAIL; }
+    if (m->loaded && m->kept) {   // it never went: the game gets it back as it is
+        m->kept = 0; ro_module *rm = mod;
+        if (rm) { rm->module = m; rm->state = 1; rm->image = image; rm->buffer = buf; }
+        pthread_mutex_unlock(&g_ro_mu); LOG("ro::LoadModule %s (%s…): still loaded, taken up again without its init", m->name, hx); return 0;
+    }
     if (m->loaded) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: %s (%s…) is loaded already", m->name, hx); return RO_FAIL; }
     if (m->nro_size != n) LOG("[RED] ro::LoadModule: %s is %u bytes, nro.tsv says %u", m->name, n, m->nro_size);
     nro_load(m);
@@ -83,6 +88,11 @@ HLE_FORCE("_ZN2nn2ro8FinalizeEv", "Initialize opened no ldr:ro session", void, h
 HLE_FORCE("_ZN2nn2ro12UnloadModuleEPNS0_6ModuleE", "unload an NRO: its fini, then out of the symbol lookups", void, h_ro_UnloadModule, void *mod) {
     module_t *m = module_from(mod);
     if (!m || !m->loaded) { LOG("[RED] ro::UnloadModule: not a loaded module (%p)", mod); return; }
+    // A guard, not seen in a game: the thread still runs on that memory, so the module stays as it is, its fini not run
+    if (svc_nro_borrowed(m)) {
+        pthread_mutex_lock(&g_ro_mu); m->kept = 1; ((ro_module *)mod)->state = 0; ((ro_module *)mod)->module = NULL; pthread_mutex_unlock(&g_ro_mu);
+        LOG("[RED] ro::UnloadModule: %s stays loaded: a mapped thread stack borrows its data", m->name); return;
+    }
     if (m->fini) ((void (*)(void))(m->base + m->fini))();   // as RoModule::CallFini
     pthread_mutex_lock(&g_ro_mu);
     nro_unload(m);
