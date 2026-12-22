@@ -78,5 +78,71 @@ class InlineShaders(unittest.TestCase):
                 self.split.scan_file((str(path), path.name))
 
 
+
+class UnrealInlineLz4(unittest.TestCase):
+    """ASTRONEER's inline version 11 pak (uepak.inline_set): each shader in a .uexp or the global shader cache is an LZ4 block, its i32 length in front of the token"""
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('DM_GAME', '0100000000010000')
+        spec = importlib.util.spec_from_file_location('split_ue_lz4_under_test', TOOLS / 'shader_split.py')
+        cls.split = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.split)
+
+    def record(self, tag, stage, name):
+        control, code = InlineShaders.sections(self, stage)
+        head = b'LSLG' + tag + b'\0\0\0\0\x01\0' + name + b'\0'
+        return head + struct.pack('<I', len(code)) + code + struct.pack('<I', len(control)) + control + bytes(24), control, code
+
+    def test_lz4_records_short_and_long_first_literals(self):
+        self.split.red = lambda m: self.fail(m)
+        blob, want = bytearray(b'\x11' * 37), []
+        for tag, stage, name in ((b'SV', 'vs', b''), (b'SP', 'ps', b'in_texcoord0'), (b'SC', 'cs', b'')):
+            rec, control, code = self.record(tag, stage, name)
+            block = lz4.block.compress(rec, store_size=False)   # literal runs under and over 15 bytes: token 0x?? or 0xf? with extra length bytes before LSLG
+            at = len(blob) + 4
+            blob += struct.pack('<i', len(block)) + block + b'\x22' * 9
+            want.append((f'x#UE{at:x}', stage, control, code))
+        out = []
+        self.split.ue_inline_shaders(bytes(blob), 'x', out)
+        self.assertEqual(out, want)
+
+    def test_truncated_block_is_skipped(self):
+        rec, _, _ = self.record(b'SV', 'vs', b'')
+        block = lz4.block.compress(rec, store_size=False)
+        out = []
+        self.split.ue_inline_shaders(struct.pack('<i', len(block)) + block[:-40], 'x', out)
+        self.assertEqual(out, [])
+
+
+class UnrealInlineRomfs(unittest.TestCase):
+    """uepak.inline_set: inline version 11 paks are decided for the whole RomFS. A game whose shader code archive is in one pak keeps the decode step for a second
+    Zlib pak or a _P.pak with an open index and no .ushaderbytecode of its own"""
+    def setUp(self):
+        import uepak
+        self.uepak = uepak; uepak._INLINE.clear()
+        self.d = tempfile.TemporaryDirectory(); self.addCleanup(self.d.cleanup)
+        self.orig = uepak._inline_candidate; self.addCleanup(setattr, uepak, '_inline_candidate', self.orig)
+
+    def pak(self, name):
+        ft = bytearray(0xDD); struct.pack_into('<II', ft, 21, self.uepak.PAK_MAGIC, 11)   # a version 11 footer (pak_version reads only that)
+        p = Path(self.d.name) / name; p.write_bytes(bytes(16) + bytes(ft)); return str(p)
+
+    def test_one_archive_keeps_every_pak_on_the_decode_step(self):
+        chunk, patch, archive = self.pak('pakchunk1-Switch.pak'), self.pak('pakchunk0-Switch_0_P.pak'), self.pak('pakchunk0-Switch.pak')
+        self.uepak._inline_candidate = lambda p: p != archive   # only the first chunk holds a .ushaderbytecode
+        self.assertEqual(self.uepak.inline_set([chunk, patch, archive]), frozenset())
+        self.assertEqual(self.uepak.inline_paks(self.d.name), frozenset())
+        self.assertEqual(self.uepak.unreal_paks(self.d.name, legacy=True), [])
+
+    def test_all_inline(self):
+        a, b = self.pak('pakchunk0-Switch.pak'), self.pak('pakchunk1-Switch.pak')
+        seen = []
+        self.uepak._inline_candidate = lambda p: seen.append(p) or True
+        self.assertEqual(self.uepak.inline_set([a, b]), frozenset({a, b}))
+        self.assertEqual(self.uepak.inline_set([b, a]), frozenset({a, b}))
+        self.assertEqual(len(seen), 2)   # cached: each index parsed once
+        self.assertEqual(self.uepak.unreal_paks(self.d.name, legacy=True), [a, b])
+
+
 if __name__ == '__main__':
     unittest.main()

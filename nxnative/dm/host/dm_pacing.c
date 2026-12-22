@@ -43,6 +43,8 @@ int dm_pacing_pin(void) { const char *e = getenv("DM_FPS_PIN"); int v = e ? atoi
 
 int dm_pacing_up_pct(void) { const char *e = getenv("DM_ADAPT_UP_PCT"); return e && atoi(e) > 0 && atoi(e) < 100 ? atoi(e) : 90; }
 
+int dm_pacing_retry(void) { const char *e = getenv("DM_ADAPT_RETRY"); return e && *e && atoi(e) >= 0 && atoi(e) <= 300 ? atoi(e) : 10; }
+
 int dm_pacing_window_game_rate(void) { const char *e = getenv("DM_VK_WINDOW_GAME_RATE"); return e && atoi(e) != 0; }
 
 int dm_pacing_turbo(void) { const char *e = getenv("DM_GPU_TURBO"); return e && !strcmp(e, "auto") ? 2 : e && !strcmp(e, "need") ? 3 : e && atoi(e) > 0; }

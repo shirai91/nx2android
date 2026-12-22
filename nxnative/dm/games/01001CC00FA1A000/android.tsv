@@ -1,0 +1,19 @@
+# US v0 and v393216 on Xiaomi 15 Ultra with the Qualcomm system driver.
+# The test used the v393216 program with base resources and 26 add-ons.
+# In ACUTE at 2560x1440, asynchronous replay reduced late or discarded
+# presents from 90 to 3 in a 12,300-frame sample. Keep the game clock at 60 Hz.
+status	experimental
+tested	v0 and v393216 Xiaomi 15 Ultra (Snapdragon 8 Elite, Adreno 830, Android 17, Qualcomm 512.800.75)
+package	org.nx2a.divamegamix
+orientation	landscape
+vulkan_driver	system
+pacing	fixed60
+env	DM_VK_WINDOW_GAME_RATE=1
+env	DM_NVN_ASYNC=1
+env	DM_YIELD_BACKOFF=100:250
+setting	docked=1
+setting	display=0
+setting	sr=1
+setting	sharpness=25
+readme_image	docs/images/diva-mega-mix.jpg
+readme_tag	v0.5.0

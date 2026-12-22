@@ -30,6 +30,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/clonefile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -90,7 +91,7 @@ static void tree_size(const char *p, long *files, long long *bytes) {
 }
 static int swap_in(const char *neu, const char *dst) {   // neu takes dst's place in one step; the old tree goes
     if (!is_dir(dst)) return rename(neu, dst) ? -errno : 0;
-    if (syscall(SYS_renameat2, AT_FDCWD, neu, AT_FDCWD, dst, 2 /* RENAME_EXCHANGE */)) return -errno;
+    if (renamex_np(neu, dst, RENAME_SWAP)) return -errno;   // (three plain renames on a kernel before 4.14: darwin_compat.c dm_swap_plain)
     rm_tree(neu); return 0;
 }
 static void result(const char *req, const char *fmt, ...) {   // saves/result.txt: this request's outcome (also the log's)
@@ -440,6 +441,9 @@ static int read_request(const char *file, char *first, int fcap, char *req, int 
 }
 int dm_saves_start(const char *files_root) {
     dm_saves_paths(files_root);
+    // What a power cut in a plain swap left (darwin_compat.c dm_swap_plain) is put right before the requests and the folder read the save, not only at the mount
+    // (hle_fs.c): an erase would otherwise find no save and the mount bring the old one back, and the folder's older save would take the place of the app's
+    if (g_save[0]) for (int k = 0; k < 2; k++) if (dm_swap_recover(k ? g_dev : g_save) > 0) LOG("[RED] [saves] %s was missing after a swap that was cut: its last whole version is put back", k ? g_dev : g_save);
     char name[256], req[96]; int quit = 0, q, imported = 0;
     if (read_request("import.txt", name, sizeof name, req, sizeof req, &q)) { quit |= q; imported = import_apply(name, req); }
     if (read_request("export.txt", name, sizeof name, req, sizeof req, &q)) {

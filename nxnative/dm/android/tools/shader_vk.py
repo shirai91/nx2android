@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path[:0] = [str(TOOLS), str(HERE)]
-import dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
+import android_profile, dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
 from forkpool import fork_map   # noqa: E402  (the pool without /dev/shm's semaphores, as on Android)
 from shader_split import glslc_stage   # the package reader also recognizes headerless compute code
 
@@ -30,6 +30,12 @@ ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default
 a = ap.parse_args()
 
 GAME = dmsh_chain.load_game()
+PROFILE = android_profile.AndroidProfile(GAME) if (GAME.dir / 'android.tsv').is_file() else None
+XLATE_ENV = dict(os.environ, DM_SHADER_CBUF_BOUNDS='0')
+if PROFILE:
+    for row in PROFILE.env:
+        key, value = row.split('=', 1)
+        if key == 'DM_SHADER_CBUF_BOUNDS': XLATE_ENV[key] = value
 FACTS = dmsh_facts.load()
 MAP = str(GAME.table('shader_map.tsv'))
 XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
@@ -393,21 +399,41 @@ def _final_init(w):
     global _FINAL_W
     _FINAL_W = w
 
+def _use_baseline(w, k, reason):
+    for suffix in ('.spv', '.res.json'):
+        os.replace(os.path.join(w, k + '.base' + suffix), os.path.join(w, k + suffix))
+    reason = ' '.join(reason.splitlines())
+    print(f'[RED] {k}: constant-buffer address optimization skipped ({reason}); using baseline vertex shader', flush=True)
+
 def _final_one(item):
     """One shader's end of the build, in a pool child: the parity passes, the reflection and the bundle entry. The bundle
     reads modules back from disk, so a module the lowering passes or a handle remap changed is written beside the
     translator's own <w>/<key>.spv (not through the pool's pipe: the shaders are gigabytes together); the entry's small
     parts come back. A shader that fails comes back with its reason, not as an exception: the parent lists it, as the
     serial loop did"""
-    k, st, c1, key16, remap, local_hint, fail, berr = item
-    try:
-        if fail: raise ValueError(fail)
+    k, st, c1, key16, remap, local_hint, fail, berr, signature = item
+    def read_product(check_interface):
         product = shader_products.output(_FINAL_W, k, STAGES[st])
         if product is None: raise ValueError(berr or 'no output')
         translated, res = product
+        if check_interface:
+            if res.get('constant_buffer_address') is not True:
+                raise ValueError('translator did not enable constant-buffer address optimization')
+            if shader_products.vertex_input_signature(translated) != signature:
+                raise ValueError('address optimization changed the baseline vertex input interface')
         spv = spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(translated)))
         binds, local, io = spirv_bindings(spv)
         shader_products.validate_bindings(binds, res)
+        return translated, res, spv, binds, local, io
+    try:
+        if fail: raise ValueError(fail)
+        try: translated, res, spv, binds, local, io = read_product(signature is not None)
+        except Exception as e:
+            if signature is None: raise
+            # Both products stay on disk: a failed optional optimization falls
+            # back inside this worker, through the same parity/reflection passes.
+            _use_baseline(_FINAL_W, k, str(e))
+            translated, res, spv, binds, local, io = read_product(False)
         if remap: spv = remap_handles(spv, *remap)
         cl = [classify(st, b, res) for b in binds]
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
@@ -473,7 +499,7 @@ def main():
         result = None
         try:
             jp = os.path.join(w, f'job_{abs(hash(ch[0]))}.json'); Path(jp).write_text(json.dumps([jobs[k] for k in ch]), encoding='utf-8')
-            result = subprocess.run([a.dotnet, XLATE_DLL, jp, w], capture_output=True, text=True, errors='replace')
+            result = subprocess.run([a.dotnet, XLATE_DLL, jp, w], capture_output=True, text=True, errors='replace', env=XLATE_ENV)
             shader_products.check_batch(result, len(ch))
             return result, None
         except Exception as e:
@@ -501,6 +527,11 @@ def main():
                     print(f'progress: {step}: {done}/{total} shaders ({i} of {len(chunks)} batches, {now - t0:.0f}s)', flush=True)
         # The batches run at the same time, so the time a batch ends at is about the time it took: the slowest one says how long a batch of this size takes on this device.
         print(f'{step}: {len(chunks)} batches, {time.time() - t0:.0f} s (the slowest batch {max(ends) if ends else 0:.0f} s)', flush=True)
+    # Establish the interface using exactly main's inference before address sharing.
+    # Inferring from optimized code can both lose old integer inputs and add new
+    # ones. Neither change belongs to an address-only optimization.
+    for k in keys:
+        if stages[k] == 'vs': jobs[k]['constant_buffer_address'] = False
     print(f'translating {len(keys)} shaders in {min(a.jobs, len(keys))} batches ...', flush=True)
     translate(keys, f'translating {len(keys):,} shaders')
     # second pass (as the Mac chain's dmsh_build.py finish): vertex shaders with inputs used only as integers, translated again with those inputs reported as uint (int_inputs)
@@ -510,6 +541,8 @@ def main():
         try:
             product = shader_products.output(w, k, STAGES[stages[k]])
             if product is None: continue
+            if product[1].get('constant_buffer_address') is not False:
+                raise ValueError('translator did not disable constant-buffer address optimization')
             extra = {l: t for l, t in int_inputs(product[0]).items() if l not in jobs[k]['attr']}
             if extra:
                 jobs[k]['attr'].update(extra)
@@ -542,6 +575,29 @@ def main():
         if again:
             print(f'translating {len(again)} shaders again with their 1D integer fetch slots as texture buffers (android_fetch1d buffer) ...', flush=True)
             translate(again, f'translating {len(again):,} shaders again (1D fetch slots)')
+    original_inputs, optimized, baselines = {}, [], set()
+    for k in keys:
+        if stages[k] != 'vs' or k in failures: continue
+        try:
+            product = shader_products.output(w, k, 0)
+            if product is None: continue
+            if product[1].get('constant_buffer_address') is not False:
+                raise ValueError('translator did not preserve the baseline vertex interface')
+            # Keep both validated baseline files: an optional optimization must
+            # never remove a shader that the original export could ship.
+            for suffix in ('.spv', '.res.json'):
+                os.replace(os.path.join(w, k + suffix), os.path.join(w, k + '.base' + suffix))
+            baselines.add(k)
+            original_inputs[k] = shader_products.vertex_input_signature(product[0])
+            jobs[k]['constant_buffer_address'] = True
+            # Freeze attr: never re-infer from optimized SPIR-V.
+            optimized.append(k)
+        except Exception as e:
+            if k in baselines: _use_baseline(w, k, str(e)); baselines.remove(k)
+            else: failures[k] = str(e)
+    if optimized:
+        print(f'optimizing {len(optimized)} vertex shaders with fixed baseline input types ...', flush=True)
+        translate(optimized, f'optimizing {len(optimized):,} vertex shaders')
     # Standalone software GS passthrough needs only locations consumed by the bundle's fragment
     # shaders. Forwarding 16 vec4s plus built-ins exceeds a 64-component geometry input limit.
     # Guest reads used for culling remain tracked independently. XFB keeps the conservative path.
@@ -572,7 +628,7 @@ def main():
     # <w>/<key>.bundle.spv beside the translator's own <w>/<key>.spv (not through the pool's pipe: the shaders are
     # gigabytes together), and the entry's small parts come back.
     items = [(k, stages[k], c1s[k], gs_var[k] if k in gs_var else int(k, 16), handle_remaps.get(k), jobs[k].get('local'),
-              failures.get(k), batch_errors.get(k)) for k in keys]
+              failures.get(k), batch_errors.get(k), original_inputs.get(k)) for k in keys]
     for key16, got, err in final_map(items, min(a.jobs, len(items)), w):
         if err is not None:
             failed.append([f'{key16:016x}', err])

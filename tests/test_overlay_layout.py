@@ -21,10 +21,13 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, ui_zh, folder_state;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, ui_zh, folder_state;
 int dm_ui_zh(void) { return ui_zh; }
+static int extra_available;
+int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_folder_state(void) { return folder_state; }
+int dm_menu_btn_available(void) { return menu_btn_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
@@ -94,19 +97,22 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Eight rows a tab at most: the gamepad's settings (Stick area after Edit layout) then the audio picker (a device may not offer it), the Game tab the picture's
-    // (Show FPS, Super resolution, Sharpness, Mode); the Save tab export, import and erase, and in an app with the Java save bridge the sync folder's rows: with no
+    // Nine rows a tab at most: the gamepad's settings (Touch input and Menu button after Show gamepad, Stick area after Edit layout) then the audio picker (a device
+    // may not offer it), the Game tab the picture's (Show FPS, Super resolution, Sharpness, Display, Mode, and External resolution when available); the Save tab export, import and erase, and in an app with the Java save bridge the sync folder's rows: with no
     // folder its button and the line that says so, with one its button, the two lines of text (which a controller skips) and Stop. A row not shown now is -1
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_MODE && ov_menu_item(1, 5) == -1);
-    assert(ov_menu_item(0, 3) == OVM_EDIT && ov_menu_item(0, 4) == OVM_ZONE && ov_menu_item(0, 5) == OVM_RUMBLE);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 5) == OVM_MODE && ov_menu_item(1, 6) == -1 && ov_menu_item(1, 7) == -1);
+    assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 4) == OVM_OPACITY && ov_menu_item(0, 5) == OVM_EDIT && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 7) == OVM_RUMBLE);
+    menu_btn_available = 0;
+    assert(ov_menu_item(0, 3) == -1);
+    menu_btn_available = 1;
     audio_available = 0;
-    assert(ov_menu_item(0, 7) == -1 && ov_menu_body_count(0) == 6);
+    assert(ov_menu_item(0, 9) == -1 && ov_menu_body_count(0) == 8);
     audio_available = 1;
-    assert(ov_menu_item(0, 7) == OVM_AUDIO && ov_menu_item(0, 6) == OVM_PAD && ov_menu_body_count(0) == 7);
+    assert(ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(0, 8) == OVM_PAD && ov_menu_body_count(0) == 9);
     for (folder_state = 0; folder_state < 3; folder_state++) {
-        const int want[3][OVM_PER_TAB] = {{OVM_EXPORT, OVM_IMPORT, OVM_ERASE, -1, -1, -1, -1, -1}, {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, OVM_SYNC_OFF, -1, -1, -1},
-                                          {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, -1, OVM_SYNC_WITH, OVM_SYNC_PATH, OVM_SYNC_STOP}};
+        const int want[3][OVM_PER_TAB] = {{OVM_EXPORT, OVM_IMPORT, OVM_ERASE, -1, -1, -1, -1, -1, -1}, {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, OVM_SYNC_OFF, -1, -1, -1, -1},
+                                          {OVM_EXPORT, OVM_IMPORT, OVM_ERASE, OVM_SYNC, -1, OVM_SYNC_WITH, OVM_SYNC_PATH, OVM_SYNC_STOP, -1}};
         for (int row = 1; row < OVM_ROWS - 1; row++) assert(ov_menu_item(OVM_TAB_SAVE, row) == want[folder_state][row - 1]);
         assert(ov_menu_body_count(OVM_TAB_SAVE) == (folder_state == 2 ? 7 : folder_state == 1 ? 5 : 3));
         assert(ov_menu_scroll_limit(OVM_TAB_SAVE) == (folder_state == 2 ? 2 : 0));   // (five rows show: a folder's two more scroll)
@@ -123,6 +129,13 @@ int main(void) {
     assert(!strcmp(FPSO_POS_NAMES[0], "左上") && !strcmp(FPSO_SIZE_NAMES[3], "特大"));
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;
+    extra_available = 1;
+    assert(ov_menu_item(1, 6) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
+    float panel[4], hit[4]; ov_menu_rect(1280, 720, panel);
+    int offset = ov_menu_scroll_limit(1);
+    assert(ov_menu_scroll_rowrect(panel, 1, offset, 6, hit));
+    assert(ov_menu_scroll_row_at(hit[0]+hit[2]/2, hit[1]+hit[3]/2, 1280, 720, 1, offset) == 6);
+    extra_available = 0;
     const float screens[][2] = {{915, 412}, {1216, 760}, {2400, 1080}, {1080, 2400}};
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
         float W = screens[s][0], H = screens[s][1], step = H / OVE_GRID_ROWS, p[4];

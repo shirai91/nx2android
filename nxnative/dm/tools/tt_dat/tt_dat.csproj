@@ -1,0 +1,11 @@
+<!-- TT Games' Switch archives (.DATNX, LZHAM-compressed entries): the NVN shaders in them, for shader_split.py (Program.cs). No packages: LZHAM is a port of the public domain codec (Lzham.cs) -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

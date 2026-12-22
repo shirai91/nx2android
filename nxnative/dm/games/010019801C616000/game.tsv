@@ -1,0 +1,35 @@
+# My Nonogram Waifu: Forbidden Love (010019801C616000): Unity on NVN, SDK 15, update 1.0 (v0). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010019801C616000
+program_id	010019801C616000
+
+# ---- App ----
+name	My Nonogram Waifu: Forbidden Love
+ipa	MyNonogramWaifuForbiddenLove.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0	main=49a1f12b528674c10000000000000000	subsdk0=368f01d5cb42f06cd125dc739d036719	sdk=8618895246b420329b77746b960a66ab
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets1.assets.resS
+zip_store	.assets:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	My Nonogram Waifu: Forbidden Love shaders

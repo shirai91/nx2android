@@ -1,0 +1,14 @@
+# Five Nights at Freddy's: Into the Pit on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Mega Cat Studios, Unity on NVN, SDK 18, update 1.0.15; 4,124 shaders, all translated. Started from porter's provisional profile, with no core change: the alias region
+# is 16 GB (game.tsv), since Unity's 16 MB address regions filled the guessed 4.375 GB at 33 s on the title.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the main menu,
+# a new game (slot, difficulty), the drawing and car cutscenes, free walking in the pizzeria with the map, a save committed and Continue after a restart. 60 fps (p99
+# 16.7 ms, a few dropped frames), footprint about 820 MB.
+# Flashes and black areas checked with frame captures (100 frames, each 16x16 block checked for one-frame black drops: none). The red ghost to the right of the
+# animatronic on the main menu and the colour-split bands on the title are the game's VHS effect: the same on Turnip.
+status	playable
+tested	v458752 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafintothepit
+orientation	landscape
+readme_image	docs/images/five-nights-at-freddys-into-the-pit.jpg
+readme_tag	v0.5.1

@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `01006C300E9F0000` |
 | Tested with nx2android | `v0.5.0` |
 | Tested build and device | v262144 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip) |
@@ -38,7 +38,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip, KIMCHI v26.0.0 R8 (packed by default) | 1.0.4 (v262144) | `v0.5.0` | plays: the opening movie, the title, a new game through the prologue into the first field, a loaded save in the field; a fresh install with no shader caches showed no glitches |
+| AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip, KIMCHI v26.0.0 R8 (packed by default) | 1.0.4 (v262144) | `v0.5.0` | playable: more than 6 hours from a new game through the prologue and past the first dungeon; saving, battles and exploration work, no graphics or audio glitches; a fresh install with no shader caches showed no glitches |
 
 ## Options
 
@@ -46,7 +46,11 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - Handheld mode is the default on first launch. It runs cooler and drains less battery than docked mode. Docked mode is in the pause menu.
 - `DM_GPU_TURBO=1` in `env.txt` holds the GPU at its highest clock. In handheld mode it lowered GPU time from 24 to 17 ms a frame with no frame-rate gain, so it is left off.
 
+## Texture streaming
+
+- The profile's `patches.py` sets the texture streaming pool to 800 MB. The game's Switch config gives 436 MB, and every non render target texture counts against that pool. After 20 minutes or more across many maps, the textures that stay resident filled it, and walls next to the camera stayed at low detail until a restart.
+- With 800 MB, texture memory stayed between 369 and 479 MB over a long session. It rises and falls with the scene.
+
 ## Quirks and known issues
 
-- Battles were not tested on Android.
 - The log shows a yield watchdog line for the GameThread in the first minute after launch. The game keeps running and it has no visible effect.

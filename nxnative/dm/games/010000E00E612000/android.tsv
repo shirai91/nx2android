@@ -1,0 +1,11 @@
+# Pixel Puzzle Makeout League on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity, NVN, SDK 10, update 1.0.3. Unity 2018.4.27f1: aborted when the intro movie stopped (its audio renderer's event destroyed during a render; core fix 15a80b140); the first start warms up about 3,000 pipelines behind a pink screen for about a minute
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v196608 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.makeoutleague
+orientation	landscape
+readme_image	docs/images/pixel-puzzle-makeout-league.jpg
+readme_tag	v0.5.1

@@ -1,0 +1,39 @@
+# Game profile of ASTRONEER (Switch, base game + update 1.45.1 = v2359296). Plays on Android (android.tsv)
+# Format: see dm/games/README.md
+# Unreal Engine 4 on SDK 11.4.3 over NVN, Wwise for its sound. Its one pak (version 11, index not encrypted, Zlib) keeps the shaders inline: the global shaders in
+# Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin and each material's in its .uexp, every shader an LZ4 block (uepak.inline_set, shader_split.ue_inline_shaders).
+# Started from the experimental port's survey (dm/games/profile_guess.py); its memory values held on the device.
+
+# ---- Identity ----
+title_id	0100E63013E60000
+program_id	0100E63013E60000
+
+# ---- App ----
+name	ASTRONEER
+ipa	Astroneer.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v2359296	1.45.1.0	main=b5b8dae91a3f36389ee61d2fc5506f59	subsdk0=507f19d1240d09d00992248e8a0fd77e	sdk=2d369d9999e3e10e665106f840ffff9b
+package	v2359296
+shader_versions	v2359296
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Astro/Content/Paks/pakchunk0-Switch.pak
+zip_store	.mp4:.pak:.ttf:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the shaders inline in the pak: the engine's (its global shader cache and its own materials) and the game's materials
+shader_groups	#Engine/=engine #Astro/=game
+shader_note	ASTRONEER shaders

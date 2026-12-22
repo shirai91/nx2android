@@ -1714,6 +1714,25 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         {
             SpvInstruction pointer = GetStoragePointer(context, operation, out AggregateType varType);
 
+            // nxnative: in a shader with shared-memory atomics, its 32-bit shared loads and stores are atomic too (the atomics' scope and semantics). Maxwell runs a warp
+            // in step, so a lane reads the atomic adds that other lanes did on the other side of a branch; with plain accesses and no barrier (a data race in Vulkan),
+            // Adreno gave a lane that skipped the branch its own earlier store. Monster Hunter Rise's terrain culling (compute eeeb02284c2a5054) zeroes [96 + lane],
+            // has the visible lanes add their chunks' index counts into [96 + run], then reads [96 + lane]: run n was lost whenever chunk n was culled, and village
+            // ground near the camera was not drawn
+            if (context.SharedAtomics && operation.StorageKind == StorageKind.SharedMemory && (varType == AggregateType.U32 || varType == AggregateType.S32))
+            {
+                SpvInstruction scope = context.Constant(context.TypeU32(), 1);
+                SpvInstruction semantics = context.Constant(context.TypeU32(), 0);
+
+                if (isStore)
+                {
+                    context.AtomicStore(pointer, scope, semantics, context.Get(varType, operation.GetSource(operation.SourcesCount - 1)));
+                    return OperationResult.Invalid;
+                }
+
+                return new OperationResult(varType, context.AtomicLoad(context.GetType(varType), pointer, scope, semantics));
+            }
+
             if (isStore)
             {
                 context.Store(pointer, context.Get(varType, operation.GetSource(operation.SourcesCount - 1)));

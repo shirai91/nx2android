@@ -25,3 +25,7 @@ env	DM_AUDREN_CATCHUP_FRAMES=200
 # With Turnip a submission that signals a timeline semaphore blocked in vkQueueSubmit for about a frame (13.9-17.5 ms) and 60 fps fell to 40-45 (PR #365, AYN Odin 2,
 # Adreno 740); with the fence ring the submit takes 0.05 ms. On Qualcomm's driver the ring cost nothing measurable (settings.tsv DM_VK_X_FENCES)
 env	DM_VK_X_FENCES=1
+# A switch between handheld and docked rebuilds the render targets: frames p90 29.7 ms, 7 of 64 late, and the governor stepped down to 40 fps. At 40 the clocks
+# drop and the work stays over the 60 fps budget (p90 17.8 ms handheld, 19.7 docked), so it never stepped back up, even back in handheld (AYN Odin 2, Turnip):
+# the governor starts again from 60 on each switch (settings.tsv DM_ADAPT_OPMODE_RESET)
+env	DM_ADAPT_OPMODE_RESET=1

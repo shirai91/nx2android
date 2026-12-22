@@ -9,6 +9,8 @@
 # DM_VK_PASS_SPLIT=128 with DM_VK_PASS_SPLIT_DEPTH=1 splits the long 1920x1080 pass (it has depth) so its first part reaches the GPU while the rest records. Same area and route on
 # 2026-11-23, three short runs (300-frame windows, median): p95 frame time 56 ms without the two rows, 38 ms with 128, 45 ms with 512; the log shows only the first three splits, so which passes 512 cut is not known.
 # Only a short session, including one crowded area, was played, in both modes, so the status stays wip until more of the game has been tested.
+# patches.py also holds 20:9 ultrawide cuts (the 3D target 1600x720 and the 2400x1080 output size). They are off by default (DM_CUTS_OFF=ultrawide below puts the original bytes back
+# at launch): they fix the output size for one screen, so a player with a 20:9 screen deletes that env.txt line.
 status	wip
 tested	v262144 Poco F5 (Snapdragon 7+ Gen 2, Adreno 725, Turnip 26.99.99)
 package	org.nx2a.t010062e01fe0c000
@@ -21,6 +23,7 @@ env	DM_PIN_REPLAY=prime
 env	DM_VK_PASS_SPLIT=128
 env	DM_VK_PASS_SPLIT_DEPTH=1
 env	DM_FPS_PIN=30
+env	DM_CUTS_OFF=ultrawide
 readme_name	Digimon Story: Time Stranger
 readme_image	docs/images/digimon-story-time-stranger.jpg
 readme_tag	v0.5.0

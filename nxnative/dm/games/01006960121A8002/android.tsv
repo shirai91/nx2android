@@ -1,0 +1,15 @@
+# Piczle Lines DX 500 More Puzzles! on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): program 2 of the Piczle Lines DX Bundle (01006960121A8000), port with --program 2.
+# Unreal Engine 4.16, shipping, deferred renderer; a pure UMG game: all its art is UI-domain materials (standard_Mat and its material instances) drawn by Slate.
+# First builds showed only the menu text. Device probes (2026-12-14) showed the material shader maps load (FMaterial::CacheShaders keeps all 32), Slate's material
+# batches find their shaders and draw (full-screen quads blended by the texture's alpha), but the art textures (BC 0x44/0x45/0x48/0x4b/0x9c, NVN flag 0x20 SPARSE
+# in ordinary 4 MB pools, flags 0xe2) were host images of zeros: their bytes are in guest memory, but a SPARSE texture was never uploaded from it ("gpu-written 0").
+# Fixed as for Refunct: game.tsv tex_sparse_upload on + DM_NVN_CPU_TEX2D_FIRST_USE=1 upload a SPARSE 2D texture from memory at its first use.
+# On the Y700 (2026-12-14, docked, DM_CTL + touch drags): the main menu, Play Puzzles, the tutorial puzzles by touch, a restart that keeps the save; 60 fps, frame work p50 2.4 ms. No black or flashing areas
+# (the black band behind a finished picture's name is the game's own banner).
+status	playable
+tested	v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.piczlelinesdx500
+orientation	landscape
+env	DM_NVN_CPU_TEX2D_FIRST_USE=1
+readme_image	docs/images/piczle-lines-dx-500-more-puzzles.jpg
+readme_tag	v0.5.1

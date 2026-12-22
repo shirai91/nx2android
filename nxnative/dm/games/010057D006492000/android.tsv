@@ -3,8 +3,26 @@
 # a 64-bit compare (patch_nso.py), the sparse tile layout queries and a virtual pool per streamed texture read through its page table (hle_nvn.c, gfx_vk_tex.c), and the automatic
 # block height for sparse textures smaller than a tile (nvn_tex.c: the menus' button frames and the travelers' signatures were scrambled).
 # Tested 2026-11-03 on the Red Magic Astra (NP05J, Snapdragon 8 Elite, Adreno 830, Android 16): the boot, the title, a new game, the traveler selection and its confirmation at 30 fps,
-# no red log line. Not yet seen: a story opening, a battle.
-status	boots
-tested	v327680 Red Magic Astra NP05J (Snapdragon 8 Elite, Adreno 830, Android 16)
+# no red log line.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the language notice, the
+# title, a new game as Cyrus, the opening in the classroom, the tutorials, free walking through the academy halls, the main menu, handheld. 30 fps by itself (the game's
+# own cap, as on Switch: frame work p50 33.3 ms, GPU about 3 ms), footprint about 1.5 GB. Frame captures while walking (150 frames): no flash, luma steady.
+# Black areas judged normal: hard black notches under the front edge of raised floors (classroom, throne room) stay fixed to the floor and shrink with the camera's
+# parallax, so they are the dark space below the floor slab, not a rendering fault; the dark vignette of the traveler map is the art.
+# The yes/no confirmation shows no cursor until a D-pad press (the game's own focus; A alone does nothing there). One red line: the yield watchdog (a game thread at
+# sdk+0xa2f578 yields about 21,000 times a second): costs CPU only.
+# 60 fps since 2026-12-09: fps_locks.tsv raises Unreal's t.MaxFPS (the game's own cap of 30) to 60, as the OCTOPATH TRAVELER 0 and II profiles do. On the Legion Y700:
+# frame time p50 16.6 / p95 18.4 ms from the title on, through the classroom story and walking through the academy halls. Frame captures (330 frames) at 60:
+# no block of the picture goes black for a frame; only the 1-pixel outlines of the pixel art shift as the camera scrolls.
+# Later on 2026-12-09: a new game as Therion, his prologue in Bolderfall at night, free walking through the town, the main menu, a save at a save point (slot 1,
+# "Save successful"), the app closed and started again, Continue, the save and an autosave listed, the save loaded back to the same spot. Frame captures while
+# walking through the town at night (60 frames): no block goes black for a frame; the dark blue night sky and the dark cliff faces are the scene's lighting.
+# Battle (2026-12-09, new game as H'aanit, Provoke on a fledgling hunter in S'warkii): the battle transition, Summon Beast,
+# BREAK, hit effects and smoke drew correctly; 300 captured frames had no one-frame black blocks. The black frames at the
+# start are the game's own transition (the field breaks into pieces and goes to black), not a bug.
+status	playable
+tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 package	org.nx2a.t010057d006492000
 orientation	landscape
+readme_image	docs/images/octopath-traveler.jpg
+readme_tag	v0.5.1

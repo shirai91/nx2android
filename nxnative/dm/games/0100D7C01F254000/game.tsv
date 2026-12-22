@@ -1,0 +1,23 @@
+# Based on nxnative c698ab830284913d6e47fad1418ab234ea9e6bee.
+# NX2Android bring-up uses the provisional Unreal layout from #468 and the original 30 fps cap.
+title_id	0100D7C01F254000
+program_id	0100D7C01F254000
+name	DRAGON QUEST I & II HD-2D Remake
+ipa	DragonQuest12Hd2dRemake.ipa
+app_category	public.app-category.games
+build	v131072	1.0.2	main=ddb633241838c09038ff06706f68aecc	subsdk0=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v131072
+shader_versions	v131072
+modules	main subsdk0 sdk
+romfs_marker	Nicola/Content/Paks/Nicola-Switch.pak
+zip_store	.pak:.metallib
+depth_mode	zero
+fps_target	30
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x5000000
+pad_layout	full
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	DRAGON QUEST I & II HD-2D Remake shaders

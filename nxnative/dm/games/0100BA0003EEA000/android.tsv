@@ -1,0 +1,12 @@
+# Picross S on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Jupiter, NVN, SDK 13, update 1.6.1; 547 shaders, all translated. Porter's provisional profile as generated, with no core change.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the tutorial
+# prompt, the input method choice, puzzle P001 solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time).
+# 60 fps, footprint about 710 MB. Flashes and black areas checked with frame captures through the clear (40 frames, no one-frame black blocks): the dark backdrop that
+# fades in behind the finished picture is the game's own.
+status	playable
+tested	v524288 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.picrosss
+orientation	landscape
+readme_image	docs/images/picross-s.jpg
+readme_tag	v0.5.1

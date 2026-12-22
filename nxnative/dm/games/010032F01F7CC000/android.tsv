@@ -1,0 +1,13 @@
+# Five Nights at Freddy's: Help Wanted 2 on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine 4 (IoStore paks), NVN, SDK 17, update v131072. The game asks for the Steel Wool EULA at its first start; the player accepts it by hand.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL after the
+# EULA was accepted on the tablet: the title, the main menu, a new game (intro film, Bonnie Bowl, the first task's tutorial), the hub terminal, and the save
+# loaded after a restart (the EULA and the intro skipped, the hub reached at once). 30 fps, the game's own rate.
+# Flashes and black areas checked with frame captures in the intro and the first task: the dark areas are the game's own unlit rooms; the two one-frame
+# block changes found were dark edges that moved with the camera, not flashes.
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafhelpwanted2
+orientation	landscape
+readme_image	docs/images/five-nights-at-freddys-help-wanted-2.jpg
+readme_tag	v0.5.1

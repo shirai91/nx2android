@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "gfx_vk_gs_batch.h"
 
 enum { GS_BUFFER = 1, GS_OUTPUT = 2 };
 typedef struct {
@@ -267,4 +268,151 @@ uint32_t *spv_gs_split(const uint32_t *w, uint32_t nw, int mode, uint32_t *onw, 
 fail:
     if (why && nwhy) snprintf(why, nwhy, "%s", reason);
     free(out); free(zero); free(t); return NULL;
+}
+
+typedef struct {
+    uint32_t type, pointee, sc, first, last, next, binding;
+    uint8_t has_binding, pointer;
+    uint64_t bmask[2];
+} gsacc_id;
+
+static int gsacc_or(uint64_t dst[2], const uint64_t src[2]) {
+    uint64_t a = dst[0] | src[0], b = dst[1] | src[1];
+    int changed = a != dst[0] || b != dst[1];
+    dst[0] = a; dst[1] = b;
+    return changed;
+}
+static void gsacc_mark(uint8_t *out_acc, int nbind, const uint64_t bmask[2], uint8_t bits) {
+    for (int w = 0; w < 2; w++) {
+        uint64_t m = bmask[w];
+        while (m) {
+            int k = w * 64 + __builtin_ctzll(m);
+            if (k < nbind) out_acc[k] |= bits;
+            m &= m - 1;
+        }
+    }
+}
+
+// Classify buffer memory accesses (GS_ACC_*) per SPIR-V binding number.
+// Propagates binding sets forward through access chains, copies, selects, phis,
+// and helper pointer parameters. Falls back to GS_ACC_ALL on any unexpected form.
+int spv_gs_buf_access(const uint32_t *w, uint32_t nw, const uint16_t *bindings, uint8_t *out_acc, int nbind) {
+    if (nbind <= 0) return 1;
+    if (!bindings || !out_acc) return 0;
+    memset(out_acc, 0, (size_t)nbind);
+    if (!w || nw < 5 || w[0] != 0x07230203 || nbind > 128) goto fallback;
+    uint32_t bound = w[3];
+    if (!bound || bound > 1048576) goto fallback;
+    gsacc_id *t = calloc(bound, sizeof *t);
+    if (!t) goto fallback;
+
+    uint32_t fn = 0;
+    for (uint32_t i = 5; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 65535; const uint32_t *x = w + i;
+        if (!n || n > nw - i) goto fail_free;
+        if (op > 366 || op == 259 || op == 318 || op == 319) goto fail_free;
+        if (gs_result(op)) {
+            if (n < 3 || x[1] >= bound || x[2] >= bound) goto fail_free;
+            t[x[2]].type = x[1];
+        }
+        if (op == 71 && n >= 4 && x[2] == 33) {
+            if (x[1] >= bound) goto fail_free;
+            t[x[1]].has_binding = 1; t[x[1]].binding = x[3];
+        }
+        if (op == 32) {
+            if (n != 4 || x[1] >= bound || x[3] >= bound) goto fail_free;
+            if (x[2] == 5349) goto fail_free; // PhysicalStorageBuffer
+            t[x[1]].pointer = 1; t[x[1]].sc = x[2]; t[x[1]].pointee = x[3];
+        }
+        if (op == 54) { if (n != 5) goto fail_free; fn = x[2]; }
+        if (op == 55) {
+            if (n != 3 || !fn) goto fail_free;
+            if (t[fn].last) t[t[fn].last].next = x[2]; else t[fn].first = x[2];
+            t[fn].last = x[2];
+        }
+        if (op == 56) fn = 0;
+        i += n;
+    }
+
+    // Seed buffer/uniform OpVariables and validate pointer instructions once.
+    for (uint32_t i = 5; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 65535; const uint32_t *x = w + i;
+        if (op == 59) {
+            if (n < 4 || !t[x[1]].pointer) goto fail_free;
+            if (x[3] == 12 || x[3] == 2) { // StorageBuffer or Uniform (Block / BufferBlock)
+                if (!t[x[2]].has_binding) goto fail_free;
+                for (int k = 0; k < nbind; k++)
+                    if (bindings[k] == t[x[2]].binding)
+                        t[x[2]].bmask[k >> 6] |= 1ull << (k & 63);
+            }
+        }
+        if ((op == 65 || op == 66 || op == 67) && (n < 4 || x[3] >= bound)) goto fail_free;
+        if (op == 83 && t[x[1]].pointer && (n != 4 || x[3] >= bound)) goto fail_free;
+        if ((op == 169 || op == 245) && t[x[1]].pointer) {
+            uint32_t start = op == 169 ? 4 : 3, step = op == 169 ? 1 : 2;
+            for (uint32_t j = start; j < n; j += step) if (x[j] >= bound) goto fail_free;
+        }
+        if (op == 57) {
+            if (n < 4 || x[3] >= bound || t[x[1]].pointer) goto fail_free;
+            uint32_t p = t[x[3]].first;
+            for (uint32_t j = 4; j < n; j++) { if (!p || x[j] >= bound) goto fail_free; p = t[p].next; }
+            if (p) goto fail_free;
+        }
+        if (op == 61 && t[x[1]].pointer) goto fail_free;
+        if (gs_result(op) && t[x[1]].pointer && op != 55 && op != 59 && op != 65 && op != 66 && op != 67 && op != 83 && op != 169 && op != 245)
+            goto fail_free;
+        i += n;
+    }
+
+    int changed;
+    do {
+        changed = 0;
+        for (uint32_t i = 5; i < nw;) {
+            uint32_t n = w[i] >> 16, op = w[i] & 65535; const uint32_t *x = w + i;
+            if (op == 65 || op == 66 || op == 67) changed |= gsacc_or(t[x[2]].bmask, t[x[3]].bmask);
+            else if (op == 83 && t[x[1]].pointer) changed |= gsacc_or(t[x[2]].bmask, t[x[3]].bmask);
+            else if ((op == 169 || op == 245) && t[x[1]].pointer) {
+                uint32_t start = op == 169 ? 4 : 3, step = op == 169 ? 1 : 2;
+                for (uint32_t j = start; j < n; j += step) changed |= gsacc_or(t[x[2]].bmask, t[x[j]].bmask);
+            } else if (op == 57) {
+                uint32_t p = t[x[3]].first;
+                for (uint32_t j = 4; j < n; j++, p = t[p].next)
+                    if (t[t[p].type].pointer) changed |= gsacc_or(t[p].bmask, t[x[j]].bmask);
+            }
+            i += n;
+        }
+    } while (changed);
+
+    for (uint32_t i = 5; i < nw;) {
+        uint32_t n = w[i] >> 16, op = w[i] & 65535; const uint32_t *x = w + i;
+        if (op == 61) {
+            if (n < 4 || x[3] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[3]].bmask, GS_ACC_RD_PLAIN);
+        } else if (op == 62) {
+            if (n < 3 || x[1] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[1]].bmask, GS_ACC_WR_PLAIN);
+        } else if (op == 63 || op == 64) {
+            if (n < 3 || x[1] >= bound || x[2] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[1]].bmask, GS_ACC_WR_PLAIN);
+            gsacc_mark(out_acc, nbind, t[x[2]].bmask, GS_ACC_RD_PLAIN);
+        } else if (op == 227) {
+            if (n < 4 || x[3] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[3]].bmask, GS_ACC_RD_ATOMIC);
+        } else if (op == 228) {
+            if (n < 2 || x[1] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[1]].bmask, GS_ACC_WR_ATOMIC);
+        } else if (op >= 229 && op <= 242) {
+            if (n < 4 || x[3] >= bound) goto fail_free;
+            gsacc_mark(out_acc, nbind, t[x[3]].bmask, GS_ACC_RD_ATOMIC | GS_ACC_WR_ATOMIC);
+        }
+        i += n;
+    }
+
+    free(t);
+    return 1;
+fail_free:
+    free(t);
+fallback:
+    memset(out_acc, GS_ACC_ALL, (size_t)nbind);
+    return 0;
 }

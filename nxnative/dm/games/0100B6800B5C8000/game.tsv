@@ -1,0 +1,40 @@
+# Graveyard Keeper: Unity 2018.3.6f1 IL2CPP with FMOD on SDK 7.3.2, update 1.3.10 (v393216, shown in game as ver. 1.310).
+# Made from the survey's provisional profile (dm/games/profile_guess.py); the memory keys are the survey's and held on Android (boot, a new game, a save, 10 minutes of play).
+
+# ---- Identity ----
+title_id	0100B6800B5C8000
+program_id	0100B6800B5C8000
+
+# ---- App ----
+name	Graveyard Keeper
+ipa	GraveyardKeeper.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v393216	1.0.0.4633	main=9356531edd2ec448a0463a73c8c676d3	subsdk0=95501e203c3f39918fcc7c25fee7cc84	sdk=fcf93a41b08c5193a1410d262602dc62
+package	v393216
+shader_versions	v393216
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.assets.resS
+zip_store	.assets:.dat:.default:.png:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Graveyard Keeper shaders
+
+# ---- Frame pacing ----
+# The game asks for present interval 2 (30 fps, as on the Switch) and steps by Unity's frame time: on the Y700 a 0.5 s walk moved the view 206 px at 60 fps
+# and 208-210 px at 30 (DM_FPS_PIN=30), so one frame per display tick plays at the same speed, at 60 fps.
+present_interval	display

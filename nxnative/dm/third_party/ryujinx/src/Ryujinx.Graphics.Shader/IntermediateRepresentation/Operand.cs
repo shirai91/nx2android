@@ -6,6 +6,9 @@ namespace Ryujinx.Graphics.Shader.IntermediateRepresentation
 {
     class Operand
     {
+        // Android's shader builder opts in per profile; off preserves other games and iOS behavior.
+        internal static readonly bool CbufBounds = Environment.GetEnvironmentVariable("DM_SHADER_CBUF_BOUNDS") == "1";
+
         private const int CbufSlotBits = 5;
         private const int CbufSlotLsb = 32 - CbufSlotBits;
         private const int CbufSlotMask = (1 << CbufSlotBits) - 1;

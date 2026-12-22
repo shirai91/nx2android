@@ -1,0 +1,26 @@
+# Mortal Kombat 11, update 1.0.26 (v1703936), SDK 9.3.1 (NVN).
+# Tested on RedMagic 11 Pro (NX809J, Adreno 840) with Turnip Gen8 V39 patched (Mesa 27.0.0-devel, git-2648b2059f) on PR #723 (bbe108ab2c1c9d5fbd1e87171a852ee9abe8185b) and PR #724 (8bb4a4e71595f8457bd75e66c1a5e67da120af92).
+# Played Konquer Story mode and Klassic Towers for 30 minutes (data pack with 31 DLCs): 30 fps in menus and Fatalities/fight endings (built-in caps), 60 fps in fights. Earlier tests also used Docked mode + Super Resolution.
+# Also tested on Redmi Turbo 3.
+# Opt-in runtime/translator scoping for MK11:
+# - DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP=1: accept capacity 0 in native-texture movie output when Data() is a valid NVNtexture.
+# - DM_MOVIE_RESET_STATE=1: reset AVC timestamp remapping and clear stale AAC packet state on movie decoder reset/flush.
+# - DM_SHADER_CBUF_BOUNDS=1: treat RZ-based LDC offsets as unsigned absolute and clamp folded constant-buffer loads to the 64 KiB bank during shader translation.
+# - DM_VK_GRAPHICS_STORAGE_WRITE=1: disable descriptor memoization and mark storage buffers GPU-written for writable graphics shaders.
+# - DM_VK_TYPED_COLOR_OUTPUT=1: build typed colour-output fragment shader variants matching attachment format classes.
+# - DM_VK_UBO_SAMPLER_MERGE=1: OR the separate UBO sampler word into single-element RS_UBO bindless texture handles.
+status	playable
+tested	v1703936 RedMagic 11 Pro NX809J (Adreno 840; Turnip Gen8 V39 patched, Mesa 27.0.0-devel git-2648b2059f)
+package	org.nx2a.mk11
+orientation	landscape
+readme_image	docs/images/mortal-kombat-11.jpg
+readme_tag	v0.5.1
+env	DM_FPS_PIN=60
+env	DM_MOVIE_NATIVE_TEXTURE_ZERO_CAP=1
+env	DM_MOVIE_RESET_STATE=1
+env	DM_SHADER_CBUF_BOUNDS=1
+env	DM_VK_DISPLAY_STORAGE=1
+env	DM_VK_GRAPHICS_STORAGE_WRITE=1
+env	DM_VK_STORAGE_USAGE=1
+env	DM_VK_TYPED_COLOR_OUTPUT=1
+env	DM_VK_UBO_SAMPLER_MERGE=1

@@ -1,0 +1,22 @@
+status	playable
+tested	1.0.9 AYN Odin 2 (Adreno 740, Android 13, Turnip)
+package	org.nx2a.sakunaofriceruin
+orientation	landscape
+# Vulkan driver: Turnip (tested with KIMCHI turnip v26.0.0_R8). The perf figures below were taken with the device's Qualcomm driver (a debug build ported
+# without --vulkan-driver, log: "no libadrenotools in the APK").
+vulkan_driver	turnip
+# Frame rate: the game's own. It runs 60 fps in dungeons and combat and 30 in its other scenes (the owner, 2026-12-16;
+# its farm, village and cutscenes), by its present interval: 1 → 2 at its logos,
+# 0 ↔ 1 from main+0x465100 when a dungeon frame runs long (its own 60/30 controller, 100-170 changes a minute in the cave on the Odin 2). No fps_ceiling and
+# no --fps60 lock. The adaptive governor is off (DM_ADAPTIVE_FPS=0): a step of ours under that controller (40 fps at 343 s, frames p90 13 ms) only made
+# it flip faster until the governor gave up ("60 fps for good"), and 40 is not a rate the game asks for.
+# Measured 2026-12-16 (Odin 2, docked 1080p, gamepad off, debug build, DM_VK_PASS_TIMES=1): the 3D renders at 1360x765 RGBA16F and is upscaled; GPU
+# 7.1 ms a frame standing in the cave (248 draws), 12-15 ms in combat (450-650 draws), half of it the game's main scene pass. 4.6-5.1 W at 60 fps,
+# 3.5 W pinned at 30. Skipped: DM_VK_X_DEPTH (debug only, at most 0.4 ms GPU), descriptor-set reuse (core, 1 ms CPU in combat, 21% reused),
+# dynamic resolution (no render-scale stub for this game), a 30 fps cap (not the game's rate in dungeons).
+# Turnip, release build, same device, combat in the cave (30 s, first launch, pipeline cache still filling): 5.5 W (4.7-6.8), GPU 77% busy at 485 MHz,
+# 1.67 CPU cores (main thread 66%), CPU and GPU 55-60 C; 22 long frames of 25 ms (GPU 10-13 ms) in the game's own 60/30 flips. The purple fog over the
+# water at the bottom of the screen looks the same on Turnip and on the Qualcomm driver: the game's art.
+env	DM_ADAPTIVE_FPS=0
+readme_image	docs/images/sakuna-of-rice-and-ruin.jpg
+readme_tag	v0.5.0

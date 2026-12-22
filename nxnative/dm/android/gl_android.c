@@ -23,6 +23,8 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 #define GLOG(...) LOG("[gl] " __VA_ARGS__)
 #define RED1(...) do { static int once_; if (!once_) { once_ = 1; LOG("[gl] [RED] " __VA_ARGS__); } } while (0)
@@ -182,9 +184,41 @@ GLW(glCompressedTexImage2D, void, GLenum t, GLint l, GLenum f, GLsizei w, GLsize
 GLW_STACK(glCompressedTexImage3D, void, GLenum t, GLint l, GLenum f, GLsizei w, GLsizei h, GLsizei d, GLint b, GLsizei n, const void *p) { cup_t c = {0, 3, t, l, 0, 0, 0, w, h, d, f, n, p, b}; gl_big(cup_run, &c); }
 GLW_STACK(glCompressedTexSubImage2D, void, GLenum t, GLint l, GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLsizei n, const void *p) { cup_t c = {1, 2, t, l, x, y, 0, w, h, 1, f, n, p, 0}; gl_big(cup_run, &c); }
 GLW_STACK(glCompressedTexSubImage3D, void, GLenum t, GLint l, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d, GLenum f, GLsizei n, const void *p) { cup_t c = {1, 3, t, l, x, y, z, w, h, d, f, n, p, 0}; gl_big(cup_run, &c); }
+// DM_GL_DEBUG=1: a texture call the driver refuses is logged with its arguments (the first 16)
+static int gl_dbg(void) { static int d = -1; if (d < 0) { const char *e = getenv("DM_GL_DEBUG"); d = e && *e == '1'; } return d; }
+static void gl_dbg_check(const char *what, GLenum t, GLint lv, GLint ifmt, GLsizei w, GLsizei h, GLenum f, GLenum ty) {
+    REAL(GLenum, glGetError, void); static int n; GLenum e = r_glGetError();
+    if (e && n++ < 16) LOG("[gl] [RED] %s target %#x level %d internal format %#x %dx%d format %#x type %#x: GL error %#x", what, t, lv, ifmt, w, h, f, ty, e);
+}
+// Opt-in (env DM_GL_ZERO_TEX=1, a profile's env row): a 2D texture made with no data (glTexStorage2D, glTexImage2D with no pixels) is cleared to 0. OpenGL ES leaves its
+// content undefined and Adreno hands out memory as it was; the Switch's driver gives zeros, and Clickteam Fusion (Ultimate Custom Night, Pizzeria Simulator) writes only
+// part of its text surfaces and expects the rest transparent: a dotted green grid with older text in it lay over the office and the menus
+static void zero_tex(GLenum t, GLint l0, GLint nl) {
+    static int on = -1; if (on < 0) { const char *e = getenv("DM_GL_ZERO_TEX"); on = e && atoi(e) != 0; if (on) GLOG("textures made with no data are cleared to 0 (DM_GL_ZERO_TEX)"); }
+    if (!on || t != GL_TEXTURE_2D) return;
+    REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(void, glGenFramebuffers, GLsizei, GLuint *);
+    REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint); REAL(GLenum, glCheckFramebufferStatus, GLenum); REAL(GLboolean, glIsEnabled, GLenum);
+    REAL(void, glDisable, GLenum); REAL(void, glEnable, GLenum); REAL(void, glClearColor, float, float, float, float); REAL(void, glClear, GLbitfield);
+    REAL(void, glGetFloatv, GLenum, float *); REAL(void, glGetBooleanv, GLenum, GLboolean *); REAL(void, glColorMask, GLboolean, GLboolean, GLboolean, GLboolean);
+    static GLuint fbo; if (!fbo) r_glGenFramebuffers(1, &fbo);
+    GLint tex = 0, df = 0; r_glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
+    if (!tex) return;
+    GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD), cm[4]; float cc[4]; r_glGetBooleanv(0x0C23, cm); r_glGetFloatv(0x0C22, cc);
+    if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
+    r_glColorMask(1, 1, 1, 1); r_glClearColor(0, 0, 0, 0);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    for (GLint l = l0; l < l0 + nl; l++) {
+        r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, (GLuint)tex, l);
+        if (r_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == 0x8CD5) r_glClear(GL_COLOR_BUFFER_BIT);   // FRAMEBUFFER_COMPLETE: a colour-renderable format
+    }
+    r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)df);
+    r_glColorMask(cm[0], cm[1], cm[2], cm[3]); r_glClearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
+}
 // Immutable storage in a BC format: the decoded format instead; a legacy unsized one as RGBA8 (see below)
 GLW(glTexStorage2D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h) { REAL(void, glTexStorage2D, GLenum, GLsizei, GLenum, GLsizei, GLsizei); bcfmt b; GLenum ff = bc_of(f, &b) ? b.ifmt : (f == 0x1906 || f == 0x1909 || f == 0x190A) ? GL_RGBA8 : f;
-    r_glTexStorage2D(t, levels, ff, w, h); }
+    r_glTexStorage2D(t, levels, ff, w, h); zero_tex(t, 0, levels); }
 GLW(glTexStorage3D, void, GLenum t, GLsizei levels, GLenum f, GLsizei w, GLsizei h, GLsizei d) { REAL(void, glTexStorage3D, GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei); bcfmt b; r_glTexStorage3D(t, levels, bc_of(f, &b) ? b.ifmt : f, w, h, d); }
 // More than 8 integer arguments, passed through on the big stack
 typedef struct { uint64_t a[16]; } args_t;
@@ -232,7 +266,8 @@ static GLint ifmt_ok(GLint ifmt, GLenum fmt, GLenum type) {
 // GL_ALPHA / GL_LUMINANCE / GL_LUMINANCE_ALPHA uploads are converted to RGBA8 because glTexStorage2D needs a sized format and a texture stored as RGBA8 cannot
 // later be uploaded with GL_ALPHA / GL_LUMINANCE through glTexSubImage2D. Pass-through (internalformat = format) works on the Adreno 730; the conversion is kept for
 // that storage / sub-upload contract, not because the driver rejects these formats. Converted with the desktop sampling semantics (alpha → 0,0,0,a;
-// luminance → v,v,v,255; luminance-alpha → v,v,v,a).
+// luminance → v,v,v,255; luminance-alpha → v,v,v,a). GL_BGRA (desktop GL's) is a format OpenGL ES refuses with RGBA8 storage (GL_INVALID_OPERATION, "pixel buffer
+// format is not compatible with level format": Five Nights at Freddy's: Sister Location's 1280x720 frames, Clickteam), so it is swizzled to RGBA here too.
 // One legacy image converted to RGBA8. The source is read with the game's unpack state: a bound GL_PIXEL_UNPACK_BUFFER is mapped at the pointer's offset (a NULL
 // pointer is offset 0, a valid source), and the rows carry the GL_UNPACK_ALIGNMENT padding and the ROW_LENGTH / SKIP_ROWS / SKIP_PIXELS the game set. Returns a
 // tightly packed buffer, or NULL when there is no data or the map/malloc failed (the caller then passes the game's own internalformat and pointer through)
@@ -243,7 +278,7 @@ static unsigned char *legacy_rgba(GLenum f, GLsizei w, GLsizei h, const void *sr
     r_glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo); r_glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
     r_glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row); r_glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skr); r_glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skp);
     if (!pbo && !src) return NULL;
-    int bpp = (f == 0x190A) ? 2 : 1, al = align > 0 ? align : 1;
+    int bpp = (f == 0x190A) ? 2 : (f == 0x80E1) ? 4 : 1, al = align > 0 ? align : 1;
     size_t stride = (size_t)(row > 0 ? row : w) * bpp;
     stride = (stride + (size_t)al - 1) / (size_t)al * (size_t)al;
     size_t off = (size_t)skr * stride + (size_t)skp * bpp, need = off + (size_t)(h - 1) * stride + (size_t)w * bpp;
@@ -255,7 +290,8 @@ static unsigned char *legacy_rgba(GLenum f, GLsizei w, GLsizei h, const void *sr
         const unsigned char *base = s + off;
         for (GLsizei y = 0; y < h; y++) {
             const unsigned char *r0 = base + (size_t)y * stride; unsigned char *o = d + (size_t)y * (size_t)w * 4;
-            if (f == 0x190A) for (GLsizei x = 0; x < w; x++) { unsigned char l = r0[x * 2], a = r0[x * 2 + 1]; o[x * 4] = l; o[x * 4 + 1] = l; o[x * 4 + 2] = l; o[x * 4 + 3] = a; }
+            if (f == 0x80E1) for (GLsizei x = 0; x < w; x++) { o[x * 4] = r0[x * 4 + 2]; o[x * 4 + 1] = r0[x * 4 + 1]; o[x * 4 + 2] = r0[x * 4]; o[x * 4 + 3] = r0[x * 4 + 3]; }
+            else if (f == 0x190A) for (GLsizei x = 0; x < w; x++) { unsigned char l = r0[x * 2], a = r0[x * 2 + 1]; o[x * 4] = l; o[x * 4 + 1] = l; o[x * 4 + 2] = l; o[x * 4 + 3] = a; }
             else if (f == 0x1909) for (GLsizei x = 0; x < w; x++) { unsigned char l = r0[x]; o[x * 4] = l; o[x * 4 + 1] = l; o[x * 4 + 2] = l; o[x * 4 + 3] = 255; }
             else for (GLsizei x = 0; x < w; x++) { o[x * 4] = 0; o[x * 4 + 1] = 0; o[x * 4 + 2] = 0; o[x * 4 + 3] = r0[x]; }
         }
@@ -272,21 +308,26 @@ static uint64_t p_glTexImage2D(void *v) { args_t *x = v; REAL(void, glTexImage2D
     GLint fixed = ifmt_ok(ifmt, f, ty); const void *px = A(8, const void *); unsigned char *conv = NULL; unpack_t u; int plain = 0;
     // Every level that carries data is converted, not only level 0: the driver would read 4 bytes a texel past the game's 1- or 2-byte buffer. A level with no data
     // still needs the RGBA8 storage that the lower levels were uploaded into. A bound unpack buffer at offset 0 (px == NULL) is data too.
-    if (ty == GL_UNSIGNED_BYTE && GL_LEGACY_FMT(f)) {
+    if (ty == GL_UNSIGNED_BYTE && (GL_LEGACY_FMT(f) || f == 0x80E1)) {
         if (px || unpack_bound()) {
             conv = legacy_rgba(f, w, h, px);
             if (conv) { fixed = GL_RGBA8; f = GL_RGBA; px = conv; unpack_plain(&u); plain = 1; }
             else fixed = ifmt;   // the map or malloc failed: the game's own internalformat, so its format and pointer still match
         } else { fixed = GL_RGBA8; f = GL_RGBA; }
     }
+    if (gl_dbg()) gl_dbg_check("(before) glTexImage2D", t, level, fixed, w, h, f, ty);
     r_glTexImage2D(t, level, fixed, w, h, A(5, GLint), f, ty, px);
+    if (gl_dbg()) gl_dbg_check("glTexImage2D", t, level, fixed, w, h, f, ty);
+    if (!px && !unpack_bound()) zero_tex(t, level, 1);   // no data: cleared with DM_GL_ZERO_TEX (above)
     if (plain) unpack_restore(&u);
     free(conv); return 0; }
 static uint64_t p_glTexSubImage2D(void *v) { args_t *x = v; REAL(void, glTexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
     GLenum t = A(0, GLenum), f = A(6, GLenum), ty = A(7, GLenum); GLsizei w = A(4, GLsizei), h = A(5, GLsizei); const void *px = A(8, const void *); unsigned char *conv = NULL; unpack_t u; int plain = 0;
     // Every level, as in glTexImage2D: a mip level left as GL_ALPHA / GL_LUMINANCE into RGBA8 storage fails with GL_INVALID_OPERATION and stays empty
-    if (ty == GL_UNSIGNED_BYTE && GL_LEGACY_FMT(f)) { conv = legacy_rgba(f, w, h, px); if (conv) { f = GL_RGBA; px = conv; unpack_plain(&u); plain = 1; } }
+    if (ty == GL_UNSIGNED_BYTE && (GL_LEGACY_FMT(f) || f == 0x80E1)) { conv = legacy_rgba(f, w, h, px); if (conv) { f = GL_RGBA; px = conv; unpack_plain(&u); plain = 1; } }
+    if (gl_dbg()) gl_dbg_check("(before) glTexSubImage2D", t, A(1, GLint), 0, w, h, f, ty);
     r_glTexSubImage2D(t, A(1, GLint), A(2, GLint), A(3, GLint), w, h, f, ty, px);
+    if (gl_dbg()) { GLint tf = 0; gl_dbg_check("glTexSubImage2D", t, A(1, GLint), tf, w, h, f, ty); }
     if (plain) unpack_restore(&u);
     free(conv); return 0; }
 static uint64_t p_glTexImage3D(void *v) { args_t *x = v; REAL(void, glTexImage3D, GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
@@ -301,6 +342,13 @@ GLW_STACK(glTexImage2D, void, GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsizei
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTexImage2D, &x); }
 GLW_STACK(glTexSubImage2D, void, GLenum a0, GLint a1, GLint a2, GLint a3, GLsizei a4, GLsizei a5, GLenum a6, GLenum a7, const void *a8) {
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTexSubImage2D, &x); }
+// OpenGL 4.5's direct-state upload, which OpenGL ES does not have: bind, upload, bind back. Pizzeria Simulator's cOGLScreenSurface::BlitFrom calls it (a null pointer before)
+static uint64_t p_glTextureSubImage2D(void *v) { args_t *x = v; REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindTexture, GLenum, GLuint);
+    GLint t0 = 0; r_glGetIntegerv(GL_TEXTURE_BINDING_2D, &t0); r_glBindTexture(GL_TEXTURE_2D, A(0, GLuint));
+    args_t y = {{GL_TEXTURE_2D, x->a[1], x->a[2], x->a[3], x->a[4], x->a[5], x->a[6], x->a[7], x->a[8]}}; p_glTexSubImage2D(&y);
+    r_glBindTexture(GL_TEXTURE_2D, (GLuint)t0); return 0; }
+GLW_STACK(glTextureSubImage2D, void, GLuint a0, GLint a1, GLint a2, GLint a3, GLsizei a4, GLsizei a5, GLenum a6, GLenum a7, const void *a8) {
+    args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, a6, a7, (uint64_t)a8}}; gl_big(p_glTextureSubImage2D, &x); }
 GLW_STACK(glTexImage3D, void, GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLenum a7, GLenum a8, const void *a9) {
     args_t x = {{a0, (uint64_t)a1, (uint64_t)a2, (uint64_t)a3, (uint64_t)a4, (uint64_t)a5, (uint64_t)a6, a7, a8, (uint64_t)a9}}; gl_big(p_glTexImage3D, &x); }
 GLW_STACK(glTexSubImage3D, void, GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLenum a9, const void *a10) {
@@ -323,10 +371,142 @@ GLW(glClipControl, void, GLenum origin, GLenum depth) {
 }
 GLW(glFrameTerminatorGREMEDY, void, void) {}
 GLW(glStringMarkerGREMEDY, void, GLsizei n, const void *s) { (void)n; (void)s; }
+// Opt-in (env DM_GL_STRAY_SEMI=1, a profile's env row): a ';' after a function body, `void main() {...};`, is accepted by NVIDIA's compiler but is a syntax error on Adreno's ("ERROR: 0:17: ';'
+// : Syntax error"), so the game's movie shaders failed and its frames stayed black. Each such ';' becomes a space (line numbers stay); struct and block bodies keep theirs.
+static int sp_(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static char *strip_stray_semi(const char *src, size_t n, int *hits) {
+    char *o = malloc(n + 1); if (!o) return NULL; memcpy(o, src, n); o[n] = 0;
+    int depth = 0; long open = -1;
+    for (size_t i = 0; i < n; i++) {
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '/') { while (i < n && o[i] != '\n') i++; continue; }
+        if (o[i] == '/' && i + 1 < n && o[i + 1] == '*') { i += 2; while (i + 1 < n && !(o[i] == '*' && o[i + 1] == '/')) i++; i++; continue; }
+        if (o[i] == '{') { if (depth++ == 0) open = (long)i; }
+        else if (o[i] == '}' && depth > 0 && --depth == 0) {
+            long b = open - 1; while (b >= 0 && sp_(o[b])) b--;
+            size_t j = i + 1; while (j < n && sp_(o[j])) j++;
+            if (b >= 0 && o[b] == ')' && j < n && o[j] == ';') { o[j] = ' '; (*hits)++; }
+        }
+    }
+    return o;
+}
+// Desktop GLSL: the Switch's driver compiles desktop versions too, OpenGL ES rejects them ("ERROR: Invalid #version"; Five Nights at Freddy's: Sister Location's Clickteam
+// runtime sends `#version 450` with its sprite shaders and NanoVG's `#version 150 core`, then crashed on the failed program). A `#version` of 130 or more without `es` (in/out
+// GLSL, the same language as ES 3) becomes `#version 320 es` with GL_EXT_shader_implicit_conversions (desktop GLSL converts int to float by itself: `if (invert > 0)` on
+// a float) and default precisions, which desktop GLSL does not need: highp, as desktop GL computes. Older desktop versions (attribute / varying) are left to the driver.
+// Desktop GLSL 4.20's initializer lists for arrays, `vec2 offsets[12] = { vec2(..), .. };` (Sister Location's DualGlow effect shader), are a syntax error in GLSL ES:
+// each becomes the array constructor `vec2 offsets[12] = vec2[12]( vec2(..), .. );` (a trailing comma dropped). One level only: a list with a list inside it (arrays of
+// structs) is left as it is. Takes s (malloc'd) and returns it, or a new string with s freed.
+static int idc_(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+static char *es_brace(char *s) {
+    size_t n = strlen(s), cap = n * 2 + 256, o = 0, from = 0; char *out = NULL; int hits = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] != '{') continue;
+        long j = (long)i - 1; while (j >= 0 && sp_(s[j])) j--;              // `= {`
+        if (j < 0 || s[j] != '=') continue;
+        j--; while (j >= 0 && sp_(s[j])) j--;                                // `name[size]`
+        if (j < 0 || s[j] != ']') continue;
+        long rb = j, lb = j; while (lb >= 0 && s[lb] != '[' && s[lb] != ';' && s[lb] != '{') lb--;
+        if (lb < 0 || s[lb] != '[') continue;
+        long ne = lb - 1; while (ne >= 0 && sp_(s[ne])) ne--;
+        long nb = ne; while (nb >= 0 && idc_(s[nb])) nb--;
+        long te = nb; while (te >= 0 && sp_(s[te])) te--;                    // the type before it
+        long tb = te; while (tb >= 0 && idc_(s[tb])) tb--;
+        if (ne < 0 || nb == ne || te < 0 || tb == te) continue;
+        size_t k = i + 1; int depth = 1, inner = 0; long lastc = -1;
+        for (; k < n && depth; k++) {
+            if (s[k] == '{') { depth++; inner = 1; continue; }
+            if (s[k] == '}') { depth--; continue; }
+            if (s[k] == ',') lastc = (long)k; else if (!sp_(s[k])) lastc = -1;   // a comma with only blanks after it, up to the '}'
+        }
+        if (depth || inner) continue;
+        size_t close = k - 1;
+        if (!out && !(out = malloc(cap))) return s;
+        size_t need = o + (i - from) + (size_t)(te - tb) + (size_t)(rb - lb + 1) + (close - i) + 2;
+        if (need + (n - close) + 1 > cap) break;
+        memcpy(out + o, s + from, i - from); o += i - from;
+        memcpy(out + o, s + tb + 1, (size_t)(te - tb)); o += (size_t)(te - tb);
+        memcpy(out + o, s + lb, (size_t)(rb - lb + 1)); o += (size_t)(rb - lb + 1); out[o++] = '(';
+        for (size_t m = i + 1; m < close; m++) if ((long)m != lastc) out[o++] = s[m];
+        out[o++] = ')'; from = close + 1; i = close; hits++;
+    }
+    if (!hits) { free(out); return s; }
+    memcpy(out + o, s + from, n - from); o += n - from; out[o] = 0;
+    { static int said; if (!said++) GLOG("desktop GLSL: %d array initializer list(s) written as array constructors", hits); }
+    free(s); return out;
+}
+// Returns a new string, or NULL when the text has no such #version line.
+static char *es_from_desktop(const char *src, size_t n) {
+    size_t i = 0;
+    for (;;) {   // the #version line: first, after blank lines and comments
+        while (i < n && sp_(src[i])) i++;
+        if (i + 1 < n && src[i] == '/' && src[i + 1] == '/') { while (i < n && src[i] != '\n') i++; continue; }
+        if (i + 1 < n && src[i] == '/' && src[i + 1] == '*') { i += 2; while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) i++; i += 2; continue; }
+        break;
+    }
+    if (n - i < 8 || memcmp(src + i, "#version", 8)) return NULL;
+    size_t e = i + 8; while (e < n && src[e] != '\n') e++;
+    char line[64]; size_t ln = e - i < sizeof line - 1 ? e - i : sizeof line - 1; memcpy(line, src + i, ln); line[ln] = 0;
+    int v = atoi(line + 8); if (v < 130 || strstr(line, " es")) return NULL;
+    static const char head[] = "#version 320 es\n#extension GL_EXT_shader_implicit_conversions : enable\n"
+        "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\nprecision highp samplerCube;\n"
+        "precision highp sampler2DArray;\nprecision highp sampler2DShadow;\nprecision highp isampler2D;\nprecision highp usampler2D;\n";
+    size_t hn = sizeof head - 1, rest = n - e;   // e: the newline ending the #version line (kept: the game's line numbers move by the precision lines only)
+    char *o = malloc(i + hn + rest + 1); if (!o) return NULL;
+    memcpy(o, src, i); memcpy(o + i, head, hn - 1); memcpy(o + i + hn - 1, src + e, rest); o[i + hn - 1 + rest] = 0;
+    { static int said; if (!said++) GLOG("desktop GLSL (%s) compiled as GLSL ES 3.20 with implicit conversions", line); }
+    return es_brace(o);
+}
+GLW(glShaderSource, void, GLuint sh, GLsizei count, const char *const *str, const GLint *len) {
+    REAL(void, glShaderSource, GLuint, GLsizei, const char *const *, const GLint *);
+    static int semi = -1; if (semi < 0) { const char *e = getenv("DM_GL_STRAY_SEMI"); semi = e && *e == '1'; }
+    if (count <= 0 || !str) { r_glShaderSource(sh, count, str, len); return; }
+    char **cp = calloc((size_t)count, sizeof *cp); const char **ps = calloc((size_t)count, sizeof *ps); GLint *ls = calloc((size_t)count, sizeof *ls);
+    if (!cp || !ps || !ls) { free(cp); free(ps); free(ls); r_glShaderSource(sh, count, str, len); return; }
+    int hits = 0, changed = 0, desk = 0;
+    for (GLsizei i = 0; i < count; i++) {
+        size_t n = !str[i] ? 0 : (len && len[i] >= 0) ? (size_t)len[i] : strlen(str[i]);
+        ps[i] = str[i]; ls[i] = (GLint)n;
+        if (!str[i]) continue;
+        char *es = es_from_desktop(str[i], n);
+        if (es) { cp[i] = es; n = strlen(es); changed = desk = 1; }
+        else if (desk) {   // the strings after a desktop #version (Clickteam sends the #version line alone): the same array rewrite
+            char *t = malloc(n + 1);
+            if (t) { memcpy(t, str[i], n); t[n] = 0; char *r = es_brace(t); if (r != t) { cp[i] = r; n = strlen(r); changed = 1; } else free(r); }
+        }
+        if (semi) { char *s = strip_stray_semi(cp[i] ? cp[i] : str[i], n, &hits); if (s) { free(cp[i]); cp[i] = s; changed = 1; } }
+        if (cp[i]) { ps[i] = cp[i]; ls[i] = (GLint)n; }
+    }
+    { static int said; if (hits && !said++) GLOG("shader %u: %d stray ';' after a function body removed (DM_GL_STRAY_SEMI)", sh, hits); }
+    if (changed) r_glShaderSource(sh, count, ps, ls); else r_glShaderSource(sh, count, str, len);
+    for (GLsizei i = 0; i < count; i++) free(cp[i]);
+    free(cp); free(ps); free(ls);
+}
+// A program the driver does not link: the driver's message, for the first 8 of them (its draws then draw nothing)
+GLW(glLinkProgram, void, GLuint pr) {
+    REAL(void, glLinkProgram, GLuint); REAL(void, glGetProgramiv, GLuint, GLenum, GLint *); REAL(void, glGetProgramInfoLog, GLuint, GLsizei, GLsizei *, char *);
+    r_glLinkProgram(pr);
+    static int fails; GLint ok = 1; r_glGetProgramiv(pr, 0x8B82, &ok);   // GL_LINK_STATUS
+    if (ok || fails >= 8) return;
+    fails++; char msg[512] = ""; r_glGetProgramInfoLog(pr, sizeof msg, NULL, msg);
+    LOG("[gl] [RED] program %u does not link: %s", pr, msg);
+}
+// A shader the driver does not compile: the driver's message and the start of the source the driver got (after the rewrites above), for the first 8 of them; a game
+// may not check, and its draws with the failed program then draw nothing or crash
+GLW(glCompileShader, void, GLuint sh) {
+    REAL(void, glCompileShader, GLuint); REAL(void, glGetShaderiv, GLuint, GLenum, GLint *);
+    REAL(void, glGetShaderInfoLog, GLuint, GLsizei, GLsizei *, char *); REAL(void, glGetShaderSource, GLuint, GLsizei, GLsizei *, char *);
+    r_glCompileShader(sh);
+    static int fails; GLint ok = 1; r_glGetShaderiv(sh, 0x8B81, &ok);   // GL_COMPILE_STATUS
+    if (ok || fails >= 8) return;
+    fails++;
+    char msg[512] = "", src[1536] = ""; r_glGetShaderInfoLog(sh, sizeof msg, NULL, msg); r_glGetShaderSource(sh, sizeof src, NULL, src);
+    LOG("[gl] [RED] shader %u does not compile: %s", sh, msg);
+    LOG("[gl] its source (first %zu bytes):\n%s", strlen(src), src);
+}
 
 // ---------- EGL ----------
 // Android's EGL objects are handed to the game as they are; the window surface is a pbuffer, and the frames reach the screen through Vulkan (below)
-typedef struct { AHardwareBuffer *ahb; void *img; GLuint tex, fbo; vkimg_t *vk; uint64_t ticket; } slot_t;
+typedef struct { AHardwareBuffer *ahb; void *img; GLuint tex, fbo; vkimg_t *vk; uint64_t ticket; int w, h; } slot_t;   // w, h: the buffer's size, at least the window surface's (slot_make)
 static struct { EGLDisplay dpy; EGLConfig cfg; EGLSurface surf; EGLContext ctx; int w, h, interval; slot_t slot[3]; int cur; uint64_t frames; } G = {.interval = 1};
 #define EGLB(name, ret, ...)                                                                                                        \
     static ret h_##name(__VA_ARGS__) __attribute__((used));                                                                        \
@@ -384,7 +564,11 @@ static EGLSurface pbuffer(int w, int h) {
 void dm_vi_layer_size(int *w, int *h);   // hle_vi.c: the size of the last sized vi::CreateLayer
 EGLB(eglCreateWindowSurface, EGLSurface, EGLDisplay d, EGLConfig c, void *win, const EGLint *attr) {
     (void)d; (void)c; (void)win; (void)attr; egl_init();
-    int w, h; dm_vi_layer_size(&w, &h); if (w <= 0 || h <= 0) { w = 1920; h = 1080; }
+    int w, h; dm_vi_layer_size(&w, &h);
+    // A layer made without a size: the profile's DM_GL_WINDOW=WxH, else 1920x1080. Sister Location (Clickteam) draws 1280x720 in both modes into the bottom-left corner of
+    // whatever surface it gets, and the Switch display scales its layer up; at 1920x1080 the picture filled two thirds of the screen
+    if (w <= 0 || h <= 0) { const char *e = getenv("DM_GL_WINDOW"); w = 1920; h = 1080;
+        int ew = 0, eh = 0; if (e && sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0 && ew <= 4096 && eh <= 4096) { w = ew; h = eh; GLOG("window surface %dx%d (DM_GL_WINDOW)", w, h); } }
     EGLSurface s = pbuffer(w, h); if (!s) die("[gl] the device's EGL makes no %dx%d pbuffer", w, h);
     G.surf = s; G.w = w; G.h = h;
     GLOG("window surface: a %dx%d pbuffer, shown through Vulkan", w, h);
@@ -411,7 +595,7 @@ EGLB(eglWaitNative, EGLBoolean, EGLint e) { (void)e; return EGL_TRUE; }
 
 // The frame to the screen: the pbuffer's image, flipped into an AHardwareBuffer the Vulkan present path shows (gfx_vk_present.c vk_present_ahb)
 vkimg_t *vk_image_from_ahb(AHardwareBuffer *b, uint32_t w, uint32_t h);
-uint64_t vk_present_vkimg(vkimg_t *im, double period);
+uint64_t vk_present_vkimg(vkimg_t *im, const int crop[4], double period);
 void mtl_present_wait(uint64_t tk);
 void dm_guest_frame_tick(void);
 static void slot_drop(slot_t *s) {   // what a slot_make that failed had made: eglSwapBuffers tries the slot again every frame, and each try allocated a frame buffer (8 MB at 1920x1080), an EGL image, a texture and a framebuffer more
@@ -424,9 +608,14 @@ static int slot_make(slot_t *s) {
     REAL(void, glEGLImageTargetTexture2DOES, GLenum, void *); REAL(void, glGenTextures, GLsizei, GLuint *); REAL(void, glBindTexture, GLenum, GLuint);
     REAL(void, glGenFramebuffers, GLsizei, GLuint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
     REAL(void, glGetIntegerv, GLenum, GLint *);
-    AHardwareBuffer_Desc dd = {(uint32_t)G.w, (uint32_t)G.h, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+    // At least 1920x1080, the docked size: a game that changes its window surface with the operation mode (Webbed: 1920x1080 docked, 1280x720 handheld,
+    // a new pbuffer each time) draws into the buffer's top-left corner and the present crops to it. Slots made at the first surface's size kept it: after docked →
+    // handheld the 1280x720 frame sat in one corner of the old 1920x1080 buffer with the last docked frame around it, and handheld → docked would cut the frame off.
+    // Not remade on a change: the present thread may show a slot's image again (a redraw under the pause menu), so it is never freed
+    s->w = G.w > 1920 ? G.w : 1920; s->h = G.h > 1080 ? G.h : 1080;
+    AHardwareBuffer_Desc dd = {(uint32_t)s->w, (uint32_t)s->h, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
                                AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 0, 0, 0};
-    if (AHardwareBuffer_allocate(&dd, &s->ahb)) { RED1("AHardwareBuffer_allocate %dx%d failed", G.w, G.h); s->ahb = NULL; return 0; }
+    if (AHardwareBuffer_allocate(&dd, &s->ahb)) { RED1("AHardwareBuffer_allocate %dx%d failed", s->w, s->h); s->ahb = NULL; return 0; }
     const EGLint ia[] = {0x30D2, EGL_TRUE, EGL_NONE};   // IMAGE_PRESERVED
     s->img = r_eglCreateImageKHR(G.dpy, NULL, 0x3140, r_eglGetNativeClientBufferANDROID(s->ahb), ia);   // EGL_NATIVE_BUFFER_ANDROID
     if (!s->img) { RED1("eglCreateImageKHR for the frame buffer failed"); slot_drop(s); return 0; }
@@ -434,9 +623,14 @@ static int slot_make(slot_t *s) {
     r_glGenTextures(1, &s->tex); r_glBindTexture(GL_TEXTURE_2D, s->tex); r_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, s->img);
     r_glGenFramebuffers(1, &s->fbo); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo); r_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->tex, 0);
     r_glBindTexture(GL_TEXTURE_2D, (GLuint)tex0); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)fb0);
-    s->vk = vk_image_from_ahb(s->ahb, (uint32_t)G.w, (uint32_t)G.h);
+    s->vk = vk_image_from_ahb(s->ahb, (uint32_t)s->w, (uint32_t)s->h);
     if (!s->vk) slot_drop(s);
     return s->vk != NULL;
+}
+// DM_GL_DEBUG=1: the driver's debug messages (GL_DEBUG_OUTPUT_SYNCHRONOUS, so on the thread of the call that caused them), the first 64, with the game's return address
+static void gl_debug_cb(GLenum src, GLenum type, GLuint id, GLenum sev, GLsizei len, const char *msg, const void *user) {
+    (void)src; (void)len; (void)user; static int n;
+    if (n++ < 64) LOG("[gl] driver message type %#x id %u severity %#x: %s", type, id, sev, msg ? msg : "");
 }
 EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     (void)d; (void)surf;
@@ -445,6 +639,12 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     slot_t *s = &G.slot[G.cur];
     if (s->ticket) mtl_present_wait(s->ticket);   // its last present has been blitted to the screen: drawing into it again is safe
     if (!s->vk && !slot_make(s)) { dm_guest_frame_tick(); return EGL_TRUE; }
+    if (G.w > s->w || G.h > s->h) RED1("window surface %dx%d is larger than the frame buffers (%dx%d): the frame is cut off", G.w, G.h, s->w, s->h);
+    { static int dbg = -1; if (dbg < 0) { const char *e = getenv("DM_GL_DEBUG"); dbg = e && *e == '1';   // opt-in: the driver's KHR_debug messages, from the first swap on
+          if (dbg) { REAL(void, glDebugMessageCallback, void (*)(GLenum, GLenum, GLuint, GLenum, GLsizei, const char *, const void *), const void *); REAL(void, glEnable, GLenum);
+                     if (r_glDebugMessageCallback) { r_glEnable(0x92E0); r_glEnable(0x8242); r_glDebugMessageCallback(gl_debug_cb, NULL); GLOG("driver debug messages on (DM_GL_DEBUG)"); } } } }
+    { REAL(GLenum, glGetError, void); static int errs; GLenum e;   // the game's GL errors since the last frame: the first 8 frames that had one
+      if (errs < 8 && (e = r_glGetError()) != 0) { errs++; LOG("[gl] [RED] frame %llu: GL error %#x in the game's calls before this swap", (unsigned long long)G.frames + 1, e); while (r_glGetError()) {} } }
     GLint rf = 0, df = 0; r_glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rf); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
     GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD);
     if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
@@ -454,11 +654,62 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
     r_glFinish();   // the GL work is done before Vulkan reads the buffer
     int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
-    s->ticket = vk_present_vkimg(s->vk, vs / 60.0);
+    // Opt-in (env DM_GL_SWAP_INTERVAL=n, a profile's env row): the smallest swap interval used when the game sets none or a lower one. Yu-Gi-Oh! Legacy of
+    // the Duelist: Link Evolution never calls eglSwapInterval and its speed is bound to its frame rate, so it would present at 60 and run 2x fast; its profile sets 2.
+    static int minvs = -1; if (minvs < 0) { const char *e = getenv("DM_GL_SWAP_INTERVAL"); minvs = e ? atoi(e) : 0; minvs = minvs < 0 ? 0 : minvs > 4 ? 4 : minvs; if (minvs) GLOG("swap interval at least %d (DM_GL_SWAP_INTERVAL)", minvs); }
+    if (vs < minvs) vs = minvs;
+    const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};   // the surface's corner of the buffer (slot_make)
+    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
     G.cur = (G.cur + 1) % 3;
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented (%dx%d)", (unsigned long long)G.frames, G.w, G.h);
     dm_guest_frame_tick();
     return EGL_TRUE;
+}
+// A GL texture shown through an NVN window (dm_gl_present_texture, called by hle_nvn.c nvnQueuePresentTexture). Freddy Fazbear's Pizzeria Simulator and Ultimate Custom
+// Night (Clickteam Fusion, SDK 10) make a desktop GL context with no surface (eglMakeCurrent with EGL_NO_SURFACE), draw each frame into an FBO texture, glFinish, give the
+// texture's GL name to NVN (nvnTextureBuilderSetGLTextureName), copy it into an NVN window texture (CopyTextureToTexture, MIRROR_Y) and present that. The host's NVN is
+// Vulkan and cannot read a GL texture, so the copy is kept here instead: the texture's region goes into a frame slot (as eglSwapBuffers does with the pbuffer) and that slot
+// is shown. Flipped as the copy says (NVN_COPY_FLAGS_MIRROR_Y): Pizzeria Simulator asks for it, and without it its title stood on its head. DM_GL_NVN_FLIP=0 / 1 forces it.
+typedef struct { uint32_t name; int sx, sy, sw, sh, dx, dy, dw, dh, ww, wh, mirror; } glpres_t;
+static uint64_t p_present_tex(void *v) {
+    const glpres_t *a = v;
+    REAL(void, glGetIntegerv, GLenum, GLint *); REAL(void, glBindFramebuffer, GLenum, GLuint); REAL(GLboolean, glIsEnabled, GLenum); REAL(void, glDisable, GLenum); REAL(void, glEnable, GLenum);
+    REAL(void, glBlitFramebuffer, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum); REAL(void, glFinish, void);
+    REAL(void, glGenFramebuffers, GLsizei, GLuint *); REAL(void, glFramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint);
+    REAL(void, glClearColor, float, float, float, float); REAL(void, glClear, GLbitfield); REAL(void, glGetFloatv, GLenum, float *); REAL(void, glColorMask, GLboolean, GLboolean, GLboolean, GLboolean);
+    REAL(void, glGetBooleanv, GLenum, GLboolean *);
+    static GLuint rfbo; if (!rfbo) r_glGenFramebuffers(1, &rfbo);
+    G.w = a->ww; G.h = a->wh;
+    slot_t *s = &G.slot[G.cur];
+    if (s->ticket) mtl_present_wait(s->ticket);
+    if (!s->vk && !slot_make(s)) { dm_guest_frame_tick(); return 0; }
+    if (G.w > s->w || G.h > s->h) RED1("NVN window %dx%d is larger than the frame buffers (%dx%d): the frame is cut off", G.w, G.h, s->w, s->h);
+    static int flip = -2; if (flip == -2) { const char *e = getenv("DM_GL_NVN_FLIP"); flip = e ? atoi(e) != 0 : -1; }
+    int fl = flip >= 0 ? flip : a->mirror;
+    GLint rf = 0, df = 0; r_glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rf); r_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &df);
+    GLboolean sc = r_glIsEnabled(GL_SCISSOR_TEST), rd = r_glIsEnabled(GL_RASTERIZER_DISCARD), cm[4]; float cc[4];
+    r_glGetBooleanv(0x0C23, cm); r_glGetFloatv(0x0C22, cc);   // COLOR_WRITEMASK, COLOR_CLEAR_VALUE
+    if (sc) r_glDisable(GL_SCISSOR_TEST); if (rd) r_glDisable(GL_RASTERIZER_DISCARD);
+    r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo);
+    if (a->dx > 0 || a->dy > 0 || a->dw < a->ww || a->dh < a->wh) { r_glColorMask(1, 1, 1, 1); r_glClearColor(0, 0, 0, 1); r_glClear(GL_COLOR_BUFFER_BIT); }   // the bars around a smaller picture
+    r_glBindFramebuffer(GL_READ_FRAMEBUFFER, rfbo); r_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a->name, 0);
+    int y0 = a->wh - (a->dy + a->dh), y1 = y0 + a->dh;   // NVN's window origin is the lower left; the slot's row 0 is the screen's top
+    r_glBlitFramebuffer(a->sx, a->sy, a->sx + a->sw, a->sy + a->sh, a->dx, fl ? y1 : y0, a->dx + a->dw, fl ? y0 : y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    r_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    r_glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rf); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)df);
+    r_glColorMask(cm[0], cm[1], cm[2], cm[3]); r_glClearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
+    r_glFinish();
+    int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
+    const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};
+    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
+    G.cur = (G.cur + 1) % 3;
+    if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented from GL texture %u through the NVN window (%dx%d, %s)", (unsigned long long)G.frames, a->name, G.w, G.h, fl ? "flipped" : "not flipped");
+    dm_guest_frame_tick();
+    return 0;
+}
+void dm_gl_present_texture(uint32_t name, const int src[4], const int dst[4], int ww, int wh, int mirror) {
+    glpres_t a = {name, src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3], ww, wh, mirror}; gl_big(p_present_tex, &a);
 }
 // GL names: a wrapper here, else the device driver's function behind a big-stack stub; EGL names: this layer's (the host's import table); anything else null
 static void *hle_lookup(const char *name) {   // the host's import table (hle.c resolve_import), by name

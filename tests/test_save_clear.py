@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import csrc  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = ROOT / 'nxnative/dm/android'
 
@@ -15,6 +18,7 @@ HARNESS = r'''
 #include <assert.h>
 #include <sys/types.h>
 #include "saves_android.c"
+#include "swap.c"   // darwin_compat.c's swap of two directories and its recovery
 
 uint64_t dm_fs_commit_count(void) { return 0; }
 void dm_saves_event(int kind, int code, const char *message) { (void)kind; (void)code; (void)message; }
@@ -78,6 +82,11 @@ int main(int argc, char **argv) {
 
     // 5. a request that ends the app leaves a save folder alone and erases nothing more: a second erase.txt without a save is still ok
     rm_tree(save); rm_tree(dev); run_erase(); assert(backups(NULL) == 1 && result_has("result=ok"));
+
+    // 6. a plain swap cut by a power loss left only <save>.swp: it is the save, so the erase exports it first, and nothing is left for the mount to bring back
+    fresh_save(); char swp[450]; snprintf(swp, sizeof swp, "%s.swp", save); assert(!rename(save, swp)); rm_tree(dev);
+    run_erase();
+    assert(!is_dir(save) && !is_dir(swp) && result_has("result=ok") && result_has("-before-erase") && result_has("files=2"));
     puts("ok"); return 0;
 }
 '''
@@ -101,10 +110,18 @@ class EraseSave(unittest.TestCase):
             t = Path(t); stub = t / 'stub'; stub.mkdir()
             (stub / 'dm.h').write_text('#pragma once\n#include <stdio.h>\n#include <stdint.h>\n#define LOG(...) do { fprintf(stderr, "[dm] " __VA_ARGS__); fputc(10, stderr); } while (0)\n'
                                        '#define DM_GAME_ID "0100000000000001"\n', encoding='utf-8')
+            (stub / 'sys').mkdir(); shutil.copy(ANDROID / 'compat/include/sys/clonefile.h', stub / 'sys/clonefile.h')   # (alone: the folder's other headers stand in for Darwin's)
+            swap = csrc.between((ANDROID / 'compat/darwin_compat.c').read_text(encoding='utf-8'), 'int dm_swap_plain(void)', 'int renamex_np(')
+            (stub / 'swap.c').write_text('#include <ftw.h>\n#include <limits.h>\n#include <sys/utsname.h>\n' + swap + r'''
+int renamex_np(const char *from, const char *to, unsigned flags) {
+    if (dm_swap_plain()) return swap_plain(from, to);
+    return (int)syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, flags & RENAME_SWAP ? 2u : 1u);
+}
+''', encoding='utf-8')
             c, exe, work = t / 'clear.c', t / 'clear', t / 'work'
             c.write_text(HARNESS, encoding='utf-8'); work.mkdir(); os.chmod(t, 0o777); os.chmod(work, 0o777)
             # (no -Werror: the unit's own warnings under another jni.h: the JDK's AttachCurrentThread takes void **, the NDK's JNIEnv **)
-            r = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wno-unused-function', '-Wno-misleading-indentation', '-Wno-incompatible-pointer-types', f'-I{stub}', f'-I{ANDROID}', *[f'-I{d}' for d in jni], str(c), '-o', str(exe), '-lpthread'],
+            r = subprocess.run([cc, '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function', '-Wno-misleading-indentation', '-Wno-incompatible-pointer-types', f'-I{stub}', f'-I{ANDROID}', *[f'-I{d}' for d in jni], str(c), '-o', str(exe), '-lpthread'],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = subprocess.run([str(exe), str(work)], capture_output=True, text=True)

@@ -11,19 +11,22 @@ typedef int pthread_mutex_t;
 #define PTHREAD_MUTEX_INITIALIZER 0
 #define pthread_mutex_lock(p) ((void)(p))
 #define pthread_mutex_unlock(p) ((void)(p))
-typedef struct { int depth,stencil,vk; } vkfmt_t;
+typedef struct { int depth,stencil,vk,compressed,dec; } vkfmt_t;
 typedef struct vkimg {
     uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash;
-    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,gpu_w;
+    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,gpu_w;
     const void *pkg_span,*pkg_mem,*lin_mem;size_t pkg_len,lin_len;
     void *img,*mem,*sub,*full;
-    struct vkimg *bc_draw; // No compressed-format stand-in in this family fixture.
-    unsigned family_formats,family_closed;
+    struct vkimg *bc_draw; void *bc_tex; // No compressed-format stand-in in this family fixture.
+    struct vkimg *fb_twin;
+    unsigned family_formats,family_closed; uint32_t pix;
     int format,content;
 } vkimg_t;
 static unsigned written,uploads,created,dropped;
-static unsigned char retired[4096];
+static unsigned char retired[16384];
 static uint64_t g_tex_frame;
+static int g_storage_usage;
+static int storage_usage(void) {return g_storage_usage;}
 static const vkfmt_t *vk_fmt(int format) {static vkfmt_t f;f=(vkfmt_t){.vk=format};return &f;}
 static vkimg_t *img_new(const tex_t *t,const vkfmt_t *f) {(void)t;vkimg_t *im=calloc(1,sizeof *im);assert(im);im->format=f->vk;im->img=(void*)(uintptr_t)++created;assert(created<sizeof retired);return im;}
 static void alias_link(vkimg_t *im) {(void)im;}
@@ -45,8 +48,14 @@ static int cpu_content_tex(const tex_t *t,const vkfmt_t *f) {(void)t;(void)f;ret
 static uint64_t dirty_stamp=1;
 static uint64_t nvn_dirty_now(void) {return dirty_stamp;}
 static uint64_t pkg_hash(const uint8_t *mem,size_t size) {(void)size;return mem[0];}
-static void pkg_upload(vkimg_t *im,const tex_t *t,const vkfmt_t *f,int track_writes) {
-    (void)f;uploads++;im->content=t->mem[0];
+static const char *g_pkg_part_env;
+static int last_since_set;
+static const char *fixture_getenv(const char *name) {
+    if (!strcmp(name, "DM_VK_PKG_PART")) return g_pkg_part_env;
+    return getenv(name);
+}
+static void pkg_upload(vkimg_t *im,const tex_t *t,const vkfmt_t *f,int track_writes,const uint64_t *since) {
+    (void)f;last_since_set=since!=NULL;uploads++;im->content=t->mem[0];
     if (!track_writes) return;
     im->pkg_seen=im->pkg_stamp=nvn_dirty_now();
     im->pkg_hash=pkg_hash(t->mem,t->L.size);im->pkg_mem=t->mem;im->pkg_span=t->mem;im->pkg_len=t->L.size;
@@ -56,7 +65,9 @@ static int nvn_dirty_since_span(const void *span,const void *mem,size_t size,uin
 static void nvn_dirty_protect(const void *mem,size_t size) {(void)mem;(void)size;}
 /* CACHE KEYS */
 /* CACHE LIFETIME */
+#define getenv fixture_getenv
 /* LOOKUP */
+#undef getenv
 /* DROP POOL */
 static uint8_t storage[4096]={0x83};
 static pool_t pool={.mem=storage};
@@ -68,6 +79,41 @@ static void reset(void) {
     vk_tex_drop_pool(&pool);
     for(unsigned i=0;i<g_by_serial.cap;i++)if(g_by_serial.vals[i])img_drop(g_by_serial.vals[i]);
     nvn_hm_clear(&g_by_serial,NULL);assert(!g_img_n && !g_by_key.n);written=0;g_tex_frame=0;
+}
+// The pools' lists against the table: every keyed image is in its pool's list once, at its own place, under its own key, and nothing else is
+static void lists_match(void) {
+    uint32_t listed=0;
+    for(uint32_t i=0;i<g_pool_imgs.cap;i++) {
+        imgpool *p=g_pool_imgs.vals[i];if(!p)continue;assert(p->n);listed+=p->n;
+        for(uint32_t j=0;j<p->n;j++) {
+            vkimg_t *im=p->v[j].im;
+            assert(im->pix==j+1 && im->off==p->v[j].off && im->off+im->size==p->v[j].end && nvn_hm_get(&g_by_key,&p->k[j])==im);
+            assert(!memcmp(&im->pool,g_pool_imgs.keys+(size_t)i*g_pool_imgs.klen,sizeof im->pool));
+        }
+    }
+    assert(listed==g_by_key.n);
+}
+// Textures streamed over each other in three pools: after each new one, the images over its memory not used lately are gone and every other one is still there
+static void streaming(void) {
+    static pool_t pools[3]; unsigned seed=1; int evicted=0;
+    for(int i=0;i<3;i++)pools[i].mem=storage;
+    for(unsigned step=0;step<6000;step++) {
+        seed=seed*1103515245u+12345u;unsigned r=seed>>8;
+        tex_t t=base_tex(NVN_FORMAT_RGBA8,100+step);t.pool=&pools[r%3];t.off=(r>>2)%64*256;t.L.size=(1+(r>>9)%8)*256;t.d.width=8+(r>>13)%4;
+        g_tex_frame=step/4;
+        static struct {vkimg_t *im;uint64_t pool;int64_t off,end;uint64_t used;} was[4096];unsigned n=0,made=created;
+        for(uint32_t i=0;i<g_by_key.cap;i++){vkimg_t *o=g_by_key.vals[i];if(!o)continue;assert(n<4096);was[n].im=o;was[n].pool=o->pool;was[n].off=o->off;was[n].end=o->off+o->size;was[n++].used=o->used;}
+        vkimg_t *im=vk_tex_(&t);assert(im);lists_match();
+        for(unsigned i=0;i<n;i++) {
+            int gone=created!=made && was[i].pool==(uint64_t)(uintptr_t)t.pool && was[i].off<t.off+(int64_t)t.L.size && t.off<was[i].end && g_tex_frame-was[i].used>=EVICT_KEEP, live=0;
+            for(uint32_t j=0;j<g_by_key.cap;j++){vkimg_t *o=g_by_key.vals[j];live|=o && o!=im && o->pool==was[i].pool && o->off==was[i].off && o->off+o->size==was[i].end && o==was[i].im;}
+            if(was[i].im!=im)assert(live==!gone);evicted+=gone;
+        }
+        if(step%1500==1499){vk_tex_drop_pool(&pools[r%3]);lists_match();for(uint32_t j=0;j<g_by_key.cap;j++){vkimg_t *o=g_by_key.vals[j];assert(!o || o->pool!=(uint64_t)(uintptr_t)&pools[r%3]);}}
+    }
+    assert(evicted>100);
+    for(int i=0;i<3;i++)vk_tex_drop_pool(&pools[i]);
+    lists_match();assert(!g_by_key.n && !g_pool_imgs.n);
 }
 static int same(tex_t a,tex_t b) {reset();vkimg_t *x=vk_tex_(&a),*y=vk_tex_(&b);assert(x && y);return x==y;}
 int main(void) {
@@ -129,13 +175,25 @@ int main(void) {
     refresh->gpu_w=1;refresh->content=0x55;
     storage[0]=0x63;dirty_stamp++;
     assert(vk_tex_(&plain)==refresh && refresh->content==0x55);
+    // DM_VK_PKG_PART defaults to 0 (whole re-upload); =1 enables partial re-upload except for GPU-written images.
+    reset();g_pkg_part_env=NULL;storage[0]=0x83;
+    vkimg_t *part_im=vk_tex_(&pkg);assert(part_im && !last_since_set);
+    storage[0]=0x11;dirty_stamp++;assert(vk_tex_(&pkg)==part_im && !last_since_set);
+    g_pkg_part_env="0";
+    storage[0]=0x22;dirty_stamp++;assert(vk_tex_(&pkg)==part_im && !last_since_set);
+    g_pkg_part_env="1";
+    storage[0]=0x33;dirty_stamp++;assert(vk_tex_(&pkg)==part_im && last_since_set);
+    part_im->gpu_w=1;storage[0]=0x44;dirty_stamp++;
+    assert(vk_tex_(&pkg)==part_im && !last_since_set);
+    g_pkg_part_env=NULL;
     storage[0]=0x83;
     // A real differing layout remains different even with equal formats.
     b=a;b.serial=2;b.has_layout=1;b.d.pkg_block_h=2;assert(!same(a,b));a.d.pkg_block_h=2;assert(same(a,b));
     a=base_tex(NVN_FORMAT_RGBA8,1);b=base_tex(NVN_FORMAT_RGBA8_SRGB,2);
     for(int mask=1;mask<=3;mask++){a.has_pkg_data=mask&1;b.has_pkg_data=(mask>>1)&1;assert(!same(a,b));}a.has_pkg_data=b.has_pkg_data=0;
     a.d.flags=b.d.flags=NVN_TEXTURE_FLAGS_LINEAR;assert(!same(a,b));a.d.flags=b.d.flags=0;
-    b.d.flags=NVN_TEXTURE_FLAGS_IMAGE;assert(!same(a,b));b.d.flags=0;
+    b.d.flags=NVN_TEXTURE_FLAGS_IMAGE;assert(!same(a,b));
+    g_storage_usage=1;assert(same(a,b));g_storage_usage=0;b.d.flags=0;   // storage usage is already set for colour images: IMAGE no longer splits them
     b.d.width=16;assert(!same(a,b));b.d.width=8;
     b.d.format=NVN_FORMAT_BGRA8;assert(!same(a,b));b.d.format=NVN_FORMAT_RGBA8_SRGB;
     a.has_layout=b.has_layout=1;assert(!same(a,b));a.has_layout=b.has_layout=0;
@@ -145,6 +203,6 @@ int main(void) {
     a.d.samples=b.d.samples=4;assert(!same(a,b));a.d.samples=b.d.samples=0;
     a.d.target=b.d.target=NVN_TEXTURE_TARGET_3D;assert(!same(a,b));
     a.d.target=b.d.target=NVN_TEXTURE_TARGET_CUBEMAP;assert(!same(a,b));
-    reset();free(g_by_key.keys);free(g_by_key.vals);free(g_by_serial.keys);free(g_by_serial.vals);
+    reset();streaming();reset();free(g_pool_imgs.keys);free(g_pool_imgs.vals);free(g_by_key.keys);free(g_by_key.vals);free(g_by_serial.keys);free(g_by_serial.vals);
     assert(created==dropped);puts("family pairs, metadata peers, upload visibility, closure and unique retirement passed");
 }

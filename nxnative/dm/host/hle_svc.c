@@ -55,6 +55,14 @@ static void mem_init(void) {
     g_stack = g_alias + g_alias_cap; g_stack_cap = DM_GAME_MEM_STACK;
     g_heap  = g_stack + g_stack_cap; g_heap_cap  = RESERVE - (size_t)(g_heap - g_as);
     if (!(g_alias_bits = calloc((g_alias_cap >> 18) + 1, sizeof *g_alias_bits))) die("alias region page bitmap calloc");
+#if DM_GAME_ALIAS_WRITABLE && (defined(__ANDROID__) || defined(__linux__))
+    // The alias region stays writable whole (Android's kernel keeps one VMA per protection boundary, whatever it becomes): Unreal Engine 4 (Trials of Mana) commits and releases
+    // its 37 GB virtual address memory in 64 KB steps until 52 GB of the alias were cut into rw-p / ---p pieces and the process reached the kernel's 65,530 mappings (SVC 0x2C then
+    // failed with ENOMEM at 66,049). The host reads the mapped state from the page bitmap (alias_unmapped), and an unmapped page is dropped to zero by MADV_DONTNEED either way;
+    // the cost is that a wild access to one no longer traps (the profile's alias_writable row, off by default)
+    if (mprotect(g_alias, g_alias_cap, PROT_READ | PROT_WRITE)) die("alias region mprotect (errno %d)", errno);
+    LOG("[mem] alias region kept writable (game profile alias_writable)");
+#endif
     LOG("guest AS %p +%#llx  heap %p alias %p stack %p", g_as, (unsigned long long)RESERVE, g_heap, g_alias, g_stack);
     const char *aw = getenv("DM_ALIAS_WINDOWS");
     if (aw && atoi(aw) > 0) { pthread_t th; if (!pthread_create(&th, NULL, alias_windows_thread, (void *)(uintptr_t)atoi(aw))) pthread_detach(th); }
@@ -121,6 +129,14 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     return c;
 }
 static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
+// Pages of the guest range that are not mapped (gfx_vk_core's pool copy-back skips them: a memory pool over guest pages can be finalized after the game gave part of its
+// pages back, and reading them would fault; outside the alias region the reservation is mapped as a whole)
+int64_t dm_alias_unmapped(uint64_t a, size_t n) {
+    mem_init();
+    uint64_t a0 = (uint64_t)(uintptr_t)g_alias;
+    if (a < a0 || a > a0 + g_alias_cap || n > a0 + g_alias_cap - a) return 0;
+    return alias_unmapped(a - a0, n);
+}
 static pthread_mutex_t g_phys_mu = PTHREAD_MUTEX_INITIALIZER;   // mem_map_limit: the pool check and the map it allows are one step
 // The alias region and the bytes mapped in it (hle_os.c's address region counts)
 void svc_alias_range(uint8_t **base, size_t *size, uint64_t *mapped) { mem_init(); *base = g_alias; *size = g_alias_cap; *mapped = (uint64_t)atomic_load(&g_alias_mapped); }
@@ -268,11 +284,17 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         // gives. MADV_FREE only lets the kernel take the pages when it needs them, so a range unmapped and mapped again soon comes back with its old bytes (Xenoblade Chronicles 3's
         // allocator unmaps and maps the same 512 KB blocks again and again)
         const int drop = MADV_DONTNEED;
+        // ... and stay writable while the profile says so (alias_writable): making them inaccessible again leaves one VMA per map/unmap boundary in the alias region, whatever the
+        // protection lands on, and Unreal Engine 4 (Trials of Mana) commits and releases its 37 GB virtual address memory until the process reaches the kernel's 65,530 mappings
+        // (SVC 0x2C then fails with ENOMEM at 66,049). The host reads the mapped state from the alias page bitmap (alias_unmapped), not from the protection, and an unmapped page
+        // reads zero either way; the cost is that a wild access to one no longer traps
+        const int keep_writable = DM_GAME_ALIAS_WRITABLE;
 #else
         const int drop = MADV_FREE;
+        const int keep_writable = 0;
 #endif
         if (mhi > mlo) rc = num == 0x2C ? mprotect((void *)mlo, mhi - mlo, PROT_READ | PROT_WRITE)
-                                        : (madvise((void *)mlo, mhi - mlo, drop), mprotect((void *)mlo, mhi - mlo, PROT_NONE));
+                                        : (madvise((void *)mlo, mhi - mlo, drop), keep_writable ? 0 : mprotect((void *)mlo, mhi - mlo, PROT_NONE));
         if (rc) { int err = errno; if (DM_GAME_MEM_MAP_LIMIT && num == 0x2C) pthread_mutex_unlock(&g_phys_mu);
             FILE *mf = fopen("/proc/self/maps", "r"); char ml[256]; int nm = 0;   // what the host's address space holds around the range (ENOMEM: a part of it is not mapped)
             if (mf) { while (fgets(ml, sizeof ml, mf)) { unsigned long long b0, b1; nm++; if (sscanf(ml, "%llx-%llx", &b0, &b1) == 2 && b1 > mlo - 0x400000 && b0 < mhi + 0x400000) LOG("[mem] map: %s", ml); } fclose(mf); }

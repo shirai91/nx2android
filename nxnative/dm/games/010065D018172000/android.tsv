@@ -1,0 +1,15 @@
+# Moving Out 2 on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2021.3.16f1 IL2CPP with FMOD on SDK 14.3.1, update 1.3.315 (v327680), with the FARTastic Four Pack DLC; 6,990 shaders, all translated.
+# Profile change: an 8 GB alias region (game.tsv). With the survey's 4.38 GB the game crashed at start (AllocateAddressRegion 0x1803, no free range). No core change.
+# On the Y700 (2026-12-09, system Qualcomm driver), driven with DM_CTL: boot, the intro movie (it ends by itself, and A skips it), the title, the EULA (Declined: the game
+# then plays offline), the main menu, a new game in slot 1, the story board, the first level with the boss's dialogue (B held skips it), walking and grabbing, a restart that
+# lists slot 1 and loads it, docked and handheld. 60 fps: a 9-minute play soak at frame work p50 7-12 ms, 0 frames late on screen in play, no audio underrun, no red log line
+# except DM_CTL's own "none" key. 120 frames in two captures: luma within 2.1, largest step 0.59, no flicker, no black frame. Black areas seen and judged normal: letterbox bars
+# (16:9 game on a 16:10 screen). The EULA was declined, never accepted, so online play and the Team17 account were not tried.
+# Not checked: a level to its end with a score, later levels, the DLC, local co-op, online play.
+status	playable
+tested	v327680 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.movingout2
+orientation	landscape
+readme_image	docs/images/moving-out-2.jpg
+readme_tag	v0.5.1

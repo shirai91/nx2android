@@ -144,44 +144,59 @@ static thr_t *cur(void) {
 // and builds the next one in the same memory; on the host the threads truly run in parallel, the dispatcher still had the old holders linked and the worker still had the old object queued, so SignalEvent hit a null MultiWait and the worker read a freed object.
 // svc_thread calls it after an SVC that woke such a thread: it waits until every started, unexited, not host-created thread allowed only on this core with a higher priority is waiting or sleeping, for at most max_us; returns −1 on timeout
 void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t) t->host_owned = 1; }
-// Whether a thread is really running: besides guest waits / timed sleeps it may be blocked in host code (an HLE call waiting on a host condition variable, the GPU, a file), which has no guest wait kind; only the kernel's thread state tells
-static int thr_running(const thr_t *t) {
-    if (t->wkind || t->sleeping || !t->mport || (t->host_work && *t->host_work)) return 0;
+// Whether a thread is really running: besides guest waits / timed sleeps it may be blocked in host code (an HLE call waiting on a host condition variable, the GPU, a file), which has no guest wait kind; only the kernel's thread state tells.
+// It takes the thread's port, not its thr_t: busy_peer reads it after G is released, when the peer may have exited and, if its handle was closed, been freed (thr_free) with its TLS
+static int port_running(mach_port_t port) {
     thread_basic_info_data_t bi; mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
-    if (thread_info(t->mport, THREAD_BASIC_INFO, (thread_info_t)&bi, &n) != KERN_SUCCESS) return 0;
+    if (thread_info(port, THREAD_BASIC_INFO, (thread_info_t)&bi, &n) != KERN_SUCCESS) return 0;   // a thread that has ended reads as not running
     return bi.run_state == TH_STATE_RUNNING;
 }
 // The higher-priority threads pinned to self's core that are running now: candidates are picked under G, and their kernel state is read after it is released (on Android that is a
 // /proc/self/task/<tid>/stat read each, tens of µs: with G held across them every other thread's SVC waited, the dispatcher a game waits for among them, and a thread blocked on G reads
-// as not running). Returns the first busy one (its handle, priority, last SVC and lr in *b) or 0
-typedef struct { thr_t *t; uint32_t handle; int prio, svc; uint64_t lr; } peer_t;
+// as not running). Everything read from a peer's thr_t (and its dm_host_work, which lives in its TLS) is copied under G, where an unexited thread cannot go away. Returns the first busy one
+// (its handle, priority, last SVC and lr in *b) or 0
+typedef struct { mach_port_t port; uint32_t handle; int prio, svc; uint64_t lr; } peer_t;
 static int busy_peer(thr_t *self, peer_t *b) {
     uint64_t bit = 1ull << (self->core & 63); peer_t c[64]; int n = 0;
     G_lock();
     for (thr_t *t = g_all; t && n < 64; t = t->all)
-        if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && !t->wkind && !t->sleeping) c[n++] = (peer_t){t, t->handle, t->prio, t->last_svc, t->last_lr};
+        if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && !t->wkind && !t->sleeping && t->mport && !(t->host_work && *t->host_work))
+            c[n++] = (peer_t){t->mport, t->handle, t->prio, t->last_svc, t->last_lr};
     pthread_mutex_unlock(&G);
-    for (int i = 0; i < n; i++) if (thr_running(c[i].t)) { if (b) *b = c[i]; return 1; }
+    for (int i = 0; i < n; i++) if (port_running(c[i].port)) { if (b) *b = c[i]; return 1; }
     return 0;
+}
+// Both entries below run on the calling thread's big host stack (hle_bigstack.c): svc_thread calls dm_yield_to_core_peers after every thread SVC, on the game thread's own stack, and
+// busy_peer's candidates (2 KB) with thread_info's /proc read (about 0.6 KB) ran past the end of a stack the game had nearly used up: SIGSEGV in clock_gettime, sp unreadable
+// (Super Mario Odyssey's main thread, 1 start of 4, in the airship intro). A host thread, or one already on the big stack, calls the implementation directly
+uint64_t dm_bigstack_call(uint64_t (*fn)(void *), void *arg);   // hle_bigstack.c
+static uint64_t core_peer_busy_big(void *arg) {
+    uint32_t *out = arg; thr_t *self = pthread_getspecific(g_keythr);
+    out[0] = self ? self->handle : 0; out[1] = self ? (uint32_t)self->prio : 0;
+    return self ? (uint64_t)busy_peer(self, NULL) : 0;
 }
 // One look: whether a higher-priority thread pinned to the caller's core is running now (0 for a non-guest caller); the caller's handle and priority for logs
 int dm_core_peer_busy(uint32_t *handle, int *prio) {
-    thr_t *self = pthread_getspecific(g_keythr); if (handle) *handle = self ? self->handle : 0; if (prio) *prio = self ? self->prio : 0;
-    return self ? busy_peer(self, NULL) : 0;
+    uint32_t out[2]; int r = (int)dm_bigstack_call(core_peer_busy_big, out);
+    if (handle) *handle = out[0];
+    if (prio) *prio = (int)out[1];
+    return r;
 }
-int dm_yield_to_core_peers(unsigned max_us) {
+static uint64_t yield_to_core_peers_big(void *arg) {
+    unsigned max_us = (unsigned)(uintptr_t)arg;
     thr_t *self = pthread_getspecific(g_keythr); if (!self) return 0;
     uint64_t t0 = now_ns(); int waited = 0; peer_t b;
     for (;;) {
-        if (!busy_peer(self, &b)) return waited;
+        if (!busy_peer(self, &b)) return (uint64_t)(int64_t)waited;
         if (now_ns() - t0 > (uint64_t)max_us * 1000) {
             static _Atomic int nlog; if (nlog++ < 8) { module_t *m = module_of((void *)b.lr);   // the first few cap hits: who waits, who keeps running
                 LOG("same-core preemption yield hit its cap: thread %#x (priority %d core %d) waits for %#x (priority %d, last svc %#x lr=%s+%#llx)", self->handle, self->prio, self->core, b.handle, b.prio, b.svc, m ? m->name : "?", (unsigned long long)(m ? b.lr - (uint64_t)m->base : b.lr)); }
-            return -1;
+            return (uint64_t)(int64_t)-1;
         }
         { struct timespec ts = {0, 50000}; nanosleep(&ts, 0); } waited = 1;
     }
 }
+int dm_yield_to_core_peers(unsigned max_us) { return (int)(int64_t)dm_bigstack_call(yield_to_core_peers_big, (void *)(uintptr_t)max_us); }
 
 // ---------- Wait primitives (called holding G) ----------
 static void wait_unlink(thr_t *t) {
@@ -649,7 +664,9 @@ static void yield_for(thr_t *me, uint64_t run_ns) {
 // Breath of the Wild's PlacementMgr and RadarMgr yield once per item of their batches too (a list pointer and a count move; RadarMgr's batch is 94,263 items, which the back-off
 // stretched to about 30 s): standing outdoors on the Mac, CPU energy 0.35–0.74 → 0.21–0.34 W at 60 fps, CPU 76–83% → 96–106% of a core, frame interval p99 19 → 20–21 ms.
 // With sched_yield on each such yield (about 200,000 a second) it was 108–121% of a core and 0.38–0.70 W
+static int bg_nap(int64_t ns);   // (below, with sleep_precise: in the background a yield is a nap)
 static void thr_yield(thr_t *me, const uint64_t *regs) {
+    if (bg_nap(0)) return;
     if (!me) { sched_yield(); return; }
     uint64_t y0 = now_ns(), sig = 0xcbf29ce484222325ull;
     for (int i = 19; i <= 28; i++) sig = (sig ^ regs[i]) * 0x100000001b3ull;
@@ -673,6 +690,7 @@ void dm_spin_wait(uint64_t gate, uint64_t site) {
                   if (!on) LOG("DM_SPIN=0: spin waits do not yield or sleep"); else if (p && *p) LOG("DM_SPIN_POLL: spin waits poll for %llu µs, then yield", (unsigned long long)(poll_ns / 1000)); }
     thr_t *me = pthread_getspecific(g_keythr);
     if (!me) return;
+    if (on && bg_nap(0)) return;   // (in the background a pass is a nap: dm_thread_background)
     uint64_t now = now_ns();
     if (me->srun_svc != me->nsvc || now - me->spin_ret > SPIN_GAP_NS) me->srun_t0 = now;   // a new wait
     me->srun_svc = me->nsvc; me->nspin++;
@@ -730,10 +748,34 @@ static void sleep_precise(uint64_t dl) {
         struct timespec ts = {(time_t)(s / 1000000000u), (long)(s % 1000000000u)}; nanosleep(&ts, 0);
     }
 }
+// In the background (front_android.c go_background: the game is held, its clock frozen, audio and graphics suspended) the game's threads still run. Pokemon Pokopia's
+//   pollers (two threads in SleepThread loops of about a millisecond, 4-5 nanosleeps each through sleep_precise, plus a getenv per sleep in wait_bt) kept 12.7% of a core
+//   busy on the Thor, and Android ended the app 17 minutes after HOME: "excessive cpu 6350 during 300003" (a cached app may use 2%). So there every guest sleep, yield and
+//   spin-wait pass takes at least DM_BG_SLEEP_MS (default 50; 0 = as in front) in one system call: precision means nothing while the clock is frozen. dm_thread_background
+//   is called by the front end; a sleep under way when the app comes back ends on its own time (at most the floor)
+static _Atomic int64_t g_bg_nap_ns;
+void dm_thread_background(int on) {
+    int64_t ns = 0;
+    if (on) { const char *e = getenv("DM_BG_SLEEP_MS"); long ms = e && *e ? atol(e) : 50; ns = ms > 0 ? (int64_t)ms * 1000000 : 0; }
+    if (atomic_exchange(&g_bg_nap_ns, ns) != ns && ns) LOG("in the background: guest sleeps, yields and spin waits take at least %lld ms (DM_BG_SLEEP_MS)", (long long)(ns / 1000000));
+}
+int dm_thread_in_background(void) { return atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed) != 0; }   // (host helpers slow down there too: memlog, the silent sink, DM_CTL)
+static int bg_nap(int64_t ns) {   // in the background: sleep max(ns, the floor) in one call and say so; in front: 0, nothing done
+    int64_t f = atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed); if (!f) return 0;
+    if (ns < f) ns = f;
+    struct timespec ts = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)}; nanosleep(&ts, 0);
+    return 1;
+}
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
 // call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)
 void dm_guest_sleep_ns(int64_t ns) {
     if (ns <= 0) return;
+    if (atomic_load_explicit(&g_bg_nap_ns, memory_order_relaxed)) {   // in the background (above); under the deterministic clock too, whose guest time stands still there
+        thr_t *me = pthread_getspecific(g_keythr); if (me) me->sleeping = 1;
+        bg_nap(ns);
+        if (me) me->sleeping = 0;
+        return;
+    }
     if (dm_detclock_enabled()) {
         uint64_t deadline = guest_ns() + (uint64_t)ns;
         while (guest_ns() < deadline) { struct timespec ts = {0, 1000000}; nanosleep(&ts, 0); }
@@ -759,10 +801,16 @@ int svc_thread(int num, uint64_t *regs) {
 }
 // DM_SLEEP_BT=<min ms>[-<max ms>] (live, a DM_CTL env line): the next 64 sleeps and timed waits (SleepThread, condition variables, WaitForAddress,
 // WaitSynchronization) whose time lies in that range, with their backtraces: who paces a game that holds a frame rate with no present interval (a frame limiter)
+// The switch is read at most every 250 ms: a getenv on every sleep and timed wait took 8% of a polling thread's time on the Thor (Pokopia in the background, simpleperf)
 static void wait_bt(const char *what, int64_t ns, uint64_t fp) {
-    static char last[32]; static double lo, hi; static _Atomic int nbt; const char *e = getenv("DM_SLEEP_BT");
-    if (!e || !*e) return;
-    if (strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); char *d; lo = strtod(e, &d); hi = *d == '-' ? strtod(d + 1, NULL) : 1e9; atomic_store(&nbt, 0); }
+    static char last[32]; static double lo, hi; static _Atomic int nbt, on; static _Atomic uint64_t next;
+    uint64_t t = now_ns();
+    if (t >= atomic_load_explicit(&next, memory_order_relaxed)) {
+        atomic_store_explicit(&next, t + 250000000ull, memory_order_relaxed);
+        const char *e = getenv("DM_SLEEP_BT"); atomic_store(&on, e && *e);
+        if (e && *e && strncmp(e, last, sizeof last - 1)) { snprintf(last, sizeof last, "%s", e); char *d; lo = strtod(e, &d); hi = *d == '-' ? strtod(d + 1, NULL) : 1e9; atomic_store(&nbt, 0); }
+    }
+    if (!atomic_load_explicit(&on, memory_order_relaxed)) return;
     if (lo > 0 && ns >= (int64_t)(lo * 1e6) && ns <= (int64_t)(hi * 1e6) && atomic_fetch_add(&nbt, 1) < 64) { void dm_backtrace(uint64_t fp); LOG("%s %.2f ms", what, ns / 1e6); dm_backtrace(fp); }
 }
 static int svc_thread_impl(int num, uint64_t *regs) {

@@ -37,8 +37,14 @@ int dm_fps_opts(void) { return FPSO_DEFAULT; }
 const uint8_t *dm_overlay_font(void) { return font; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
+int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_btn_available(void) { return 1; }
+int dm_menu_btn_autohide(void) { return 0; }
+int dm_menu_exit_armed(void) { return 0; }   // gfx_vk_present.c's bottom row asks it (the armed Exit game)
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
+int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
+int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
 int dm_menu_folder_state(void) { return 0; }   // (no Java save bridge: the Save tab has no sync folder rows)
 int dm_menu_folder(char *s,int n) { if(n)s[0]=0;return 0; }
@@ -71,12 +77,12 @@ int main(int argc,char **argv) {
         uint8_t *fixed=malloc((size_t)w*h*4);assert(fixed);memcpy(fixed,pixels,(size_t)w*h*4);
         float first[4],last[4];ov_menu_rowrect((float[4]){0,0,w,h},1,first);ov_menu_rowrect((float[4]){0,0,w,h},OVM_VIEW_ROWS-1,last);
         unsigned top=(unsigned)ceilf(first[1]),bottom=(unsigned)floorf(last[1]);
-        int pad=state&~(1<<8);   // the Gamepad tab: six rows here (no audio output), so it scrolls by one (the Game tab's four do not)
+        int pad=state&~(1<<8);   // the Gamepad tab: eight rows here (no audio output), so it scrolls (the Game tab's five do not)
         memset(pixels,0,(size_t)w*h*4);ov_menu_panel(&cv,pad,0);memcpy(fixed,pixels,(size_t)w*h*4);
         for(int position=1;position<=OVM_SCROLL_UNITS;position+=137) {
             memset(pixels,0,(size_t)w*h*4);ov_menu_panel(&cv,pad,position);
             float track[3];
-            float slot=ov_menu_scroll_slot(0,ov_menu_scroll_rows(position),2);
+            float slot=ov_menu_scroll_slot(0,ov_menu_scroll_rows(position),4);
             ov_menu_track((float[4]){0,0,w,h},slot,track);
             size_t knob=(size_t)(track[1])*w+(unsigned)(track[0]+(60.f-OV_OPACITY_MIN)/(OV_OPACITY_MAX-OV_OPACITY_MIN)*track[2]);
             assert(memcmp(pixels+4*knob,C_WHITE,4)==0); // Opacity at 60%, on the shifted row
@@ -114,8 +120,11 @@ int main(int argc,char **argv) {
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
+int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_folder_state(void) { return 2; }   // (a sync folder: the Save tab's seven rows scroll by two)
+static int menu_btn_available = 1;
+int dm_menu_btn_available(void) { return menu_btn_available; }
 enum { AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_ACTION_UP, AMOTION_EVENT_ACTION_MOVE,
        AMOTION_EVENT_ACTION_CANCEL, AMOTION_EVENT_ACTION_POINTER_DOWN, AMOTION_EVENT_ACTION_POINTER_UP };
 #define AMOTION_EVENT_ACTION_MASK 255
@@ -126,7 +135,8 @@ typedef struct { int action; float x, y; } AInputEvent;
 #define AMotionEvent_getPointerCount(e) ((void)(e),1u)
 #define AMotionEvent_getX(e,i) ((void)(i),(e)->x)
 #define AMotionEvent_getY(e,i) ((void)(i),(e)->y)
-static _Atomic int g_edit, g_sp_on, g_set_sharp, g_set_opacity = 60;
+static _Atomic int g_edit, g_sp_on, g_set_sharp, g_set_opacity = 60, g_set_display;
+static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
 static void dm_haptics_android_tap(void) {}
@@ -147,8 +157,12 @@ int main(void) {
         assert(p[0]>=0 && p[1]>=0 && p[2]<=W && p[3]<=H);
         atomic_store(&g_menu_tab,OVM_TAB_SAVE); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
         assert(ov_menu_body_count(OVM_TAB_SAVE)==7 && ov_menu_scroll_limit(OVM_TAB_SAVE)==2);   // Save: export, import, erase, the sync folder's button, its two lines, Stop
-        assert(ov_menu_body_count(1)==4 && ov_menu_scroll_limit(1)==0);   // Game: Show FPS, Super resolution, Sharpness, Mode
-        assert(ov_menu_body_count(0)==6 && ov_menu_scroll_limit(0)==1);   // Gamepad: Stick area makes six without the audio action (issue #589)
+        assert(ov_menu_body_count(1)==5 && ov_menu_scroll_limit(1)==0);   // Game: Show FPS, Super resolution, Sharpness, Display, Mode (without External resolution)
+        menu_btn_available=1;
+        assert(ov_menu_body_count(0)==8 && ov_menu_scroll_limit(0)==3);   // Gamepad: Touch input + Menu button + Stick area make eight without the audio action
+        menu_btn_available=0;
+        assert(ov_menu_body_count(0)==7 && ov_menu_scroll_limit(0)==2);
+        menu_btn_available=1;
         for (int offset=0;offset<=2;offset++) for (int slot=0;slot<OVM_VIEW_ROWS;slot++) {
             ov_menu_rowrect(p,slot,r);
             int row=slot==0?0:slot==OVM_VIEW_ROWS-1?OVM_ROWS-1:ov_menu_body_row(OVM_TAB_SAVE,offset+slot-1);
@@ -213,8 +227,10 @@ int main(void) {
         }
         atomic_store(&g_menu_scroll,2*OVM_SCROLL_UNITS); atomic_store(&g_menu_hi,ov_menu_body_row(OVM_TAB_SAVE,ov_menu_body_count(OVM_TAB_SAVE)-1)); menu_key(DM_BTN_A);
         assert(last_action==OVM_SYNC_STOP);
+        menu_tab(1); atomic_store(&g_menu_hi,4); menu_key(DM_BTN_RIGHT); assert(atomic_load(&g_set_display)==OV_FILL);   // the Display row: right and left step its value
+        menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_display)==OV_FIT);
         menu_tab(0); assert(atomic_load(&g_menu_scroll)==0);
-        ov_menu_rowrect(p,2,r); float track[3]; ov_menu_track(p,2,track);
+        ov_menu_rowrect(p,4,r); float track[3]; ov_menu_track(p,4,track);
         x=track[0]; y=track[1];
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
         touch(AMOTION_EVENT_ACTION_MOVE,x+track[2],y-rh,W,H);
@@ -223,6 +239,19 @@ int main(void) {
         assert(ov_menu_scroll_slot(1,0,0)==0 && ov_menu_scroll_slot(1,1,0)==0);
         assert(ov_menu_scroll_slot(1,0,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
         assert(ov_menu_scroll_slot(1,1,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
+        if (p[0] > 0) {   // the bottom row's split, on a screen where the panel's x offset is not 0 (the #463 case): Exit game on the left half, Resume on the right
+            atomic_store(&g_menu_tab,0); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
+            float rr[4]; ov_menu_scroll_rowrect(p,0,0,OVM_ROWS-1,rr); float ry=rr[1]+rr[3]/2;
+            touch(AMOTION_EVENT_ACTION_DOWN,rr[0]+rr[2]*.25f,ry,W,H); touch(AMOTION_EVENT_ACTION_UP,rr[0]+rr[2]*.25f,ry,W,H);
+            assert(last_action==OVM_EXIT && actions==1);   // the left half is Exit game
+            touch(AMOTION_EVENT_ACTION_DOWN,rr[0]+rr[2]*.75f,ry,W,H); touch(AMOTION_EVENT_ACTION_UP,rr[0]+rr[2]*.75f,ry,W,H);
+            assert(last_action==OVM_RESUME && actions==2);   // the right half is Resume
+            atomic_store(&g_menu_exit_armed,1); menu_key(DM_BTN_DOWN);   // a controller key after arming disarms (up/down/L/R never reach menu_do)
+            assert(atomic_load(&g_menu_exit_armed)==0);
+            atomic_store(&g_menu_exit_armed,1);   // a touch on a tab after arming disarms too
+            ov_menu_rowrect(p,0,r); touch(AMOTION_EVENT_ACTION_DOWN,r[0]+r[2]/2,r[1]+r[3]/2,W,H); touch(AMOTION_EVENT_ACTION_UP,r[0]+r[2]/2,r[1]+r[3]/2,W,H);
+            assert(atomic_load(&g_menu_exit_armed)==0);
+        }
     }
     return 0;
 }

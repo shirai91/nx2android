@@ -1,0 +1,13 @@
+# DRAGON QUEST I & II HD-2D Remake 1.0.2. Unreal Engine 4.27.2, SDK 18.3.2.
+# Xiaomi 15 (24129PN74C), Adreno 830, Qualcomm 512.800.71, 2026-11-29.
+# Loaded saves and played overworld encounters in both episodes. DQ II also passed
+# the Moonahan transitions and wrote autosaves to the test save directory.
+# Handheld mode keeps the game at 1280×720; docked mode exceeded the Xiaomi 15 process memory limit in bring-up.
+status	experimental
+tested	v131072 Xiaomi 15 (Adreno 830)
+package	org.nx2a.dragonquest12
+orientation	landscape
+vulkan_driver	system
+setting	docked=0
+readme_image	docs/images/dragon-quest-i-ii-hd-2d-remake.jpg
+readme_tag	v0.5.0

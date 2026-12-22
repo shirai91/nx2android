@@ -1,0 +1,16 @@
+# Terminator 2D: NO FATE on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 6000.0.60f1 IL2CPP with FMOD on SDK 20.5.19, update 1.0.4 (v262144); 534 shaders, all translated.
+# Ran on the first port with the survey's provisional profile; no core change.
+# On the Y700 (2026-12-09, system Qualcomm driver), driven with DM_CTL: boot, the title, Story Mode on Normal, the intro and the story text screens, the controls screen,
+# the first stage (walking, shooting, jumping, melee, an enemy down, the score), a restart, docked and handheld. 60 fps: a 9-minute play soak at 0 frames late on screen,
+# no audio underrun, no red log line except DM_CTL's own "none" key, settings and stats saved (save commit #5). The frame work reads about 16.5 ms a frame: the game
+# waits for its frame inside the frame, and no frame was late. 60 frames in play: luma 55-57, largest step 0.20, no flicker, no black frame.
+# Black areas seen and judged normal: the story text screens (white text on black), the intro's video window and the bars of the game's cutscenes, and letterbox bars
+# (16:9 game on a 16:10 screen).
+# Not checked: a stage to its end, the bosses, Arcade Mode, the other modes once unlocked.
+status	playable
+tested	v262144 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.terminator2d
+orientation	landscape
+readme_image	docs/images/terminator-2d-no-fate.jpg
+readme_tag	v0.5.1

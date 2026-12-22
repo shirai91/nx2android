@@ -1,0 +1,37 @@
+# Picross S4 (0100C250115DC000): Jupiter, Unity on NVN, SDK 13, update 1.4.1 (v589824). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100C250115DC000
+program_id	0100C250115DC000
+
+# ---- App ----
+name	Picross S4
+ipa	PicrossS4.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v589824	1.4.1	main=4b604f7df57e0043b1a32ae2dbc8d1a8	subsdk0=a8cb97803f7f442a3b6cce1c7cd4ee4a	sdk=357efc198e728cb5d55265aff304f03c
+package	v589824
+shader_versions	v589824
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets
+zip_store	.assets:.dat:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each: at the first button press 44 regions held 3.36 GB
+# with 0.58 GB mapped, and the game ended soon after in the guessed 4.375 GB alias region (Picross S+ ran out the same way). A 16 GB alias region; the heap region
+# is 256 MB (the provisional block left 128 MB)
+mem_reserve	0x430000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Picross S4 shaders

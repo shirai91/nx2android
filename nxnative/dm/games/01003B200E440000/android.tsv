@@ -1,0 +1,18 @@
+# Five Nights at Freddy's: Sister Location on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Clickteam Fusion runtime on OpenGL ES (the host's GL layer), SDK 10.4.1, update 1.0.2. Started from porter's provisional profile; four core fixes brought it up:
+# its desktop GLSL 4.50 shaders compile as GLSL ES 3.20 with implicit conversions, and the array initializer lists `{..}` become array constructors (gl_android.c);
+# GL_BGRA uploads into RGBA8 storage are swizzled to RGBA (GLES refuses them: the whole picture stayed black); and the SDK 10 audio renderer's event, never a live event
+# here (state 0 at open), is left out of the render (hle_audren.c), which aborted in SignalSystemEvent 2.7 s after start.
+# DM_GL_WINDOW=1280x720: the game makes its vi layer without a size and draws 1280x720 in both modes (checked docked with DM_OPMODE=1); in a 1920x1080 window the
+# picture filled the bottom-left two thirds of the screen. The heap needs a larger reserve (game.tsv).
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title menu, a new game
+# (night 1, the elevator), a save committed and Continue after a restart, docked and handheld. 60 fps (frame 3600 at 60 s), audio through the renderer (0 underruns).
+# Flashes and black areas: 40 frames in the elevator, no one-frame black blocks; the title's scan lines, static and dark rooms are the game's own look. The bars above and
+# below the picture are the 16:9 letterbox on the 16:10 screen.
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafsisterlocation
+orientation	landscape
+readme_image	docs/images/five-nights-at-freddys-sister-location.jpg
+readme_tag	v0.5.1
+env	DM_GL_WINDOW=1280x720

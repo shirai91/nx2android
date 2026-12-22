@@ -1,0 +1,39 @@
+# Five Nights at Freddy's: Security Breach (01009060193C4000): Unreal Engine 4 on NVN, SDK 17, update 0.5 (v262144). Started from porter's provisional profile;
+# brought up on Android 2026-12-09 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01009060193C4000
+program_id	01009060193C4000
+
+# ---- App ----
+name	Five Nights at Freddy's: Security Breach
+ipa	FiveNightsAtFreddysSecurityBreach.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	0.5	main=b880eee5b89462891e997fc7ee7d4c6c	subsdk0=540b08ec046f39a50014ed6cd9117eb9	sdk=38873c89d24e5d11020e8d0aafe51cab
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	fnaf9/Content/Paks/fnaf9-Switch.pak
+zip_store	.mp4:.pak:.ttf:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Five Nights at Freddy's: Security Breach shaders
+# Android: fnaf9-Switch.pak (version 11, 7.3 GB) keeps the shaders inline in the cooked packages (GlobalShaderCache-SF_GLSL_SWITCH.bin, each material's .uexp) and its files are
+# Oodle-compressed, so the game's own Oodle decodes them on the device (porter/pipeline.py device_ue_legacy, hle_oodle.c ue_group_job)
+ue_legacy_decode	device

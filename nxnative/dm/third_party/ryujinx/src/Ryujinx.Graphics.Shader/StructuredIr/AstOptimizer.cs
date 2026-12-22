@@ -23,7 +23,11 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                 {
                     if (node is AstAssignment assignment && assignment.Destination is AstOperand propVar)
                     {
-                        bool isWorthPropagating = propVar.Uses.Count == 1 || IsWorthPropagating(assignment.Source);
+                        // nxnative: "used once" counts the operands that read the variable, not the nodes (Uses is a set of parents): x * x has one parent and two
+                        // reads. Propagated, both operands took the same expression tree, and the SPIR-V generator, which emits a node at every visit, doubled the
+                        // code at each step of a chain such as x2 = x1 * x1; x3 = x2 * x2. Ori and the Will of the Wisps has 12 such pixel shaders (05d3d48b13d299be,
+                        // 8e17133f0af74193, …): one translation took 13 GB in 30 s and never ended, and the port was killed on a 6 GB phone even with --jobs 1
+                        bool isWorthPropagating = Reads(propVar) == 1 || IsWorthPropagating(assignment.Source);
 
                         // nxnative: a call's arguments stay the locals StructuredProgram copied them to (SPIR-V passes them by pointer). Propagated, the call
                         // kept a local whose declaration was removed (KeyNotFoundException in CodeGen/Spirv GetLocalPointer: 1,894 shaders of Viractal)
@@ -36,7 +40,12 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                         // exclusive prefix over the counts they read, then read the last count back from the word just stored: the 32nd lane's prefix came out
                         // twice the 31st's, keys of the same digit took one slot and others none, and the fog boxes drawn from the sorted list blinked
                         // (both Adreno drivers; the Apple chain translates with DebugMode, which propagates nothing)
-                        if (propVar.Defs.Count == 1 && isWorthPropagating && !UsedByCall(propVar) && !HasSideEffects(assignment.Source) && !ReadsWritableMemory(assignment.Source))
+                        // nxnative: nor a warp operation (ballot, vote, shuffle): its result depends on the lanes active where it runs. Moved into an if at its use,
+                        // the lanes that took the other branch dropped out of it. Monster Hunter Rise's terrain culling (compute eeeb02284c2a5054) ballots a
+                        // "run ends here" predicate of every chunk, culled or not, then counts runs inside if (visible): the culled chunks no longer split a run,
+                        // each draw group came out as one run with the wrong range (count only 0 or 1), and village ground near the camera was not drawn
+                        if (propVar.Defs.Count == 1 && isWorthPropagating && !UsedByCall(propVar) && !HasSideEffects(assignment.Source) && !ReadsWritableMemory(assignment.Source) &&
+                            !DependsOnActiveLanes(assignment.Source))
                         {
                             PropagateExpression(propVar, assignment.Source);
                         }
@@ -67,6 +76,16 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             };
         }
 
+        private static bool DependsOnActiveLanes(IAstNode source)
+        {
+            return source is AstOperation operation && (operation.Inst & Instruction.Mask) switch
+            {
+                Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny or
+                Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or Instruction.ShuffleXor => true,
+                _ => false,
+            };
+        }
+
         private static bool ReadsWritableMemory(IAstNode source)
         {
             if (source is not AstOperation operation)
@@ -84,6 +103,31 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             return inst == Instruction.Load && operation.StorageKind is StorageKind.LocalMemory or StorageKind.SharedMemory or StorageKind.SharedMemory8 or
                 StorageKind.SharedMemory16 or StorageKind.StorageBuffer or StorageKind.GlobalMemory or StorageKind.GlobalMemoryS8 or StorageKind.GlobalMemoryS16 or
                 StorageKind.GlobalMemoryU8 or StorageKind.GlobalMemoryU16;
+        }
+
+        private static int Reads(AstOperand propVar)
+        {
+            int count = 0;
+
+            foreach (IAstNode use in propVar.Uses)
+            {
+                if (use is AstOperation operation)
+                {
+                    for (int srcIndex = 0; srcIndex < operation.SourcesCount; srcIndex++)
+                    {
+                        if (operation.GetSource(srcIndex) == propVar)
+                        {
+                            count++;
+                        }
+                    }
+                }
+                else
+                {
+                    count++;   // a block's condition or an assignment's source: one read
+                }
+            }
+
+            return count;
         }
 
         private static bool UsedByCall(AstOperand propVar)

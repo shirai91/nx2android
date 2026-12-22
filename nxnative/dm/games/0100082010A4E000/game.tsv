@@ -1,0 +1,35 @@
+# Voxelgram (0100082010A4E000): Unity 2022.3 on NVN, SDK 18, update 2.1.11 (v458752). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100082010A4E000
+program_id	0100082010A4E000
+
+# ---- App ----
+name	Voxelgram
+ipa	Voxelgram.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v458752	2.1.11	main=89d8a72a9bfcde6c0e81f16d653d1a00	subsdk0=8a72a4dcbfd375d2952288284259da94	sdk=6075151627016eef437c1312f2e3ed56
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/globalgamemanagers.assets.resS
+zip_store	.assets:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Voxelgram shaders

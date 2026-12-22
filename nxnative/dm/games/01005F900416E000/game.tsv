@@ -1,0 +1,35 @@
+# Pic-a-Pix Deluxe (01005F900416E000): Jupiter's engine on NVN, SDK 4, update 1.20 (v131072). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01005F900416E000
+program_id	01005F900416E000
+
+# ---- App ----
+name	Pic-a-Pix Deluxe
+ipa	PicAPixDeluxe.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.20	main=8ddfd089e8070a4cadd998a5334cab20	subsdk0=73f98f5f7a34d4c520bda7c1a19cd9bd	sdk=d95547528dcd684e2813ec83d338a472
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.resource
+zip_store	.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Pic-a-Pix Deluxe shaders

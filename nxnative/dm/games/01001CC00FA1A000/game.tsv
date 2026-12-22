@@ -1,0 +1,35 @@
+# Hatsune Miku: Project DIVA Mega Mix (US), SDK 8, NVN
+
+# ---- Identity ----
+title_id	01001CC00FA1A000
+program_id	01001CC00FA1A000
+
+# ---- App ----
+name	Hatsune Miku: Project DIVA Mega Mix
+ipa	DivaMegaMix.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0	main=8cf5d24227c5dd98f144d49a89664241	subsdk0=26da039bf496ec900d20b7a05f0ee7f9	subsdk1=721b196b95fde7248f270bdbcad7ac53	sdk=0444aea83c4abc8f12a7ac7ba5c0dd3a
+build	v393216	1.0.6	main=179265bd41f7781dac979e7770201124	subsdk0=26da039bf496ec900d20b7a05f0ee7f9	subsdk1=721b196b95fde7248f270bdbcad7ac53	sdk=0444aea83c4abc8f12a7ac7ba5c0dd3a
+package	v393216
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	rom_switch/rom/skin_param/sp_skp.farc
+zip_store	.bntx:.farc:.mp4:.ogg:.sbo:.metallib
+
+# ---- Memory ----
+# Both tested builds keep the main allocation in BSS.
+mem_reserve	0x40000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# Neither NPDM reserves a system resource area.
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/rom_ps4/=romps4 /rom_switch/=romswitch /rom/=rom /rom_ps4_dlc/=romps4dlc /shader/=shader /rom_switch_en/=romswitchen /rom_ps4_patch/=romps4patch
+shader_note	808 stages in the base RomFS, split from 404 BNSH files

@@ -1,0 +1,16 @@
+# Kingdom Two Crowns on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 6000.0.66f2 IL2CPP with FMOD on SDK 21.4.11, update 2.4.3 (v2359296), with the five DLC (Norse Lands, Call of Olympus and three wardrobes); 1,248 shaders, all translated.
+# Ran on the first port with the survey's provisional profile; no core change.
+# On the Y700 (2026-12-08, system Qualcomm driver), driven with DM_CTL: boot, the PlayFab cross-save prompt (Skip), the main menu, the campaign selector with
+# the DLC campaigns, a new Normal campaign, the ride to the camp at night, the menu Save (save commit #1 and #2), a restart that resumes the campaign at the camp,
+# docked and handheld. The game runs at 60 fps by itself: a 10-minute soak at frame p50 16.6 ms, max 20.4 ms, 0 frames late on screen, no audio underrun,
+# no red log line except DM_CTL's own "none" key. Three frame captures (day, dusk, the night camp while riding): steady light (luma within 0.6 in each), no flicker, no black frame.
+# Black areas seen and judged normal: letterbox bars (16:9 game on a 16:10 screen) and the dark forest at night (the game's own lighting; the torch lights it).
+# The game's 2017-era sibling Kingdom: New Lands needed a 2 GB stack region; this one does not: the save loads with the survey's 256 MB.
+# Not checked: the tutorial coin drop and building, the first night attack, the boat, the DLC campaigns past their title, local co-op.
+status	playable
+tested	v2359296 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.kingdomtwocrowns
+orientation	landscape
+readme_image	docs/images/kingdom-two-crowns.jpg
+readme_tag	v0.5.1

@@ -1,0 +1,15 @@
+# Freddy Fazbear's Pizzeria Simulator on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): Clickteam Fusion, SDK 10.4.1, update 1.0.1.
+# The game makes a desktop GL 4.5 context with no surface, draws each frame with GL into an FBO texture, hands that texture to NVN (nvnTextureBuilderSetGLTextureName),
+# copies it into an NVN window texture (CopyTextureToTexture, MIRROR_Y) and presents that. Before 2026-12-14 the host had no GL-NVN interop and porter took the game for
+# an NVN game (main imports eglCreateContext, not eglCreateWindowSurface): nothing reached the screen. Core changes: profile_guess.py counts eglCreateContext as OpenGL;
+# hle_nvn.c keeps a GL texture's alias and sends its copy and present to gl_android.c dm_gl_present_texture, which blits it into the frame slots eglSwapBuffers uses;
+# glTextureSubImage2D (GL 4.5 direct state) is wrapped. DM_GL_ZERO_TEX=1: new textures cleared to 0 as the Switch driver gives them (see Ultimate Custom Night).
+# Tested 2026-12-14 on the Y700 (Adreno 830, Qualcomm driver) with DM_CTL: the title, the main menu, Design Pizza, the Pizzeria arcade mini-game (score 100);
+# 60 fps (1,800 frames each 30 s), audio 0 underruns; menus clean with DM_GL_ZERO_TEX. The night (salvage) part and saves not reached.
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafps
+orientation	landscape
+env	DM_GL_ZERO_TEX=1
+readme_image	docs/images/freddy-fazbears-pizzeria-simulator.jpg
+readme_tag	v0.5.1

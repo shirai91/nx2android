@@ -19,6 +19,8 @@ int dm_pacing_adaptive(int *explicit_set);
 int dm_pacing_pin(void);
 // The percentile of frame work the governor judges for a step up (DM_ADAPT_UP_PCT, 1..99, default 90)
 int dm_pacing_up_pct(void);
+// Seconds at a lower rate before the governor tries the higher one on frames that only fit the lower (DM_ADAPT_RETRY, 0..300, default 10; 0 = never)
+int dm_pacing_retry(void);
 // Whether the window asks the display for the game's own rate (DM_VK_WINDOW_GAME_RATE=1)
 int dm_pacing_window_game_rate(void);
 // GPU turbo: 0 off, 1 on, 2 auto, 3 when needed (DM_GPU_TURBO=1 / auto / need)

@@ -2,7 +2,9 @@
 # First experimental build crashed at boot: game.tsv's default 4.38 GB alias region and 3.2 GB pool left Unity's own address regions no room
 # ("[RED] [mem] AllocateAddressRegion ... refused (0x1803)", then a null dereference). The profile now has an 8 GB alias region and a 2 GB pool.
 # Touch game: the on-screen gamepad starts hidden (overlay=0); the pause menu brings it back.
-status	experimental
+# Playable (2026-12-13): 4 hours on the AYN Odin 2, 10 in-game days, no glitches seen.
+status	playable
+tested	v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.runefactory3special
 orientation	landscape
 setting	overlay=0

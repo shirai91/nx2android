@@ -1,0 +1,17 @@
+# Atelier Yumia: The Alchemist of Memories & the Envisioned Land on Android (Asia, 010054A020574000).
+# Gust / Katana on Koei Tecmo's KTGL, Nintendo SDK 18.3.2 and NVN, base + update 1.0.1 (v65536).
+# Tested on the Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16, system Qualcomm Vulkan 512.800.72): on v0.5.0 the cold boot,
+# Simplified Chinese first-run settings, the opening, the first battle tutorial and skill use; on main f600f8e with this profile built into an unmodified host
+# (debug): the cold boot and autosave notice, the opening movie, the title, the options screen, loading the save, the field and the pause menu.
+# The profile alone fixes the keyguide icons (<IMxx> and <KEY_ASSIGN_*> hints, 001_keyguide_nx): see the Textures section of game.tsv.
+# The game's original 30 fps pacing is kept. Turnip is not required; an APK built with --vulkan-driver can still be switched later with porter driver.
+status	playable
+tested	v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.t010054a020574000
+orientation	landscape
+readme_image	docs/images/atelier-yumia.jpg
+readme_tag	v0.5.0
+readme_name	Atelier Yumia: The Alchemist of Memories & the Envisioned Land
+# Gust/Katana updates the audio renderer twice per event and streams from looping voice buffers: without a cap the host's catch-up frames replay the same ~20 ms blocks
+# (music and voices stutter). 200 frames covers the start-up effects and nothing after.
+env	DM_AUDREN_CATCHUP_FRAMES=200

@@ -1,0 +1,11 @@
+# Voxelgram on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2022.3, NVN, SDK 18, update 2.1.11. The game saves on its own auto-save timer, not when a puzzle is solved: a puzzle solved less than about a minute before the app is closed is not kept.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v458752 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.voxelgram
+orientation	landscape
+readme_image	docs/images/voxelgram.jpg
+readme_tag	v0.5.1

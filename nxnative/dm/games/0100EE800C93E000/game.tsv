@@ -1,0 +1,37 @@
+# BLAZBLUE CENTRALFICTION Special Edition (Arc System Works' own 2D fighting game engine over NVN), SDK 5.5.0, update 1.0.1 (v65536)
+# Started as the survey's provisional profile (dm/games/profile_guess.py) and checked by hand against the survey: the modules main imports from, the heap the game sets
+# (at most the pool − 64 MB) and no system resource. The shaders are the 341 gzip-compressed BNSH files in RomFS gzip/shader (339 distinct), read by the shader split's
+# whole-file gzip reader; every other RomFS file is a gzip-compressed .pacgz or a plain .pac / .mp4 with no shader in it.
+
+# ---- Identity ----
+title_id	0100EE800C93E000
+program_id	0100EE800C93E000
+
+# ---- App ----
+name	BLAZBLUE CENTRALFICTION Special Edition
+ipa	BlazblueCentralfictionSpecialEdition.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.0.1	main=4c531136514b74b165e74a8086bff8c0	subsdk0=3ea6dab83576bfbefbbe25941aab977f	sdk=0bce43d102a52d02033ca5e145d4be53
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	gzip/movie/cf_story_07.mp4
+zip_store	.mp4:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/gzip/=gzip
+shader_note	BLAZBLUE CENTRALFICTION Special Edition shaders (the gzip-compressed BNSH files in RomFS gzip/shader)

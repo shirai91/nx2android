@@ -1,0 +1,36 @@
+# Piczle Puzzle and Watch Collection (01001A30155B6000): Unreal Engine on NVN, SDK 10, update 1.01 (v65536). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01001A30155B6000
+program_id	01001A30155B6000
+
+# ---- App ----
+name	Piczle Puzzle & Watch Collection
+ipa	PiczlePuzzleWatchCollection.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.01	main=02dd54e917f1f763ddec54711f23cc36	subsdk0=2c35246689bc9c3d21b19cebedd74646	sdk=204eaef83fe5e5617d0787c8ef01a080
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	PiczleCross_PaW/Content/Paks/PiczleCross_PaW-Switch.pak
+zip_store	.pak:.metallib
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. The guest block keeps the provisional heap. An iPhone needs the allocator cut for the build and a capped region (game_args), as Octopath Traveler 0's profile (docs/agents/03)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 80 MB of system resource
+sys_resource	0x5000000
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Piczle Puzzle & Watch Collection shaders

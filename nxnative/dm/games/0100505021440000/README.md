@@ -23,8 +23,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Game version
 
-- Update 1.1.0 (v65536), the Asian (Korean / Chinese) release. The JP/WW release has its own profile for the Mac (`0100A9D01C446000`), which the shader split, the allocator cut and the memory layout here follow: its SDK and movie module builds are the same.
-- Other updates are not tested.
+- Updates 1.1.0 (v65536) and 1.2.0 (v131072), the Asian (Korean / Chinese) release. The JP/WW release has its own profile for the Mac (`0100A9D01C446000`), which the shader split, the allocator cut and the memory layout here follow: its SDK and movie module builds are the same.
 
 ## Frame rate
 
@@ -36,6 +35,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Lenovo Legion Y700 TB321FU (Snapdragon 8 Gen 3, Android 16) | Adreno 750 | Turnip 26.2.3 | 1.1.0 (v65536) | `v0.5.0` | experimental: the title, a new game, the opening, the first village and its surroundings (walking, dialogue, battles), village transitions, the pause menu, an autosave and Continue from it |
+| OPPO Find X9 Ultra PMA110 (Android 17) | Adreno 840 | Turnip Mesa 27.0.0-devel (git-2648b2059f) | 1.2.0 (v131072) | `6382410` | title, new adventure book, save writes, and the opening island scene |
 
 ## Options
 

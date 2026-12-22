@@ -1,0 +1,18 @@
+# Ultimate Custom Night on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): Clickteam Fusion, SDK 11.4.0, update 1.0.2. Draws with GL through an NVN
+# window as Freddy Fazbear's Pizzeria Simulator (see its android.tsv header: the core GL-NVN present of 2026-12-14).
+# mem_used 0x6000000 (game.tsv): the game asks for all memory reported free; with the default 0x4000000 SetHeapSize asked more than the pool (its modules are 0x5400000).
+# DM_AUDREN_EVENT_DIRECT=1: on SDK 11.4 the renderer handle's second word is the event itself (as SDK 10), not a slot; the game destroys that stack event after
+# opening the renderer, and the host's slot reading handed the dead event to SignalSystemEvent, which aborted after the first render.
+# DM_GL_ZERO_TEX=1: the text surfaces are made with glTexStorage2D and only partly written; Adreno's old memory showed as a dotted green grid with old text over the
+# office and the character tips. Cleared to 0 they are transparent, as on the Switch.
+# Tested 2026-12-14 on the Y700 (Adreno 830, Qualcomm driver) with DM_CTL (the left stick moves the cursor; touch is not used): the warning, the character select,
+# the controls screen, a full night (12 to 6 AM, back to the select screen) with the office, the cameras and the vent system; 60 fps, audio 0 underruns; the save file (CN) written. The power-out
+# black office and the game-over screen are the game's own.
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.fnafucn
+orientation	landscape
+env	DM_AUDREN_EVENT_DIRECT=1
+env	DM_GL_ZERO_TEX=1
+readme_image	docs/images/ultimate-custom-night.jpg
+readme_tag	v0.5.1

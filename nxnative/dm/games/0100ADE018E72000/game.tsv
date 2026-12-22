@@ -1,0 +1,35 @@
+# Logic Pic (0100ADE018E72000): Unity on NVN, SDK 13, update 1.1 (v65536). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100ADE018E72000
+program_id	0100ADE018E72000
+
+# ---- App ----
+name	Logic Pic
+ipa	LogicPic.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.1	main=3c1a4f28db3da653f25c2dd44085344e	subsdk0=d0f13015e5badf2243d60a2bc9b978dd	sdk=3644a6760469451cabc99f00c540acc2
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets.resS
+zip_store	.assets:.bundle:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Logic Pic shaders

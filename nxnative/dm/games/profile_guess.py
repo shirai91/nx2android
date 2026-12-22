@@ -26,6 +26,7 @@ MARKERS = [(b'nvnBootstrapLoader', 'NVN'), (b'vkCreateInstance', 'Vulkan'), (b'e
 GLSLC_MAGIC = b'\x91\x68\x86\x19'   # GLSLC compiler outputs (shader_split.py glslc_shaders)
 GL_SRC = rb'\0#version [0-9]'      # a GLSL source string as dm/gfx/tools/gl_shaders.py takes it from main (Balatro's main has none, only glslang's messages that start with '#version:')
 GL_FILES = ('.mvgl', '.vert', '.frag')   # the RomFS files gl_shaders.py reads GLSL from
+GLSL_FILES = ('.vert', '.frag', '.geom', '.comp', '.tesc', '.tese', '.glsl')   # loose GLSL sources a run-time GLSLC game reads from its RomFS (build_sources)
 APP_POOL = 0xCD500000               # the application memory pool of a 4 GB Switch (3285 MiB), what every profile but Engage's reports
 MiB = 1 << 20
 
@@ -194,7 +195,9 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
     alone with version 11 Unreal paks, DRAGON QUEST XI S alone with legacy ones, Pokémon Legends: Z-A alone with Trinity packs, Digimon Story Cyber Sleuth and Balatro alone with OpenGL (of the 23 games
     extracted; Hades and both Galaxies import 99 or 100 Vulkan functions, Balatro only vkGetInstanceProcAddr), Balatro alone composing its GLSL"""
     vk = sum(1 for s in imports if re.match(r'vk[A-Z]', s) and s != 'vkGetInstanceProcAddr'); vulkan = bool(vk) and 'nvnBootstrapLoader' not in imports
-    gl = not vulkan and 'eglCreateWindowSurface' in imports and bool(gl_names)
+    # eglCreateContext alone: a GL context with no window surface that hands its frames to an NVN window (nvnTextureBuilderSetGLTextureName: Freddy Fazbear's Pizzeria
+    # Simulator, Ultimate Custom Night); the host's GL layer runs it the same way (dm/android/gl_android.c dm_gl_present_texture)
+    gl = not vulkan and ('eglCreateWindowSurface' in imports or 'eglCreateContext' in imports) and bool(gl_names)
     return {'graphics': ('vulkan', f'main imports {vk} Vulkan functions and not nvnBootstrapLoader: the host\'s Vulkan layer (dm/gfx/vk/hle_vk.m)') if vulkan else
                         ('gl', 'main imports EGL and names glShaderSource: it renders with OpenGL and compiles GLSL, the host\'s GL layer (dm/gfx/gl/hle_gl.m)') if gl else ('nvn', 'main imports nvnBootstrapLoader'),
             'vk_capture': (vulkan and not spirv, 'no SPIR-V file in the RomFS: the game generates its shaders at run time (Super Mario Galaxy), captured by booting it on the Mac'),
@@ -204,7 +207,7 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
             'ue_decode': (not vulkan and not gl and bool(unreal_paks or io_shaders), f'{unreal_paks} Unreal pak(s), {io_shaders} IoStore shader container(s): the shader libraries use the Unreal decode step (the game\'s decoder when Oodle-compressed)'),
             'oodle_packs': (not vulkan and not gl and bool(trinity_packs or oodle_pkz or oodle_gfpak), (f'{trinity_packs} Trinity pack file(s) (ONEPACK, arc/data.trpfs: Pokémon Legends: Z-A)' if trinity_packs else
                             f'{oodle_pkz} PlatinumGames PKZ archive(s) with Oodle Kraken entries (Bayonetta 3)' if oodle_pkz else f'{oodle_gfpak} Game Freak GFPAK archive(s) with Oodle Kraken entries (Pokémon Legends: Arceus)') + ', Oodle-compressed: the shader split decodes them with the game\'s own decoder in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE)'),
-            'ue_legacy': (not vulkan and not gl and bool(legacy_paks), f'{legacy_paks} legacy Unreal pak(s) (version 4, UE 4.18: DRAGON QUEST XI S): the shaders are inline in the cooked packages, compressed in the pak; the shader split decodes them with the game\'s own decoder in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE)')}
+            'ue_legacy': (not vulkan and not gl and bool(legacy_paks), f'{legacy_paks} Unreal pak(s) with the shaders inline in the cooked packages, in files only the game\'s own decoder reads (LZ5 in a version 4 pak: DRAGON QUEST XI S; Oodle in a version 11 pak: Five Nights at Freddy\'s: Security Breach): decoded in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE) or on the Android device (profile key ue_legacy_decode)')}
 
 
 def build_sources(exefs, romfs, modules):
@@ -217,6 +220,9 @@ def build_sources(exefs, romfs, modules):
             for n in names:
                 if n.lower().endswith('.nro'):
                     glsl_src += Path(d, n).read_bytes().count(b'#version ')
+                # ... or as loose GLSL source files that the engine reads and compiles (Puppy Cross: 101 .vert / .frag files in RomFS/shaders, glslcCompile in subsdk1)
+                elif n.lower().endswith(GLSL_FILES):
+                    with open(os.path.join(d, n), 'rb') as f: glsl_src += b'#version ' in f.read(4096)
     glslc_mods = [m for m in modules if m != 'main' and glsl_src and 'glslcCompile' in imports and (exefs / m).exists()
                   and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso(exefs / m)[0]))]
     spirv = 0

@@ -79,7 +79,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 srcA = context.BitwiseAnd(srcA, Const(0xffff));
             }
 
-            Operand addr = context.IAdd(srcA, Const(Imm16ToSInt(op.CbufOffset)));
+            // A lone immediate is an unsigned bank address; register-relative offsets are signed.
+            // Matches seedds/nxnative 56d340099b65 (MK11's LDC.U16 c[14][0x8448]).
+            int immediate = Operand.CbufBounds && op.SrcA == RegisterConsts.RegisterZeroIndex ? op.CbufOffset : Imm16ToSInt(op.CbufOffset);
+            Operand addr = context.IAdd(srcA, Const(immediate));
             Operand wordOffset = context.ShiftRightU32(addr, Const(2));
 
             for (int index = 0; index < count; index++)

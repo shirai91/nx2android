@@ -1,0 +1,11 @@
+# Picross X: Picbits vs Uzboross on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Jupiter, NVN, SDK 13, update 1.1.0. Unity. Started from porter's provisional profile, with a 16 GB alias region (game.tsv). The 7 DLC skins are found (a dialog each at first start). In TV mode the menus use a paw pointer moved by the left stick (the game turns touch off), by design.
+# Tested 2026-12-09 on the Lenovo Legion Y700 (TB322FC, Snapdragon 8 Elite, Adreno 830, Android 16, Qualcomm driver), driven with DM_CTL: the title, the first
+# puzzle solved with the D-pad and A and its clear animation, the save loaded after a restart (the cleared puzzle and its time). 60 fps.
+# Flashes and black areas checked with frame captures through the clear (no one-frame black blocks).
+status	playable
+tested	v131072 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+package	org.nx2a.picrossx
+orientation	landscape
+readme_image	docs/images/picross-x.jpg
+readme_tag	v0.5.1

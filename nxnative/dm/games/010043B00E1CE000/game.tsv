@@ -1,0 +1,35 @@
+# Picto Quest (010043B00E1CE000): Unity on NVN, SDK 7, update 1.0.7c (v196608). Porter's provisional profile, unchanged:
+# it plays on Android as generated (brought up 2026-12-09; android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010043B00E1CE000
+program_id	010043B00E1CE000
+
+# ---- App ----
+name	PictoQuest
+ipa	PictoQuest.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.0.7c	main=0b56e1b0c3e5b34d988d87af19358a3f	subsdk0=95501e203c3f39918fcc7c25fee7cc84	sdk=fcf93a41b08c5193a1410d262602dc62
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/resources.assets
+zip_store	.assets:.dat:.resource:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	PictoQuest shaders

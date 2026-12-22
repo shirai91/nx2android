@@ -295,6 +295,8 @@ NVN(nvnSamplerPoolGetMemoryOffset, ptrdiff_t, const NVNsamplerPool *sp) { return
 NVN(nvnSamplerPoolGetSize, int, const NVNsamplerPool *sp) { return ((const dpool_t *)sp)->n; }
 
 // ---------- Textures ----------
+static struct glpres { uint32_t name; int src[4], dst[4]; const tex_t *win; int mirror; } g_glpres;   // the GL frame waiting for its present (CopyTextureToTexture from a TEX_GL texture)
+__attribute__((weak)) void dm_gl_present_texture(uint32_t name, const int src[4], const int dst[4], int ww, int wh, int mirror);   // dm/android/gl_android.c
 #define TB(b) ((tex_builder_t *)(b))
 NVN(nvnTextureBuilderSetDefaults, void, NVNtextureBuilder *b) {
     NVNdevice *dev = TB(b)->dev; memset(b, 0, sizeof(tex_builder_t)); TB(b)->dev = dev;
@@ -316,6 +318,11 @@ NVN(nvnTextureBuilderSetPackagedTextureLayout, void, NVNtextureBuilder *b, const
     TB(b)->has_layout = l != NULL; if (l) memcpy(TB(b)->layout, l->layout, 8);
     TB(b)->d.pkg_block_h = l ? l->layout[0] + 1 : 0;
 }
+// An OpenGL texture as an NVN texture (NVN's GL interop). The host's NVN is Vulkan and the GL layer is the device's OpenGL ES (dm/android/gl_android.c): they share no
+// images, so the texture made from it (magic TEX_GL, the GL name in off) has no host image. Freddy Fazbear's Pizzeria Simulator and Ultimate Custom Night draw each frame
+// with GL into a texture, copy it into an NVN window texture (CopyTextureToTexture) and present that; the copy and the present then go to the GL layer (dm_gl_present_texture)
+NVN(nvnTextureBuilderSetGLTextureName, void, NVNtextureBuilder *b, uint32_t name) { TB(b)->gl_name = name; }
+NVN(nvnTextureBuilderGetGLTextureName, uint32_t, const NVNtextureBuilder *b) { return ((const tex_builder_t *)b)->gl_name; }
 NVN(nvnTextureBuilderGetFlags, NVNtextureFlags, const NVNtextureBuilder *b) { return (NVNtextureFlags)((const tex_builder_t *)b)->d.flags; }
 static uint64_t g_layout_logged;
 static void log_layout(const tex_builder_t *b, const nvn_texlayout *L) {
@@ -488,6 +495,12 @@ int nvn_flushed(const void *p, uint64_t n) {   // whether the CPU flushed any of
 }
 NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b) {
     const tex_builder_t *s = (const tex_builder_t *)b; tex_t *o = TX(t);
+    if (s->gl_name) {   // a GL texture's alias (SetGLTextureName): no host image, the GL name in off
+        if (o->magic == MAGIC('T', 'E', 'X', 0) && o->serial) { ft_del(o->serial); mtl_tex_release(o); }
+        memset(o, 0, sizeof *o); o->magic = TEX_GL; o->d = s->d; o->off = s->gl_name;
+        static int n; if (n++ < 4) LOG("[nvn] texture over GL texture %u: its copies to an NVN window are presented by the GL layer", s->gl_name);
+        return 1;
+    }
     // Re-initializing a texture object that is still live (without a Finalize first): release the host texture of the old serial first. SMBW re-initializes its transient render targets on the same object every frame and never Finalizes them;
     //   previously every init created a new private MTLTexture and the old one stayed in the serial table forever, so GPU memory grew about 13 MB per frame (killed by the memory watchdog at 24 GB)
     //   The old serial also leaves the first-touch list (ft_del, as Finalize does): kept, every such re-initialization added an entry that only a write to its pages removed, and the per-submission poll walked them all
@@ -532,7 +545,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     ft_add(o);
     return 1;
 }
-NVN(nvnTextureFinalize, void, NVNtexture *t) { ft_del(TX(t)->serial); mtl_tex_release(TX(t)); TX(t)->magic = 0; }
+NVN(nvnTextureFinalize, void, NVNtexture *t) { if (TX(t)->magic == TEX_GL) { TX(t)->magic = 0; return; } ft_del(TX(t)->serial); mtl_tex_release(TX(t)); TX(t)->magic = 0; }
 NVN(nvnTextureGetFlags, NVNtextureFlags, const NVNtexture *t) { return (NVNtextureFlags)CTX(t)->d.flags; }
 NVN(nvnTextureGetWidth, int, const NVNtexture *t) { return (int)CTX(t)->d.width; }
 NVN(nvnTextureGetHeight, int, const NVNtexture *t) { return (int)CTX(t)->d.height; }
@@ -652,27 +665,101 @@ NVN(nvnSamplerInitialize, NVNboolean, NVNsampler *s, const NVNsamplerBuilder *b)
 NVN(nvnSamplerFinalize, void, NVNsampler *s) { ((samp_t *)s)->magic = 0; }
 
 // ---------- Programs ----------
+static void pk_finalized(uint64_t serial);
 NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
-    (void)d; memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
+    (void)d; if (((prog_t *)p)->magic == MAGIC('P', 'R', 'O', 'G')) pk_finalized(((prog_t *)p)->serial);   // initialized again without a Finalize: its record is a finalized program's
+    memset(p, 0, sizeof(prog_t)); ((prog_t *)p)->magic = MAGIC('P', 'R', 'O', 'G'); return 1;
 }
-static void pk_drop(const void *p);
-NVN(nvnProgramFinalize, void, NVNprogram *p) { mtl_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; pk_drop(p); }
-// a program's per-stage keys (side table: guest NVNprogram address → host object; bit i of ok = stage i computed)
-typedef struct { uint8_t key[6][8]; uint8_t ok; } prog_keys_t;
-static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static CFMutableDictionaryRef g_pk;   // a dedicated table (keys not shared with other side tables)
-static prog_keys_t *pk_get(const void *p, int make) {
-    pthread_mutex_lock(&g_pk_mu);
-    if (!g_pk) g_pk = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-    prog_keys_t *k = (prog_keys_t *)CFDictionaryGetValue(g_pk, p);
-    if (!k && make) { k = calloc(1, sizeof *k); CFDictionarySetValue(g_pk, p, k); }
-    pthread_mutex_unlock(&g_pk_mu);
-    return k;
+NVN(nvnProgramFinalize, void, NVNprogram *p) { pk_finalized(((prog_t *)p)->serial); mtl_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; }
+// A program's per-stage keys, one record per SetShaders, found by prog_t.serial. A game may copy an NVNprogram after SetShaders and draw with the copy, as on the console the
+// struct holds the whole program: Unity does (Ori and the Will of the Wisps: about 140 single-stage programs a boot). The copy carries the serial but not the address; looked up
+// by address, a copy had no record, so its stages were keyed at the first draw from the control section, which the game had freed by then: random keys, "[RED] shader ... is not
+// in the bundle", draws skipped, the window texture never drawn and a black screen. A copy can outlive the program it was made from and the host cannot see when the last copy
+// goes, so Finalize does not drop a record (seedds/nxnative e5f03403bf, MIT, from which this is adapted, keeps every record for the life of the process); it only marks it.
+// The table starts at PK_CAP0 records of 128 bytes (2 MB). When it is full, a new record takes the place of the finalized one bound least recently, found within PK_WALK records
+// of the tail (Super Smash Bros. Ultimate's 7,800 start-up programs sit there, never finalized); with none there, the table doubles, up to PK_CAP (32 MB), and only then the record bound least recently goes, finalized or not. A program bound again after its
+// record went is keyed from its own control sections, as before there was a table, and that is counted and logged. Super Smash Bros. Ultimate sets about 1,000 programs every
+// 3 minutes of battles: a fixed 16,384-record table filled after 25 minutes, the records of programs set at start-up and bound rarely went first, and those programs were keyed
+// again from control sections the game had freed: random keys, "[RED] shader ... is not in the bundle", their draws skipped (#782: effects missing, trails, more with play time)
+enum { PK_CAP0 = 16384, PK_CAP = 262144, PK_WALK = 32768, PK_NB = 4096 };   // records at first, at most; finalized records looked for from the tail; hash buckets (serials are handed out in order, so their low bits spread them)
+typedef struct {
+    uint64_t serial; uint8_t key[6][8]; uint8_t ok;   // bit i of ok = stage i keyed
+    uint8_t fin;                                      // its program was Finalized (a copy may still draw with it)
+    uint8_t *ctl[6];                                  // a host copy of stage i's control section while that stage waits for its code area (keyed at its first bind, then freed)
+    uint32_t hnext, prev, next;                       // the bucket's chain; the list by last bind, prev toward the one bound last (all index + 1, 0 = none)
+} pk_rec;
+static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER;   // everything below
+static pk_rec g_pk0[PK_CAP0], *g_pk = g_pk0; static uint32_t g_pk_cap = PK_CAP0, g_pk_bucket[PK_NB], g_pk_head, g_pk_tail, g_pk_n;   // records (g_pk_cap of them: the static first table, then doubled on the heap); head: bound last; tail: bound least recently
+static unsigned g_pk_sets, g_pk_nctl, g_pk_dropped, g_pk_again, g_pk_fin;   // SetShaders calls; control copies held; records dropped for new ones; programs bound again after their record went
+static pk_rec *pk_find(uint64_t serial) {
+    for (uint32_t i = g_pk_bucket[serial & (PK_NB - 1)]; i; i = g_pk[i - 1].hnext) if (g_pk[i - 1].serial == serial) return &g_pk[i - 1];
+    return NULL;
 }
-static void pk_drop(const void *p) {
+uint64_t dm_nvn_frame_count(void);
+static void pk_finalized(uint64_t serial) {   // nvnProgramFinalize: its record may now be replaced first
+    if (!serial) return;
     pthread_mutex_lock(&g_pk_mu);
-    prog_keys_t *k = g_pk ? (prog_keys_t *)CFDictionaryGetValue(g_pk, p) : NULL;
-    if (k) { CFDictionaryRemoveValue(g_pk, p); free(k); }
+    pk_rec *r = pk_find(serial); if (r && !r->fin) { r->fin = 1; g_pk_fin++; }
     pthread_mutex_unlock(&g_pk_mu);
+}
+static void pk_unlink(pk_rec *r) {
+    if (r->prev) g_pk[r->prev - 1].next = r->next; else g_pk_head = r->next;
+    if (r->next) g_pk[r->next - 1].prev = r->prev; else g_pk_tail = r->prev;
+    r->prev = r->next = 0;
+}
+static void pk_front(pk_rec *r) {   // r's program was bound (or set) just now
+    uint32_t id = (uint32_t)(r - g_pk) + 1;
+    if (g_pk_head == id) return;
+    if (r->prev) pk_unlink(r);   // in the list: only the head has no prev
+    r->next = g_pk_head; if (g_pk_head) g_pk[g_pk_head - 1].prev = id; else g_pk_tail = id;
+    g_pk_head = id;
+}
+// A new, empty record for serial; *gone = the serial of the record it took the place of (the table was full), else left 0
+// Test switches, read at the first record: DM_NVN_PROG_KEYS=n starts the table at n records (64 to PK_CAP0, on the heap), so a run reaches a full table in minutes; DM_NVN_PROG_KEYS_OLD=1
+// keeps the old policy (that size fixed, the record bound least recently replaced, finalized or not), for an A/B of the same build
+static int g_pk_old;
+static pk_rec *pk_new(uint64_t serial, uint64_t *gone) {
+    pk_rec *r = NULL;
+    static int env = 0;
+    if (!env) {
+        env = 1; const char *e = getenv("DM_NVN_PROG_KEYS"); long n = e ? strtol(e, NULL, 0) : 0;
+        pk_rec *t = n >= 64 && n < PK_CAP0 ? malloc((size_t)n * sizeof *g_pk) : NULL;   // on the heap, so the run also tests the growth by realloc
+        if (t) { g_pk = t; g_pk_cap = (uint32_t)n; }
+        e = getenv("DM_NVN_PROG_KEYS_OLD"); g_pk_old = e && *e == '1';
+        if (g_pk_cap != PK_CAP0 || g_pk_old) LOG("[nvn] program key table: %u records at first%s (DM_NVN_PROG_KEYS, DM_NVN_PROG_KEYS_OLD)", g_pk_cap, g_pk_old ? ", old policy: fixed size, the record bound least recently replaced" : "");
+    }
+    if (g_pk_n == g_pk_cap && !g_pk_old) {   // full: the finalized record bound least recently, else a larger table
+        uint32_t i = g_pk_fin ? g_pk_tail : 0; for (int k = 0; i && k < PK_WALK && !g_pk[i - 1].fin; k++) i = g_pk[i - 1].prev;   // only when there is one to find
+        if (i && g_pk[i - 1].fin) r = &g_pk[i - 1];
+        else if (g_pk_cap < PK_CAP) {   // records are found by index, so the table moves whole
+            uint32_t cap = g_pk_cap * 2;
+            pk_rec *t = g_pk == g_pk0 ? malloc((size_t)cap * sizeof *g_pk) : realloc(g_pk, (size_t)cap * sizeof *g_pk);   // the static first table is full: its records move to the heap
+            if (t) {
+                if (g_pk == g_pk0) memcpy(t, g_pk0, sizeof g_pk0);
+                g_pk = t; g_pk_cap = cap;
+                LOG("[nvn] program key table grown to %u records (%u KB): no finalized program's record near its tail (frame %llu)", cap, (unsigned)((size_t)cap * sizeof *g_pk / 1024), (unsigned long long)dm_nvn_frame_count());
+            }
+        }
+    }
+    if (!r && g_pk_n < g_pk_cap) r = &g_pk[g_pk_n++];
+    else {
+        if (!r) r = &g_pk[g_pk_tail - 1];   // at PK_CAP (or out of memory): the record bound least recently
+        if (r->fin) g_pk_fin--; else { *gone = r->serial; g_pk_dropped++; }   // a finalized program's record goes as expected: not a drop
+        pk_unlink(r);
+        uint32_t id = (uint32_t)(r - g_pk) + 1, *l = &g_pk_bucket[r->serial & (PK_NB - 1)];
+        while (*l != id) l = &g_pk[*l - 1].hnext;
+        *l = r->hnext;
+        for (int i = 0; i < 6; i++) if (r->ctl[i]) { free(r->ctl[i]); g_pk_nctl--; }
+    }
+    uint32_t *b = &g_pk_bucket[serial & (PK_NB - 1)];
+    memset(r, 0, sizeof *r); r->serial = serial; r->hnext = *b; *b = (uint32_t)(r - g_pk) + 1;
+    pk_front(r);
+    return r;
+}
+uint64_t dm_nvn_frame_count(void);
+static void pk_log_gone(uint64_t gone, unsigned dropped) {   // the first record dropped and every 1024th
+    if (gone && (dropped == 1 || dropped % 1024 == 0))
+        LOG("[nvn] program key table full (%u records, none of them a finalized program's near its tail): a new record took the place of the program bound least recently (serial %llu; %u records dropped so far, frame %llu)", g_pk_cap, (unsigned long long)gone, dropped, (unsigned long long)dm_nvn_frame_count());
 }
 // Set by a backend whose shaders are translated before the game runs (Android's Vulkan bundle, gfx_vk_shader.c): called at SetShaders for each stage whose key is known then, while the
 // control section is still the game's to read, so a shader whose code no game file holds can be saved and translated by the next port (Xenoblade Chronicles 3 sets hundreds)
@@ -695,27 +782,59 @@ static int keys_hash(const NVNshaderData *sd, int mapped, uint8_t out[8]) {
 }
 int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
     if (st >= p->nstage) return 0;
-    // a program already Finalized (replayed after its Finalize under asynchronous replay, or submitted after it) gets no entry: pk_drop has run, nothing would drop one made now
-    // (its keys are hashed again at each of its binds in that one submission: control section and code, once per stage; cheaper than an entry kept for good)
-    prog_keys_t tmp = {0}, *k = pk_get(p, p->magic == MAGIC('P', 'R', 'O', 'G')); if (!k) k = &tmp;
-    if (!(k->ok >> st & 1)) { keys_hash(&p->sd[st], 0, k->key[st]); k->ok |= (uint8_t)(1u << st); }
-    memcpy(key, k->key[st], 8);
+    if (!p->serial) { if (!keys_hash(&p->sd[st], 0, key)) memset(key, 0, 8); return 1; }   // not set by SetShaders (the game wrote the struct itself): no record to keep the key in
+    // Also a program already Finalized (replayed after its Finalize under asynchronous replay, or a copy drawn after it): its record stays until the table is full
+    pthread_mutex_lock(&g_pk_mu);
+    pk_rec *r = pk_find(p->serial); uint64_t gone = 0; unsigned again = 0;
+    if (r) pk_front(r);
+    else { r = pk_new(p->serial, &gone); again = ++g_pk_again; }   // its record went for a newer one: keyed again from its own control sections (which the game may have freed)
+    if (!(r->ok >> st & 1)) {   // keyed at its first bind: from the host's copy of its control section when SetShaders made one (no control section: the key stays 0, no shader)
+        NVNshaderData s = p->sd[st]; int own = r->ctl[st] != NULL; if (own) s.control = r->ctl[st];
+        int keyed = keys_hash(&s, 0, r->key[st]); r->ok |= (uint8_t)(1u << st);
+        // Tell the capture of shaders missing from the bundle (g_nvn_on_shader) about a stage keyed only now from the host's copy of its control section: SetShaders could
+        // not key it (its code area was in no memory pool yet), so the capture never saw it, and a draw of a missing one could not be saved for the next port
+        if (keyed && own && g_nvn_on_shader && s.data) { uint32_t ncode; memcpy(&ncode, (const uint8_t *)s.control + 0x704, 4); g_nvn_on_shader(r->key[st], s.control, s.data, ncode); }
+        if (r->ctl[st]) { free(r->ctl[st]); r->ctl[st] = NULL; g_pk_nctl--; }
+    }
+    memcpy(key, r->key[st], 8);
+    unsigned dropped = g_pk_dropped;
+    pthread_mutex_unlock(&g_pk_mu);
+    pk_log_gone(gone, dropped);
+    if (again == 1 || (again && again % 1024 == 0))
+        LOG("[nvn] program serial %llu was bound with no key record (dropped when the table was full): keyed again from its own control sections, which the game may have freed (%u times so far, frame %llu)", (unsigned long long)p->serial, again, (unsigned long long)dm_nvn_frame_count());
     return 1;
 }
 NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData *sd) {
     prog_t *o = (prog_t *)p;
     if (n < 0 || n > 6) { LOG("[RED] ProgramSetShaders stage count %d", n); return 0; }
+    pk_finalized(o->serial);   // set again: its earlier shaders' record is a finalized program's (a copy made before may still draw with it)
     mtl_prog_release(o); o->nstage = n; memcpy(o->sd, sd, n * sizeof *sd); o->serial = nvn_new_serial();
     // The keys are computed here (see prog_key in nvn_obj.h): the control section is only guaranteed valid during this call; the code area lives in a memory pool and stays valid while the program is in use
     static int dump = -1; if (dump < 0) dump = getenv("DM_NVN_SHDUMP") != NULL;
-    prog_keys_t *k = pk_get(p, 1);
-    k->ok = 0;
+    uint8_t key[6][8] = {{0}}, ok = 0; uint8_t *ctl[6] = {0};
     for (int i = 0; i < n; i++) {
-        if (keys_hash(&sd[i], 1, k->key[i])) k->ok |= (uint8_t)(1u << i);
-        if (g_nvn_on_shader && (k->ok >> i & 1)) { uint32_t ncode; memcpy(&ncode, (const uint8_t *)sd[i].control + 0x704, 4); g_nvn_on_shader(k->key[i], sd[i].control, sd[i].data, ncode); }
-        // DM_NVN_SHDUMP (debugging): keep a copy of the control section so the replay layer can save shaders missing from the map (never freed)
-        if (dump && sd[i].control) { void *c = malloc(0x880); memcpy(c, sd[i].control, 0x880); o->sd[i].control = c; }
+        if (keys_hash(&sd[i], 1, key[i])) ok |= (uint8_t)(1u << i);
+        if (g_nvn_on_shader && (ok >> i & 1)) { uint32_t ncode; memcpy(&ncode, (const uint8_t *)sd[i].control + 0x704, 4); g_nvn_on_shader(key[i], sd[i].control, sd[i].data, ncode); }
+        // A stage keyed later (its code area is in no memory pool yet) is keyed at its first bind from a host copy of its control section's key bytes, as NVN lets the game free its
+        // own once this call returns: the record holds the copy and frees it then, or when the record goes. DM_NVN_SHDUMP points every stage at a copy of its own, for the replay
+        // layer to save shaders missing from the bundle (shader_dump writes 0x880 bytes, so that copy is 0x880 with the bytes past the section's own length zero), never freed
+        if (!sd[i].control || (!dump && (ok >> i & 1))) continue;
+        uint32_t nctl = 0x880, own; memcpy(&own, (const uint8_t *)sd[i].control + 0x20, 4); if (own >= 0x760 && own < 0x880) nctl = own;   // as keys_hash
+        uint8_t *c = calloc(1, dump ? 0x880 : nctl); if (!c) continue;
+        memcpy(c, sd[i].control, nctl);
+        if (dump) o->sd[i].control = c; else ctl[i] = c;
     }
+    pthread_mutex_lock(&g_pk_mu);
+    uint64_t gone = 0; pk_rec *r = pk_new(o->serial, &gone);   // a new serial: a new record
+    memcpy(r->key, key, sizeof key); r->ok = ok;
+    for (int i = 0; i < 6; i++) if ((r->ctl[i] = ctl[i])) g_pk_nctl++;
+    unsigned t = ++g_pk_sets, kept = g_pk_n, cap = g_pk_cap, fin = g_pk_fin, copies = g_pk_nctl, dropped = g_pk_dropped, again = g_pk_again;
+    pthread_mutex_unlock(&g_pk_mu);
+    pk_log_gone(gone, dropped);
+    // The table's size, at the first SetShaders and every 1024th: records and control copies are made here (a bind makes one only in place of a dropped one), so a soak's last line holds the most they reached
+    if (t == 1 || t % 1024 == 0)
+        LOG("[nvn] program keys: %u SetShaders so far, %u records kept (room for %u, at most %d), %u of them finalized programs', %u control section copies waiting for their code (%u KB at most), %u records dropped, %u bound again after (frame %llu)",
+            t, kept, cap, PK_CAP, fin, copies, copies * 0x880u / 1024u, dropped, again, (unsigned long long)dm_nvn_frame_count());
     OLOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)p, n, n ? (unsigned long long)sd[0].data : 0ull);
     return 1;
 }
@@ -743,8 +862,28 @@ NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) {
     // Under asynchronous replay a sync is fenced while the replay thread records the command buffer the game just submitted, so an immediate
     // TIMEOUT for the not-yet-fenced object made Final Fantasy Resonance abort through nn::diag at start-up: wait for the queued jobs first.
     if (!o->fenced && nvn_async()) nvn_jobs_wait_queued(timeout);
-    if (!o->fenced) { SEQ("syncwait %p unfenced", (void *)s); return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; }
+    if (!o->fenced) {
+        // KTGL (ROTK XIV) parks its queue waiting on a sync nobody fences (issue #756): a profile may count a never-fenced
+        // sync as already signaled instead of timing out (the treatment PR #436 documented for KTGL, kept out of the global build)
+        static int unfenced_signaled = -1;
+        if (unfenced_signaled < 0) { const char *e = getenv("DM_NVN_UNFENCED_SIGNALLED"); unfenced_signaled = e && atoi(e) != 0; }
+        SEQ("syncwait %p unfenced%s", (void *)s, unfenced_signaled ? " -> signaled" : "");
+        if (unfenced_signaled) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+        return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+    }
     if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u already", (void *)s, o->fenced); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
+    // DM_NVN_SYNC_POLL_MS (profile): a wait shorter than this on a sync whose GPU work is not done waits for that work, up to this long. Hades II polls the sync
+    // of its submission two before with timeout 0 and, when the poll fails, goes on to fill that submission's vertex, index and uniform ring again: on the Switch
+    // the GPU has always finished by then. A room's light bake (up to 64 passes into 640x360 overlays, one submission) took longer here, and the passes the GPU
+    // had not run yet drew the next frames' data: colour noise and wrong shapes in the room's light until the next bake (Oceanus and later regions)
+    { static uint64_t poll_ns = ~0ull; if (poll_ns == ~0ull) { const char *e = getenv("DM_NVN_SYNC_POLL_MS"); poll_ns = e && atoi(e) > 0 ? (uint64_t)atoi(e) * 1000000ull : 0; }
+      if (poll_ns && timeout < poll_ns) {
+          uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, poll_ns), ms = (int)((now_ns() - t0) / 1000000);
+          static int held, longest; held++; if (ms > longest) longest = ms;
+          if (held <= 3 || !(held % 200) || ms > 100) LOG("[nvn] a sync poll waited %d ms for its GPU work (%s; %d such waits, longest %d ms; DM_NVN_SYNC_POLL_MS)", ms, r ? "done" : "still not done", held, longest);
+          SEQ("syncwait %p kind %u timeout %llu held %d ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, ms, r);
+          if (r) return NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED;
+          return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; } }
     uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, timeout);
     SEQ("syncwait %p kind %u timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, (now_ns() - t0) / 1e6, r);
     return r ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
@@ -1201,6 +1340,10 @@ NVN(nvnCommandBufferClearTextureui, void, NVNcommandBuffer *c, const NVNtexture 
 }
 NVN(nvnCommandBufferCopyTextureToTexture, void, NVNcommandBuffer *c, const NVNtexture *s, const NVNtextureView *sv, const NVNcopyRegion *sr,
     const NVNtexture *d, const NVNtextureView *dv, const NVNcopyRegion *dr, int flags) {
+    if (CTX(s)->magic == TEX_GL) {   // a GL texture into an NVN window texture: kept for the next QueuePresentTexture (see SetGLTextureName); its MIRROR_Y goes with it
+        g_glpres = (struct glpres){(uint32_t)CTX(s)->off, {sr->xoffset, sr->yoffset, sr->width, sr->height}, {dr->xoffset, dr->yoffset, dr->width, dr->height}, CTX(d), (flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) != 0}; (void)c; (void)sv; (void)dv;
+        return;
+    }
     p_copy_t2t *o = REC_SNAP(c, OP_COPY_T2T, p_copy_t2t, 2); o->src = tex_snap(o, SNAP_OFF(p_copy_t2t), 0, s, (uint64_t)__builtin_return_address(0)); o->dst = tex_snap(o, SNAP_OFF(p_copy_t2t), 1, d, (uint64_t)__builtin_return_address(0));
     copy_view(&o->sv, &o->has_sv, sv); copy_view(&o->dv, &o->has_dv, dv); o->sr = *sr; o->dr = *dr; o->flags = flags;
 }
@@ -1352,7 +1495,7 @@ static int nvn_async(void) { static int on = -1; if (on < 0) { const char *e = g
 static void submit_now(NVNqueue *q, int n, const NVNcommandHandle *h);
 static _Atomic uint64_t g_fs_replay_ns;   // replay time accrued between JOB_PRESENTs so fstep_tick sees replay-thread saturation even when pq_ns hides it
 static void *replay_main(void *arg) {
-    (void)arg; pthread_setname_np(pthread_self(), "nvn replay"); dm_perf_replay_thread();
+    (void)arg; pthread_setname_np("nvn replay"); dm_perf_replay_thread();   // Darwin's form (one argument); dm/android/compat/include/darwin_compat.h maps it to the caller for the Android build
     uint64_t fs_racc = 0;
     for (;;) {
         pthread_mutex_lock(&g_job_mu); while (!g_njob) pthread_cond_wait(&g_job_cv, &g_job_mu);
@@ -1526,8 +1669,10 @@ NVN(nvnWindowInitialize, NVNboolean, NVNwindow *w, const NVNwindowBuilder *b) {
     return 1;
 }
 NVN(nvnWindowGetPresentInterval, int, const NVNwindow *w) { return ((const win_t *)w)->interval; }   // Link's Awakening reads it back every frame
+static _Atomic uint64_t g_itv_changes;   // the game's own present interval changes so far (perf_android.c: a game that runs its own 60/30 controller)
+uint64_t dm_nvn_interval_changes(void) { return atomic_load(&g_itv_changes); }
 NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {   // the caller in the log: where a 60 fps cut starts looking (Pokémon Legends: Z-A)
-    if (((win_t *)w)->interval != v) { char at[96]; crash_addr_str(at, sizeof at, (uint64_t)__builtin_return_address(0)); LOG("[nvn] the game sets present interval %d → %d (from %s)", ((win_t *)w)->interval, v, at); }
+    if (((win_t *)w)->interval != v) { atomic_fetch_add(&g_itv_changes, 1); char at[96]; crash_addr_str(at, sizeof at, (uint64_t)__builtin_return_address(0)); LOG("[nvn] the game sets present interval %d → %d (from %s)", ((win_t *)w)->interval, v, at); }
     ((win_t *)w)->interval = v;
 }
 NVN(nvnWindowSetCrop, void, NVNwindow *w, int x, int y, int ww, int hh) {
@@ -1942,6 +2087,7 @@ static void fstep_tick(const win_t *o) {
     // refresh more than its hold: a cheap 50 ms frame shows 54.5 ms at 165 Hz, which counted as late kept the hold at 20 fps for good
     int hz = front_screen_max_fps(); g_fs.shown_slack = link ? (hz > 60 && hz % 60 ? 60.0 / hz : 0) : (k0 > kmin ? 0.45 : 0);
     int cslow = fstep_cpu_slowed(o->presents), gslow = nvn_fstep_gpu_slowed(&g_fg, gpu, k0 ? k0 : kmin, kmin, pphase) && dm_thermal_now() <= 1 && !dm_low_power_now();   // same gates as the CPU's
+    g_fs.game_k = o->interval;   // the game's own present interval: a trial below it waits for the game to follow (nvn_fstep.h FSTEP_GAME_WAIT)
     int n = nvn_fstep_next(&g_fs, shown, cost, kmin, kmax, fixed, cslow || gslow);
     __atomic_store_n((uint32_t *)(dm_fps_state + 0x20), (uint32_t)n, __ATOMIC_RELAXED); atomic_store(&g_fs_k, g_fs.k);
     held[g_fs.k]++; if (fixed) fixed_sum += (uint64_t)n;   // the stubs count only the host's steps
@@ -1999,7 +2145,9 @@ static void dyn_scale_tick(uint64_t presents) {
     win[n++] = g; if (n < 30) return; n = 0;
     double s[30]; memcpy(s, win, sizeof s);
     for (int i = 1; i < 30; i++) { double x = s[i]; int j = i; while (j && s[j - 1] > x) { s[j] = s[j - 1]; j--; } s[j] = x; }
-    double p90 = s[26], budget = g_dyn_budget * 1000.0 / (fps_step_cap() ? fps_step_cap() : nvn_game_fps());   // no frame step: the rate the game presents at (its interval)
+    // no frame step: the rate the game presents at (its interval), or DM_DYN_FPS for a game that paces itself at 30 with interval 1 (nvn_game_fps reads 60 there)
+    const char *df = getenv("DM_DYN_FPS"); int dfps = df ? atoi(df) : 0;
+    double p90 = s[26], budget = g_dyn_budget * 1000.0 / (fps_step_cap() ? fps_step_cap() : dfps == 30 || dfps == 60 ? dfps : nvn_game_fps());
     float nsc = p90 > budget ? sc - 0.05f : p90 < 0.7 * budget ? sc + 0.05f : sc;
     if (nsc < g_dyn_min) nsc = g_dyn_min;
     if (nsc > 1.0f) nsc = 1.0f;
@@ -2056,6 +2204,12 @@ static void engine_dyn_tick(uint64_t presents) {
 }
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     (void)q; win_t *o = (win_t *)w; o->presents++; SEQ("present %d", idx);
+    if (g_glpres.name) {   // the frame is a GL texture (SetGLTextureName): the GL layer shows it, the NVN window texture holds nothing of it
+        struct glpres g = g_glpres; g_glpres.name = 0; (void)idx;
+        if (dm_gl_present_texture) dm_gl_present_texture(g.name, g.src, g.dst, g.win ? (int)g.win->d.width : g.dst[2], g.win ? (int)g.win->d.height : g.dst[3], g.mirror);
+        else { static int n; if (!n++) LOG("[nvn] [RED] a GL texture presented through an NVN window: this host has no GL layer for it"); }
+        g_frame++; return;
+    }
     dm_fps_lock_tick();
     if (dm_fps_state) { static int was; int c = fps_step_cap(); if (c != was) { LOG("[nvn] frame step cap %d → %d fps at present %llu%s", was, c, (unsigned long long)o->presents, c == 30 && was == 60 ? " (prerendered movie)" : ""); was = c; } }
     if (dm_fps_state) dyn_scale_tick(o->presents);
@@ -2301,8 +2455,16 @@ static uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL 
     if (o->vmode == 2) LOG("[nvn] virtual pool %p (%#llx bytes, flags %#x): sparse, own address range %p+%#llx, physical pages are remapped into it", (const void *)o, (unsigned long long)o->size, o->flags, a, (unsigned long long)len);
     return a;
 }
+#ifdef __ANDROID__   // android/gfx_vk_core.c "Sparse pools": physical pools homed in the low part of a big sparse pool (weak: a backend without it keeps the page table only)
+int vk_sparse_home(uint64_t vbase, uint64_t voff, uint64_t phys, uint64_t n) __attribute__((weak));
+void vk_sparse_unmap(uint64_t vbase, uint64_t voff, uint64_t n) __attribute__((weak));
+void vk_sparse_drop(uint64_t vbase) __attribute__((weak));
+#endif
 static void vpool_drop(pool_t *o) {   // caller holds the replay lock and g_vp_mu
     struct vpool *v = o->vp; if (!v) return;
+#ifdef __ANDROID__
+    if (vk_sparse_drop) vk_sparse_drop((uint64_t)(uintptr_t)v->base);
+#endif
     for (int k = 0; k < v->nrun; k++) mtl_pool_del(v->base + v->run[k].lo);
     munmap(v->base, v->len);
     for (uint64_t l = 0; l < (v->size + (2u << 20) - 1) >> 21; l++) free(v->pt[l]);
@@ -2352,6 +2514,9 @@ static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp
         return 1;
     }
     if (!r->phys) {   // unmap: inaccessible pages again
+#ifdef __ANDROID__
+        if (vk_sparse_unmap) vk_sparse_unmap((uint64_t)(uintptr_t)v->base, (uint64_t)r->voff, r->size);   // (the pools homed there get their own pages back first)
+#endif
         if (mmap((void *)to, r->size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED) { LOG("[RED] virtual pool unmap %#lx+%#llx failed (errno %d)", (unsigned long)to, (unsigned long long)r->size, errno); return 0; }
         vrun_set(v, (uint64_t)r->voff, (uint64_t)r->voff + r->size, 0); return 1;
     }
@@ -2359,6 +2524,13 @@ static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp
     vm_prot_t cur, max;
     kern_return_t kr = vm_remap(mach_task_self(), &to, r->size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)from, FALSE, &cur, &max, VM_INHERIT_NONE);
     if (kr == KERN_NOT_SUPPORTED) {   // Android: private memory cannot be aliased (darwin_compat.c vm_remap), so the page table alone, as for an unaligned request above
+#ifdef __ANDROID__
+        // but a whole physical pool mapped into the low part of a big pool (not OCTOPATH TRAVELER's per-texture pools) is homed there: its pages become the window's,
+        // seen at both addresses and by the GPU as one buffer (android/gfx_vk_core.c "Sparse pools")
+        if (vk_sparse_home && v->size > DM_GAME_APP_POOL && vk_sparse_home((uint64_t)(uintptr_t)v->base, (uint64_t)r->voff, (uint64_t)from, r->size)) {
+            uint64_t end = (uint64_t)r->voff + r->size; if (end > v->top) v->top = end; return 1;
+        }
+#endif
         static _Atomic uint64_t n; if (!atomic_fetch_add(&n, 1)) LOG("[nvn] virtual pool %p: the host cannot alias physical pages here: mappings are kept in the page table only (textures read it, the GPU cannot address the pool)", (const void *)v->pool);
         return 1;
     }
@@ -2785,7 +2957,7 @@ NVN(nvnCommandBufferSetViewportSwizzles, void, NVNcommandBuffer *c, int first, i
     p_vp_swizzle *r = REC(c, OP_VP_SWIZZLE, p_vp_swizzle); r->first = first; r->n = n;
     for (int i = 0; i < n; i++) for (int k = 0; k < 4; k++) r->sw[i][k] = (uint8_t)((s[4 * i + k] ^ 2 * k) & 7);
 }
-NVN(nvnCommandBufferSetAlphaRef, void, NVNcommandBuffer *c, float r) { (void)c; ONCE_LOG("SetAlphaRef %.3f: the host has no alpha test (ColorStateSetAlphaTest is only recorded)", r); }
+NVN(nvnCommandBufferSetAlphaRef, void, NVNcommandBuffer *c, float r) { REC(c, OP_ALPHA_REF, p_alpha_ref)->ref = r; }   // the alpha test's reference (the Android host applies it where a game profile turns DM_VK_ALPHA_TEST on)
 NVN(nvnCommandBufferSetLineWidth, void, NVNcommandBuffer *c, float w) { (void)c; if (w != 1.0f) ONCE_LOG("SetLineWidth %.2f: Metal has only 1-pixel lines", w); }
 NVN(nvnCommandBufferSetPointSize, void, NVNcommandBuffer *c, float s) { (void)c; (void)s; ONCE_LOG("SetPointSize: the point size comes from the shader"); }
 NVN(nvnCommandBufferSetPrimitiveRestart, void, NVNcommandBuffer *c, uint32_t en, int idx) { *REC(c, OP_PRIM_RESTART, p_prim_restart) = (p_prim_restart){(en & 0xff) != 0, (uint32_t)idx}; }
@@ -2848,6 +3020,16 @@ static int write_region_bl(const tex_t *t, unsigned level, unsigned layer, const
         }
     return 0;
 }
+// Only the level and layers the region writes are made writable and stamped as written, not the whole storage: Vulkan's upload of a written texture takes only
+// the levels and layers whose pages were written since (gfx_vk_tex.c pkg_upload_). NieR:Automata writes regions of 512x512 arrays of 16 and 32 MB about 70
+// times a frame, and every call marked the whole array written: the replay deswizzled and uploaded all of it again, 8 to 33 MB a frame (2.8 to 12.8 ms)
+static void prepare_region(const tex_t *t, unsigned level, unsigned layer0, int nz) {
+    for (int z = 0; z < nz; z++) {
+        uint64_t off, len;
+        if (!nvn_tex_level_slice(&t->d, &t->L, level, layer0 + (unsigned)z, &off, &len)) { dm_guest_write_prepare(t->mem, t->L.size); return; }
+        dm_guest_write_prepare(t->mem + off, len);
+    }
+}
 static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img) {
     if (!t->mem) { LOG("[RED] WriteTexels: texture has no storage"); return; }
     int bw, bh, bpb = nvn_fmt_bpb(t->d.format, &bw, &bh);
@@ -2856,7 +3038,7 @@ static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r
     int is3d = t->d.target == NVN_TEXTURE_TARGET_3D, nz = r->depth ? r->depth : 1;
     if (!is3d) {
         size_t wb0 = (size_t)((r->width + bw - 1) / bw) * bpb, row0 = row ? row : wb0, img0 = img ? img : row0 * (size_t)((r->height + bh - 1) / bh);
-        dm_guest_write_prepare(t->mem, t->L.size);
+        prepare_region(t, level, layer0 + (unsigned)r->zoffset, nz);
         int ok = 1;
         for (int z = 0; z < nz && ok; z++) ok = !write_region_bl(t, level, layer0 + (unsigned)(r->zoffset + z), r, src + (size_t)z * img0, row0, bw, bh, bpb);
         if (ok) { mtl_tex_cpu_written(t); return; }

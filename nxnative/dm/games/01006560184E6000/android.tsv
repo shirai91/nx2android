@@ -1,0 +1,12 @@
+# Mortal Kombat 1, update 1.29.0 (base + update, without DLC in this run).
+# Tested on RedMagic 11 Pro (NX809J, Adreno 840, Android 16) with Turnip Gen8 V39 patched (Mesa 27.0.0-devel, git-2648b2059f) on development build c67a20eb (merging upstream/main afe2c967 into profile commit 123c9895).
+# ~13 min from launch to log capture (one completed fight, Kung Lao vs Raiden): ~30 fps around transitions and ~60 fps in fight (median ~16.7 ms), with one up-to-219 ms frame in a sample window near a transition; unimplemented nvnCommandBufferResolveDepthBuffer and refused texture deswizzle (format 0x35, target 5) warnings were logged.
+status	experimental
+tested	1.29.0 RedMagic 11 Pro NX809J (Adreno 840, Android 16; Turnip Gen8 V39 patched, Mesa 27.0.0-devel git-2648b2059f)
+package	org.nx2a.mk1
+orientation	landscape
+vulkan_driver	turnip
+readme_name	Mortal Kombat 1
+readme_image	docs/images/mortal-kombat-1.jpg
+readme_tag	v0.5.1
+env	DM_ADAPTIVE_FPS=0

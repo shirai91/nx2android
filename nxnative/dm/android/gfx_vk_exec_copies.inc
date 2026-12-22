@@ -154,27 +154,192 @@ static int depth_scale(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, VkImageSubres
     S.bound_pipe = VK_NULL_HANDLE;   // the compute pipeline took the bind point the replay's dispatches use
     return 1;
 }
+// A texture blit between formats that needs a transfer image (an sRGB texture over a UNORM image, a format change on either side) is drawn instead: one triangle into a
+// view of the destination in its texture's format, sampling the source level in its texture's format (dm/android/shaders/blitdraw.frag; the vertex shader is the masked
+// clear's). An sRGB view encodes as the transfer through an sRGB image did, and a filtered sample is what vkCmdBlitImage reads. Link's Awakening blits its 1920x1080
+// B10G11R11 scene into an sRGB texture over a UNORM image every frame: through transfer images that was three full-screen transfers and a driver allocation under each
+// vkCmdCopyImage (kgsl_sharedmem_alloc, a third of the replay thread on the Y700 with the transfer images kept). DM_VK_BLIT_DRAW=0 (live): transfer images, as before
+#include "blitdraw_frag.spv.h"
+static struct { VkPipelineLayout pl; VkDescriptorSetLayout dsl; VkSampler samp[2]; VkShaderModule vs, fs; int bad; VkFormat f[8]; VkPipeline p[8]; int n; } g_bd;
+static VkPipeline bd_pipeline(VkFormat fmt) {
+    for (int i = 0; i < g_bd.n; i++) if (g_bd.f[i] == fmt) return g_bd.p[i];
+    if (g_bd.bad || g_bd.n == 8 || !V.has_dynrender) return VK_NULL_HANDLE;
+    if (!g_bd.pl) {
+        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &b};
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
+        fi.codeSize = sizeof blitdraw_frag_spv; fi.pCode = blitdraw_frag_spv;
+        VkResult r = vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_bd.dsl);
+        VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &g_bd.dsl, 1, &pr};
+        if (!r) { void vk_dsl_register(VkDescriptorSetLayout l, const VkDescriptorSetLayoutBinding *b, uint32_t n); vk_dsl_register(g_bd.dsl, &b, 1); r = vkCreatePipelineLayout(V.dev, &pli, NULL, &g_bd.pl); }
+        for (int k = 0; k < 2 && !r; k++) { VkFilter f = k ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, NULL, 0, f, f, VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+            r = vkCreateSampler(V.dev, &si, NULL, &g_bd.samp[k]); }
+        if (!r) r = vkCreateShaderModule(V.dev, &vi, NULL, &g_bd.vs);
+        if (!r) r = vkCreateShaderModule(V.dev, &fi, NULL, &g_bd.fs);
+        if (r) { g_bd.bad = 1; VKRED_ONCE(117, "blit draw: layout, sampler or shader (%d): blits go through transfer images", r); return VK_NULL_HANDLE; }
+    }
+    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_bd.vs, "main", NULL},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_bd.fs, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
+    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba = {0, 0, 0, 0, 0, 0, 0, 0xf};
+    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR}; VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
+    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cb, &dy, g_bd.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(118, "blit draw: no pipeline for format %d: those blits go through transfer images", fmt); p = VK_NULL_HANDLE; }
+    vk_pipeline_cache_changed();
+    g_bd.f[g_bd.n] = fmt; g_bd.p[g_bd.n++] = p; return p;
+}
+static int blit_draw(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, const vkfmt_t *sf, const vkfmt_t *df, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c, int mir) {   // 1: drawn. mir: NVNcopyFlags' MIRROR_X 4 / MIRROR_Y 8 (CF_MIRROR_*, below)
+    { static unsigned chk; static int on = 1; if (!(chk++ & 63)) { const char *e = getenv("DM_VK_BLIT_DRAW"); on = !(e && !atoi(e)); } if (!on) return 0; }
+    if (s == d || s->samples > 1 || d->samples > 1 || s->d > 1 || d->d > 1 || s->aspect != VK_IMAGE_ASPECT_COLOR_BIT || d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || sf->is_int || df->is_int || sf->compressed || df->compressed || sf->dec || df->dec) return 0;
+    VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, sf->vk, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, df->vk, &dp);
+    if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) return 0;
+    int lin = (c->flags & 1) && (sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+    VkImageView sv = vk_img_view(s, sf->vk, ss.mipLevel, ss.baseArrayLayer, 0), dv = vk_img_view(d, df->vk, ds.mipLevel, ds.baseArrayLayer, 1);
+    if (!sv || !dv) return 0;
+    VkPipeline p = bd_pipeline(df->vk); if (!p) return 0;
+    uint32_t sw = s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1, sh = s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1, dw = d->w >> ds.mipLevel ? d->w >> ds.mipLevel : 1, dh = d->h >> ds.mipLevel ? d->h >> ds.mipLevel : 1;
+    float srw = (float)c->sr.width, srh = (float)(c->sr.height ? c->sr.height : 1), drw = (float)c->dr.width, drh = (float)(c->dr.height ? c->dr.height : 1);
+    float kx = srw / drw, ky = srh / drh, dx0 = (float)c->dr.xoffset, dy0 = (float)c->dr.yoffset;
+    // source texel = sx0 + (x - dx0)·k, or mirrored sx0 + (dx0 + dw - x)·k, over the source level's size
+    float m[4] = {(mir & 4 ? -kx : kx) / (float)sw, (mir & 8 ? -ky : ky) / (float)sh,
+                  ((float)c->sr.xoffset + (mir & 4 ? (dx0 + drw) * kx : -dx0 * kx)) / (float)sw, ((float)c->sr.yoffset + (mir & 8 ? (dy0 + drh) * ky : -dy0 * ky)) / (float)sh};
+    VkDescriptorSet set = vk_alloc_set(g_bd.dsl);
+    VkDescriptorImageInfo ii = {g_bd.samp[lin], sv, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
+    vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
+    VkRect2D area = {{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)(c->dr.height ? c->dr.height : 1)}};
+    int whole = !c->dr.xoffset && !c->dr.yoffset && area.extent.width == dw && area.extent.height == dh;
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, NULL, dv, VK_IMAGE_LAYOUT_GENERAL, VK_RESOLVE_MODE_NONE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED,
+                                    whole ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, area, 1, 0, 1, &ca, NULL, NULL};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_bd.pl, 0, 1, &set, 0, NULL);
+    VkViewport vp = {0, 0, (float)dw, (float)dh, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &area);
+    vkCmdPushConstants(cb, g_bd.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof m, m);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
+    static uint64_t nd; if (!nd++) VKLOG("texture blits between formats are drawn (the first: %dx%d format %d -> %dx%d format %d, filter %s; DM_VK_BLIT_DRAW=0: transfer images)", c->sr.width, c->sr.height, sf->vk, c->dr.width, c->dr.height, df->vk, lin ? "linear" : "nearest");
+    return 1;
+}
+// A texture clear of some channels only, as a draw: dm/android/shaders/maskclear.* with the mask as the colour write mask, in a pass of its own over the one level and
+// layer, cut to the clear's rectangle. Persona 5 Royal clears only the alpha of its scene target (mask 0x8) before the battle HUD: skipped, the alpha kept from the 3D
+// pass broke the HUD's leader portrait into speckles. 1 = done; 0 (no dynamic rendering, an integer format, a level or layer the view does not hold) = skipped
+// Migrated from seedds nxnative: its Metal backend clears a channel mask with a triangle for every game (nvn_mtl.m clear_tex_tri); this is the Vulkan form.
+static struct { VkFormat f[16]; uint32_t s[16], m[16]; VkPipeline p[16]; int n; } g_tcm;
+static VkPipeline tcm_pipeline(VkFormat fmt, uint32_t samples, uint32_t mask) {
+    for (int i = 0; i < g_tcm.n; i++) if (g_tcm.f[i] == fmt && g_tcm.s[i] == samples && g_tcm.m[i] == mask) return g_tcm.p[i];
+    if (g_mc.bad || g_tcm.n == 16) return VK_NULL_HANDLE;
+    if (!g_mc.pl) {
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 0, NULL, 1, &pr};
+        VkShaderModuleCreateInfo vi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof maskclear_vert_spv, maskclear_vert_spv}, fi = vi;
+        fi.codeSize = sizeof maskclear_frag_spv; fi.pCode = maskclear_frag_spv;
+        if (vkCreatePipelineLayout(V.dev, &li, NULL, &g_mc.pl) || vkCreateShaderModule(V.dev, &vi, NULL, &g_mc.vs) || vkCreateShaderModule(V.dev, &fi, NULL, &g_mc.fs)) { g_mc.bad = 1; return VK_NULL_HANDLE; }
+    }
+    VkPipelineShaderStageCreateInfo ss[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g_mc.vs, "main", NULL},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g_mc.fs, "main", NULL}};
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, 0};
+    VkPipelineViewportStateCreateInfo vs = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, 0, 0, VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE, 0, 0, 0, 0, 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, (VkSampleCountFlagBits)samples, 0, 0, NULL, 0, 0};
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba; memset(&cba, 0, sizeof cba); cba.colorWriteMask = mask & 0xf;   // NVN's mask bits R G B A are Vulkan's
+    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, 0, 0, 1, &cba, {0, 0, 0, 0}};
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
+    VkPipelineRenderingCreateInfo rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, ss, &vin, &ia, NULL, &vs, &rs, &ms, &ds, &cbs, &dy, g_mc.pl, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &p)) { VKRED_ONCE(179, "masked texture clear pipeline failed: skipped"); p = VK_NULL_HANDLE; }
+    vk_pipeline_cache_changed();
+    g_tcm.f[g_tcm.n] = fmt; g_tcm.s[g_tcm.n] = samples; g_tcm.m[g_tcm.n] = mask; g_tcm.p[g_tcm.n++] = p; return p;
+}
+static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSubresourceLayers l) {
+    if (!V.has_dynrender) return 0;
+    const vkfmt_t *tf = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
+    if (!tf || tf->is_int || tf->compressed) return 0;
+    vkimg_t *im; VkImageView v = vk_tex_view(c->tex, c->has_view ? &c->view : NULL, 0xff, 0, 1, &im);
+    if (!v || !im) return 0;
+    uint32_t lv0 = c->has_view && c->view.set_levels ? c->view.base_level : 0, ly0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
+    if (lv0 != l.mipLevel || ly0 != l.baseArrayLayer || (vk_view_layers ? vk_view_layers : 1) != 1) return 0;   // (the view is the clear's one level and layer)
+    VkFormat vf = vk_view_fmt;
+    VkPipeline p = tcm_pipeline(vf, im->samples ? im->samples : 1, c->mask); if (!p) return 0;
+    int32_t w = (int32_t)(im->w >> l.mipLevel ? im->w >> l.mipLevel : 1), h = (int32_t)(im->h >> l.mipLevel ? im->h >> l.mipLevel : 1);
+    int32_t x0 = c->r.xoffset > 0 ? c->r.xoffset : 0, y0 = c->r.yoffset > 0 ? c->r.yoffset : 0, x1 = c->r.xoffset + c->r.width, y1 = c->r.yoffset + c->r.height;
+    if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x1 <= x0 || y1 <= y0) return 1;
+    float rgba[4]; memcpy(rgba, c->c.f, 16);
+    if ((tf->vk == VK_FORMAT_R8G8B8A8_SRGB || tf->vk == VK_FORMAT_B8G8R8A8_SRGB) && vf != tf->vk)   // the shader's value is stored as is in a UNORM view: encoded here, as clear_tex does
+        for (int i = 0; i < 3; i++) { float x = fminf(fmaxf(rgba[i], 0.0f), 1.0f); rgba[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f; }
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; ca.imageView = v; ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRect2D r = {{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, r, 1, 0, 1, &ca, NULL, NULL};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    VkViewport vp = {0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
+    vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, rgba);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    g_bc_stale = 1;   // the next draw sets its viewport, scissor and bindings again (bc_fresh)
+    return 1;
+}
 enum { CF_MIRROR_X = 4, CF_MIRROR_Y = 8 };   // NVNcopyFlags (copy_t2t)
 // Transfer commands interpret image formats, not views. Family images are UNORM,
 // so an sRGB resolve/blit needs a temporary image in the texture's logical format.
-// Copying bytes into/out of it preserves encoding; retire it with this submission.
+// Copying bytes into/out of it preserves encoding.
+// The temporary images are kept for the next copy of the same format and size (XFER_KEEP of them, the least recently used one retired with the submission
+// open when it is replaced): Link's Awakening blits sRGB textures every frame, and an image made and retired per copy took 42% of the replay thread in
+// Qualcomm's driver on the Y700 (kgsl_sharedmem_alloc ioctls under vkCmdCopyImage at the new image's first use, 11% more in vkAllocateMemory: simpleperf;
+// replay 4.2 ms of 330 draws a frame in Mabe Village, docked). A kept image's contents are never read before a copy writes them (UNDEFINED → GENERAL
+// below), and every use is between full barriers (copy_t2t), so one image serves any number of copies in and across submissions.
+// DM_VK_XFER_KEEP=0 (start-up): made and retired per copy, as before
+enum { XFER_KEEP = 16 };
+typedef struct { VkImage im; VkDeviceMemory mem; void *sub; VkFormat fmt; uint32_t w, h; uint64_t used; } xfer_img_t;
+static xfer_img_t g_xfer[XFER_KEEP]; static uint64_t g_xfer_tick, g_xfer_made, g_xfer_reused;
 static VkImage transfer_image(VkCommandBuffer cb, VkFormat fmt, uint32_t w, uint32_t h) {
-    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
-        VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
-    VkImage im; VkResult r = vkCreateImage(V.dev, &ci, NULL, &im);
-    if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
-    if (r) { VKRED_ONCE(108, "transfer image creation failed (%d): %ux%u format %d, copy skipped", r, w, h, fmt); return VK_NULL_HANDLE; }
-    VkMemoryRequirements rq; vkGetImageMemoryRequirements(V.dev, im, &rq);
-    VkDeviceSize off; void *sub;
-    VkDeviceMemory mem = vk_image_memory(&rq, vk_mem_type(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &off, &sub);
-    if (!mem) { VKRED_ONCE(109, "transfer image allocation failed (%llu bytes): copy skipped", (unsigned long long)rq.size); vkDestroyImage(V.dev, im, NULL); return VK_NULL_HANDLE; }
-    r = vkBindImageMemory(V.dev, im, mem, off);
-    if (sub) vk_defer_free_image_sub(im, sub); else vk_defer_free_image(im, mem);
-    if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
-    if (r) { VKRED_ONCE(110, "transfer image memory binding failed (%d): copy skipped", r); return VK_NULL_HANDLE; }
-    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+    static int keep = -1; if (keep < 0) { const char *e = getenv("DM_VK_XFER_KEEP"); keep = !(e && !atoi(e)); }
+    VkImage im = VK_NULL_HANDLE; int slot = -1;
+    if (keep) for (int i = 0; i < XFER_KEEP; i++) if (g_xfer[i].im && g_xfer[i].fmt == fmt && g_xfer[i].w == w && g_xfer[i].h == h) { slot = i; im = g_xfer[i].im; g_xfer_reused++; break; }
+    if (!im) {
+        VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkResult r = vkCreateImage(V.dev, &ci, NULL, &im);
+        if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
+        if (r) { VKRED_ONCE(108, "transfer image creation failed (%d): %ux%u format %d, copy skipped", r, w, h, fmt); return VK_NULL_HANDLE; }
+        VkMemoryRequirements rq; vkGetImageMemoryRequirements(V.dev, im, &rq);
+        VkDeviceSize off; void *sub;
+        VkDeviceMemory mem = vk_image_memory(&rq, vk_mem_type(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &off, &sub);
+        if (!mem) { VKRED_ONCE(109, "transfer image allocation failed (%llu bytes): copy skipped", (unsigned long long)rq.size); vkDestroyImage(V.dev, im, NULL); return VK_NULL_HANDLE; }
+        r = vkBindImageMemory(V.dev, im, mem, off);
+        if (r == VK_ERROR_DEVICE_LOST) VKCHK(r);
+        if (r || !keep) { if (sub) vk_defer_free_image_sub(im, sub); else vk_defer_free_image(im, mem); }
+        if (r) { VKRED_ONCE(110, "transfer image memory binding failed (%d): copy skipped", r); return VK_NULL_HANDLE; }
+        if (keep) {   // the least recently used slot is replaced; its image goes once the GPU is past the submission open now
+            slot = 0; for (int i = 1; i < XFER_KEEP; i++) if (!g_xfer[i].im || (g_xfer[slot].im && g_xfer[i].used < g_xfer[slot].used)) slot = i;
+            xfer_img_t *o = &g_xfer[slot]; if (o->im) { if (o->sub) vk_defer_free_image_sub(o->im, o->sub); else vk_defer_free_image(o->im, o->mem); }
+            *o = (xfer_img_t){im, mem, sub, fmt, w, h, 0};
+        }
+        if (++g_xfer_made <= 4 || !(g_xfer_made & (g_xfer_made - 1)))
+            VKLOG("transfer images: %llu made (the last %ux%u format %d), %llu copies took a kept one%s", (unsigned long long)g_xfer_made, w, h, fmt, (unsigned long long)g_xfer_reused, keep ? "" : " (DM_VK_XFER_KEEP=0: none kept)");
+    }
+    if (slot >= 0) g_xfer[slot].used = ++g_xfer_tick;
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, im, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);   // (after a kept image's last copy)
     return im;
 }
 // A texture copy into a LINEAR texture in CPU-visible memory: on the Switch the copy writes the texture's storage, which the CPU then reads. Here it writes the Vulkan
@@ -245,6 +410,15 @@ static void copy_t2t(const p_copy_t2t *c) {
     vk_watch(s, "copy source"); vk_watch(d, "copy destination");
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, s); vk_tex_prepare(cb, d); vk_img_barrier_all(cb);
     VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
+    // sub_of picks one aspect for VkBufferImageCopy; a texture-to-texture copy copies both depth and stencil on combined
+    // formats (The Legend of Zelda: Echoes of Wisdom copies its 1024x576 D24S8 depth-stencil target into a second one before
+    // its rift stencil-volume pass and samples the copy's stencil in its rift shaders), and STENCIL_BIT on STENCIL8 over D24S8.
+    if (!(c->flags & DM_COPY_RESOLVE)) {
+        VkImageAspectFlags as = (sf->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (sf->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags ad = (df->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (df->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+        VkImageAspectFlags both = (as ? (s->aspect & as) : s->aspect) & (ad ? (d->aspect & ad) : d->aspect);
+        if (both) ss.aspectMask = ds.aspectMask = both;
+    }
     // Vulkan refuses (vkEndCommandBuffer fails for the whole submission) a region outside either image or a blit the format cannot do: regions are clipped
     // to both images' levels, a copy with nothing left is skipped
     int32_t sw = (int32_t)(s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1), sh = (int32_t)(s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1);
@@ -267,7 +441,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (k.sr.width <= 0 || k.sr.height <= 0 || k.dr.width <= 0 || k.dr.height <= 0) { vk_img_barrier_all(cb); return; }
     if (!(c->flags & DM_COPY_RESOLVE) && (mir || !(k.sr.width == k.dr.width && k.sr.height == k.dr.height && sf->vk == df->vk))) {   // a blit: both formats must allow it (and linear filtering)
         VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, sf->vk, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, df->vk, &dp);
-        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect)) {
+        if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect) || ((s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) && s->fmt != d->fmt)) {
             if (depth_scale(cb, s, d, ss, ds, &k)) return;
             VKRED_ONCE(75, "texture blit between formats %d → %d that cannot be blitted (%dx%d → %dx%d, present %llu): skipped", s->fmt, d->fmt, k.sr.width, k.sr.height, k.dr.width, k.dr.height, (unsigned long long)g_tex_frame); vk_img_barrier_all(cb); return; }
         if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) || (s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) k.flags &= ~1u;   // nearest where linear is not allowed
@@ -295,6 +469,8 @@ static void copy_t2t(const p_copy_t2t *c) {
         VkImageCopy r = {ss, {c->sr.xoffset, c->sr.yoffset, s->layers > 1 ? 0 : c->sr.zoffset}, ds, {c->dr.xoffset, c->dr.yoffset, d->layers > 1 ? 0 : c->dr.zoffset},
                          {(uint32_t)c->sr.width, (uint32_t)(c->sr.height ? c->sr.height : 1), s->layers > 1 ? 1 : (uint32_t)(c->sr.depth ? c->sr.depth : 1)}};
         vkCmdCopyImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    } else if ((s->fmt != sf->vk || d->fmt != df->vk) && blit_draw(cb, s, d, sf, df, ss, ds, c, mir)) {
+        // drawn (blit_draw): no transfer images
     } else {
         VkImageBlit r = {ss, {{c->sr.xoffset, c->sr.yoffset, 0}, {c->sr.xoffset + c->sr.width, c->sr.yoffset + (c->sr.height ? c->sr.height : 1), 1}},
                          ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + (c->dr.height ? c->dr.height : 1), 1}}};
@@ -326,6 +502,22 @@ static void clear_tex(const p_clear_tex *c) {
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
+        // ClearColorImage writes every channel: with DM_VK_TEX_CLEAR_MASK=1 (a profile sets it) a clear of some channels only is a masked draw (tex_clear_masked), as seedds
+        // nxnative's Metal backend draws it (clear_tex_tri), and skipped only where the draw cannot be done (Persona 5 Royal clears only the alpha of its 1920x1080 scene target after a battle's 3D pass; cleared whole, the battle was black
+        // under the menus). Default 0: every channel is cleared, as before.
+        {   // the channels the image has: a mask that keeps all of them is a whole clear (an R8 target cleared with mask 0x1)
+            VkFormat x = im->fmt; uint32_t have = 0xf;
+            if (x == VK_FORMAT_R8_UNORM || x == VK_FORMAT_R8_SNORM || x == VK_FORMAT_R8_UINT || x == VK_FORMAT_R8_SINT || x == VK_FORMAT_R16_UNORM || x == VK_FORMAT_R16_SFLOAT ||
+                x == VK_FORMAT_R16_UINT || x == VK_FORMAT_R16_SINT || x == VK_FORMAT_R32_SFLOAT || x == VK_FORMAT_R32_UINT || x == VK_FORMAT_R32_SINT) have = 0x1;
+            else if (x == VK_FORMAT_R8G8_UNORM || x == VK_FORMAT_R8G8_SNORM || x == VK_FORMAT_R8G8_UINT || x == VK_FORMAT_R8G8_SINT || x == VK_FORMAT_R16G16_UNORM ||
+                     x == VK_FORMAT_R16G16_SFLOAT || x == VK_FORMAT_R16G16_UINT || x == VK_FORMAT_R16G16_SINT || x == VK_FORMAT_R32G32_SFLOAT || x == VK_FORMAT_R32G32_UINT ||
+                     x == VK_FORMAT_R32G32_SINT) have = 0x3;
+            else if (x == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || x == VK_FORMAT_R5G6B5_UNORM_PACK16 || x == VK_FORMAT_B5G6R5_UNORM_PACK16) have = 0x7;
+            const char *e = getenv("DM_VK_TEX_CLEAR_MASK");
+            if ((c->mask & have) != have && e && atoi(e)) {
+                if (rg.layerCount == 1 && tex_clear_masked(cb, c, l)) { vk_img_barrier_all(cb); return; }
+                VKRED_ONCE(178, "texture clear of channels %#x only: skipped", c->mask); vk_img_barrier_all(cb); return; }
+        }
         VkClearColorValue v; memcpy(&v, c->c.u, 16);
         const vkfmt_t *f = vk_fmt(c->has_view && c->view.set_format ? c->view.format : c->tex->d.format);
         if (f && ((f->vk == VK_FORMAT_R8G8B8A8_SRGB && im->fmt == VK_FORMAT_R8G8B8A8_UNORM) ||

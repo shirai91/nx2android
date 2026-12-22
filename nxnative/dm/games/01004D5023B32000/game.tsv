@@ -1,0 +1,46 @@
+# Atelier Ryza 2: Lost Legends & the Secret Fairy DX (Gust's engine, SDK 18, update 1.1.0). Started from porter's provisional profile (dm/games/profile_guess.py) and checked by hand
+# on 2026-12-05 against the survey: the modules (main, subsdk0 = NintendoSDK_movie, sdk), the 0 MB system resource from the NPDM, the heap main sets (below). Brought up on Android (android.tsv)
+
+# ---- Identity ----
+title_id	01004D5023B32000
+program_id	01004D5023B32000
+
+# ---- App ----
+name	Atelier Ryza 2: Lost Legends & the Secret Fairy DX
+ipa	AtelierRyza2LostLegendsTheSecretFairyDx.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.1.0	main=77ba4bbaf3564f33da84d3c8ad351d0c	subsdk0=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/NX/Sound/pack01.ktsl2stbin
+zip_store	.gz:.ktsl2asbin:.ktsl2stbin:.mp4:.pdat:.trmd:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Pacing ----
+# The game presents at interval 2 (30 fps) in the field and at interval 1 (60 fps) on the title, loading and menu screens (log: "the game sets present interval 1 -> 2").
+# fps_ceiling holds those at 30 as well. The field's frame work is 24-26 ms a frame on the Odin 2, so 60 fps is out of reach (rule: usage too high at 30, 60 ignored).
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/Event/=event /Data/=data /Saves/=saves /Script/=script /DLC/=dlc
+# Skinning bone matrices: a few shaders read them with 1D integer fetches the machine code cannot type. The answer table (shader_facts_manual.tsv) types the ones found in play;
+# the same shader gets a texture buffer on some draws and a 2D texture on others (log: "reads texture slot N as a texel buffer ... but a texture of target 1 is bound"),
+# so the 2D kind is read as its row 0 instead of zeros, and untyped 1D fetches become texture buffers.
+android_fetch1d	buffer
+android_tbuf_2d_row	on
+
+shader_note	Atelier Ryza 2: Lost Legends & the Secret Fairy DX shaders

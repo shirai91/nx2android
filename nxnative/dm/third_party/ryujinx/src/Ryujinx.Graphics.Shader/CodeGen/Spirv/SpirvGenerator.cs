@@ -30,6 +30,52 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
         private const HelperFunctionsMask NeedsInvocationIdMask = HelperFunctionsMask.SwizzleAdd;
 
+        private static bool UsesSharedAtomics(StructuredProgramInfo info)
+        {
+            foreach (StructuredFunction function in info.Functions)
+            {
+                foreach (IAstNode node in new AstBlockVisitor(function.MainBlock).Visit())
+                {
+                    if (IsSharedAtomic(node))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsSharedAtomic(IAstNode node)
+        {
+            if (node is AstAssignment assignment)
+            {
+                return IsSharedAtomic(assignment.Source);
+            }
+
+            if (node is not AstOperation operation)
+            {
+                return false;
+            }
+
+            if (operation.StorageKind == StorageKind.SharedMemory && (operation.Inst & Instruction.Mask) is Instruction.AtomicAdd or Instruction.AtomicAnd or
+                Instruction.AtomicCompareAndSwap or Instruction.AtomicMaxS32 or Instruction.AtomicMaxU32 or Instruction.AtomicMinS32 or Instruction.AtomicMinU32 or
+                Instruction.AtomicOr or Instruction.AtomicSwap or Instruction.AtomicXor)
+            {
+                return true;
+            }
+
+            for (int i = 0; i < operation.SourcesCount; i++)
+            {
+                if (IsSharedAtomic(operation.GetSource(i)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public static byte[] Generate(StructuredProgramInfo info, CodeGenParameters parameters)
         {
             SpvInstructionPool instPool;
@@ -121,6 +167,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             }
 
             Declarations.DeclareAll(context, info);
+
+            context.SharedAtomics = UsesSharedAtomics(info);
 
             for (int funcIndex = 0; funcIndex < info.Functions.Count; funcIndex++)
             {

@@ -1,0 +1,33 @@
+# Astral Chain on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Update 1.0.1 (v65536), SDK 6.4.0, NVN. The game paces itself at 30 fps; a 60 pin leaves it at 30.
+# 2026-12-02: AYN Odin 2, Adreno 740, Android 13, Turnip (KIMCHI turnip v26.0.0_R8: Mesa 26.0.0-devel, packed with --vulkan-driver). 30 fps, as on the Switch.
+# Ported with nx2android commit dd5550c (main after #685); played almost 3 hours.
+# GPU time at 1600x900 (docked) is 25-27 ms a frame (spikes to 29 ms) at the 680 MHz maximum clock, so 30 holds with about 6 ms to spare. Tried for
+# speed without a gain: DM_VK_FDZ=0 and TU_DEBUG=sysmem (both 25-27 ms). Not needed: DM_GPU_TURBO. DM_DYN_SCALE does nothing here (the game builds its
+# render targets once; see patches.py).
+status	playable
+package	org.nx2a.astralchain
+orientation	landscape
+pacing	game
+vulkan_driver	turnip
+tested	1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip)
+readme_image	docs/images/astral-chain.jpg
+readme_tag	v0.5.0
+setting	overlay=0
+# Handheld (1280x720) by default: docked (1600x900), the in-engine cutscenes after the boss battle held the GPU at 99% at 680 MHz, 23-24 fps, and the
+# sound drifted from the picture. Docked is a pause-menu switch away.
+setting	docked=0
+# DM_VK_CUBE_ATT_1LAYER=1: the reflection pass after the opening (passes 17-28 of a frame) draws into 128x128 cube colour and depth targets bound with all six
+# layers, but its vertex shaders write no Layer, so only the first face is drawn. On turnip the six-layer framebuffer ended in a CCU write page fault and
+# VK_ERROR_DEVICE_LOST a few dialogue lines into the first mission. A one-layer view of the first face draws the same pixels.
+env	DM_VK_CUBE_ATT_1LAYER=1
+# Floor after the first mission's cutscenes: not drawn (missing from the depth pass and every colour pass). Its vertices sit in a 499 MB memory pool; with
+# 256 MB chunks one 4.6 MB vertex range crosses the first chunk's end, and the GPU read zeros past it. The fix is #646's DM_VK_CROSS_BRIDGE=1, set here once
+# #646 is in main. (DM_VK_ZC_CHUNK_MB=512 would keep that pool in one buffer, but the Odin 2's gralloc aborts the process on a 512 MB hardware buffer.)
+# DM_VK_ALPHA_TEST=1: the motorcycle-chase truck "Shoot" section draws blood with fragment shader 43e890bdd1ef464b, which writes alpha 0 or 1 and relies on
+# NVN's alpha test (SetAlphaRef 0) to drop the alpha-0 pixels. Vulkan has no alpha test; without it those pixels drew as long black streaks over the scene.
+env	DM_VK_ALPHA_TEST=1
+# DM_RENDER_SCALE (opt-in, not set: 0.75 looks noticeably softer): patches.py scales the game's 3D render size by the factor (handheld 1280x720 becomes
+# 960x540 at 0.75, docked 1600x900 becomes 1152x648; the swap chain keeps the output size) and the three extra target sets sized with it, to lower the GPU
+# load, for example to play docked. To use it, add the row `env DM_RENDER_SCALE=0.75` here before porting, or the line DM_RENDER_SCALE=0.75 to the
+# data pack's env.txt. The factor is read at start: restart the game after changing it.
