@@ -1,0 +1,17 @@
+# Muv-Luv REMASTERED on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). The "smash" / fz / ginger framework on SDK 16.2.6. It renders with Vulkan (107 vk* imports, 470 SPIR-V modules in main)
+# and imports nvnBootstrapLoader as well, for the NVN device its movie decoder wants; no NVN program, so no shader split and no translation.
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.1.12, English (the game has English and Japanese only), handheld, Turnip Gen8 V39-patched, 2026-12-19:
+# - the opening movie to its end with no key pressed; EXTRA: the prologue and the first scenes by hand and with Auto-Read; UNLIMITED: its first lines; the main menu, control panel and backlog.
+# - ten starts without a crash since the sound thread's fix (before it: one crash at 31 s, the game's small sound thread stack, hle_audren.c h_ars_Update); Home and back; a controller key event.
+# - Saving, and loading after the app was killed.
+# - 60 fps. Sound (DM_AUDREN_DUMP): 225 s of opening and menu, 100 s of voiced scene with no repeated block, gap or click; 0 underruns. DM_AUDREN_CATCHUP_FRAMES=200 changes nothing there.
+# Not played: the story past the first scenes, choices, the extras, docked mode, the touch gamepad; the system's Vulkan driver was not tried.
+# DM_MOVIE_ASYNC=1: the opening is VP9 1920x1080 at 29.4 fps, 19 ms a packet in libvpx on the Thor. Decoded on the thread that sends the packets (the default), the game's player fell behind and threw
+# pictures away: 185 of 1,021 shown in 34 s, gaps up to 1.2 s. On a thread of its own: 1,020 of 1,020, the longest gap 53 ms (2026-12-22, DM_MOVIE_TRACE=1, GetOutputBuffer against ReleaseOutputBufferIndex).
+status	playable
+tested	1.1.12 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.muvluv
+orientation	landscape
+env	DM_MOVIE_ASYNC=1
+readme_image	docs/images/muv-luv-remastered.jpg
+readme_tag	v0.5.1

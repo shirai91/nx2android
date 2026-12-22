@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**182 / 221 ported**
+**183 / 222 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -102,6 +102,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Mortal Kombat 11 · `0100F2200C984000`
 - [x] Moving Out · `0100C4C00E73E000`
 - [x] Moving Out 2 · `010065D018172000`
+- [x] Muv-Luv REMASTERED · `0100F3F01D6EE000`
 - [x] My Nonogram Waifu: Forbidden Love · `010019801C616000`
 - [x] NEO: The World Ends with You · `010043B013C5C000`
 - [x] NieR:Automata The End of YoRHa Edition (Asia) · `0100B8E016F76000`
