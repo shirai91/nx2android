@@ -17,6 +17,8 @@ def _parser():
     po.add_argument('-p', '--version', default='', help='version to pack, v<N> (default: the newest in the folder)')
     po.add_argument('-l', '--language', default='', help='game language, a code, a name or system (default: English)')
     po.add_argument('--app-name', default='', help='the app\'s name on the device (default: the game\'s name)')
+    po.add_argument('--icon', default=None, metavar='FILE', help='a picture (PNG, JPEG) as the app\'s icon instead of the game\'s own, e.g. for one game of a collection whose games '
+                    'all carry the collection\'s icon; one that is not square is cut to its middle, and the launcher shows it to the edge of its shape (default: the game\'s icon)')
     po.add_argument('--install', action='store_true', help='install on the connected device afterwards')
     po.add_argument('--device', default='', help='adb serial of the device to install on')
     po.add_argument('--replace-signer', action='store_true', help='uninstall an app of the same package signed with another key first (deletes its saves)')
