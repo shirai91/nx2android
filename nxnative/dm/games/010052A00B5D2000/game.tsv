@@ -1,0 +1,45 @@
+# Game profile of LEGO Harry Potter Collection (Switch, update v131072 = 1.0.2): LEGO Harry Potter: Years 1-4 and Years 5-7 behind a launcher.
+# Format: see dm/games/README.md
+# TT Games' engine on NVN, SDK 5: main is a tiny launcher (its text ends at 0xbb8 and its data starts at 0x3000, on the same 16 KB page: dm/host/loader.c seal_text)
+# that loads three NROs from the RomFS: libHarryLauncher.nro (the menu), libharry1.nro (Years 1-4) and libharry2.nro (Years 5-7).
+# The assets are in TT's archives, harry1_dll/HARRY1.DATNX, HARRY1B.DATNX, harry2_dll/HARRY2.DATNX, HARRY2B.DATNX (entries LZHAM-compressed) and the launcher's
+# launcher_dll/launcher.pkdswitch (zlib): the NVN shaders are in their scene files, decoded on the PC by dm/tools/tt_dat into <version dir>/tt_shaders
+# (shader_split.py tt_shaders; 6,922 shaders), the others in the NROs (372).
+# Memory: the survey's values, unchanged (main sets a heap; no system resource).
+
+# ---- Identity ----
+title_id	010052A00B5D2000
+program_id	010052A00B5D2000
+
+# ---- App ----
+# Game name: only a label for profile listings and the Mac window title; the Android app's name is this one unless --app-name is given
+name	LEGO® Harry Potter™ Collection
+ipa	LegoHarryPotterCollection.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=01c46c3e39c5370f76f985004a872366	sdk=26ffb122262ca25e4c016c0af2f92a29
+# Years 5-7 (libharry2.nro, nro0): its build has a cut in patches.py
+nro_build	v131072	nro0=7e19fa8490f09d9d2a71f74f5903211d
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main sdk
+romfs_marker	harry2_dll/HARRY2B.DATNX
+zip_store	.datnx:.nro:.pkdswitch:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+# the archives' shaders come in as /tt_shaders/<archive path with '_'>.ttsh (dm/tools/tt_dat)
+shader_groups	/tt_shaders/harry1_dll_=harry1 /tt_shaders/harry2_dll_=harry2 /tt_shaders/launcher_dll_=launcher /.nro/=nro /harry1_dll/=harry1dll /harry2_dll/=harry2dll /launcher_dll/=launcherdll /.nrr/=nrr
+shader_note	LEGO® Harry Potter™ Collection shaders

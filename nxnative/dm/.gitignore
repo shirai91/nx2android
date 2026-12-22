@@ -9,5 +9,7 @@ gfx/tools/dmsh_xlate/obj/
 gfx/tools/dmsh_xlate/bin/
 tools/nx_extract/obj/
 tools/nx_extract/bin/
+tools/tt_dat/obj/
+tools/tt_dat/bin/
 third_party/ryujinx/**/obj/
 third_party/ryujinx/**/bin/

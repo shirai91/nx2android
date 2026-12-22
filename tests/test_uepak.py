@@ -45,3 +45,22 @@ class Aes(unittest.TestCase):
         with mock.patch.object(uepak.ctypes, 'CDLL', side_effect=OSError('no libSystem here')), mock.patch.object(builtins, '__import__', no_crypto):
             with self.assertRaises(ValueError) as e: uepak.aes_decrypt(KEY, PLAIN)
         self.assertIn('pycryptodome', str(e.exception))
+
+
+class EncodedEntryBlockSize(unittest.TestCase):
+    """The block size of a version 11 pak's encoded entry (Pak.entry): the field holds size >> 11, so a file of one block takes its own size instead"""
+    def entry(self, field, raw, sizes):
+        import struct
+        pk = object.__new__(uepak.Pak); pk.version = 11; pk.methods = ['Oodle']; pk.files = {'f': 0}
+        bits = field | len(sizes) << 6 | 1 << 23 | 7 << 29   # method 1; offset, raw and stored size in 32 bits
+        pk.enc = struct.pack('<IIII', bits, 0, raw, sum(sizes)) + (b''.join(struct.pack('<I', s) for s in sizes) if len(sizes) > 1 else b'')
+        return pk.entry('f')
+
+    def test_one_block_holds_the_whole_file(self):
+        for field in (2244 >> 11, 0):   # rounded down to 2,048 (Vice City); 0 (FINAL FANTASY RESONANCE)
+            e = self.entry(field, 2244, [634])
+            self.assertEqual((e['block_size'], e['raw'], e['blocks']), (2244, 2244, [(73, 634)]))
+
+    def test_several_blocks_keep_the_field(self):
+        e = self.entry(65536 >> 11, 110052, [30814, 20000])
+        self.assertEqual((e['block_size'], e['blocks']), (65536, [(89, 30814), (30903, 20000)]))

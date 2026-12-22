@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**168 / 208 ported**
+**173 / 212 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -21,6 +21,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] ASTRONEER · `0100E63013E60000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · playable
+- [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `010054A020574000`
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
@@ -66,8 +67,9 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Graveyard Keeper · `0100B6800B5C8000`
 - [x] Graveyard Keeper 2 · `0100005027A18000`
 - [x] Hades II · `0100A00019DE0000`
-- [x] Hades · `0100535012974000`
+- [x] Hades · `0100535012974000` · profile here · iPhone only, through Netflix
 - [x] Hatsune Miku Logic Paint S · `0100B4101459A000`
+- [x] Hatsune Miku: Project DIVA Mega Mix · `01001CC00FA1A000`
 - [x] Hollow Knight: Silksong · `010013C00E930000`
 - [ ] Hyrule Warriors: Age of Calamity · `01002B00111A2000` · profile here · 60 fps with 1.3.0
 - [x] Kemono Friends Picross · `01004B100BDA2000`
@@ -76,6 +78,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Kirby and the Forgotten Land · `01004D300C5AE000`
 - [x] Kirby's Return to Dream Land Deluxe · `01006B601380E000` · needs the console's firmware for its fonts
 - [x] Kubits Gallery · `0100D5701E874000`
+- [x] LEGO® Harry Potter™ Collection · `010052A00B5D2000`
 - [x] Library of Ruina · `0100E7A019246000`
 - [x] Logic Pic · `0100ADE018E72000`
 - [x] Lonely Mountains: Downhill · `0100A0C00E0DE000` · Retroid Pocket 6 / PurpleVK; brief visual glitches
@@ -113,7 +116,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
 - [ ] Persona 4 Golden · `010062B01525C000` · upstream profile
-- [ ] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Persona 5 Royal · `01005CA01580E000` · upstream profile
 - [x] Pic-a-Pix Deluxe · `01005F900416E000`
 - [x] Pic-a-Pix Pieces · `010065500C980000`
 - [x] Picross Juufuutei Raden's Guide for Pixel Museum · `01003D2020ABA000`
@@ -168,6 +171,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Romancing SaGa 2: Revenge of the Seven · `010045301B86C000` · experimental · 30 fps
 - [x] Rune Factory 3 Special · `0100E000191B4000` · playable · 60 fps, about 51% GPU on the Adreno 740
 - [x] Rune Factory 5 · `01002F7013224000` · playable · 30 fps, as on the Switch
+- [x] Sakuna: Of Rice and Ruin · `0100B1400E8FE000` · 60 fps in dungeons and combat, 30 elsewhere (the game's own)
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
 - [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
