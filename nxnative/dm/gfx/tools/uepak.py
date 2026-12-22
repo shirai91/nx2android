@@ -301,7 +301,10 @@ class Pak:
         off = r.take('<I' if v >> 31 & 1 else '<Q'); raw = r.take('<I' if v >> 30 & 1 else '<Q')
         size = r.take('<I' if v >> 29 & 1 else '<Q') if meth else raw
         cur, blocks = 53 + (4 + 16 * nblk if meth else 0), []
-        if nblk == 1 and not bsz: bsz = raw   # FINAL FANTASY RESONANCE's pak (UE 5.6) stores block size 0 for a file of one block
+        # A file of one block: the block holds the whole file, whatever the size field says. The engine sets such a block's size to the file's, which the field (size >> 11) cannot hold:
+        # FINAL FANTASY RESONANCE's pak (UE 5.6) stores 0, and Grand Theft Auto: Vice City – The Definitive Edition's rounds down (2,244 bytes: 2,048, where the entry in front of the data
+        # says 2,244; 28,743 of its 52,471 Oodle files), so the game's Oodle was asked for too few bytes and failed
+        if nblk == 1: bsz = raw
         if nblk == 1 and not enc: blocks = [(cur, size)]
         else:
             for _ in range(nblk): s = r.take('<I'); blocks.append((cur, s)); cur += (s + 15) & ~15 if enc else s
