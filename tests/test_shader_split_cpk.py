@@ -36,6 +36,20 @@ class CpkReader(unittest.TestCase):
                 self.assertEqual(entries, [('nested/file.dat', 0x1000, len(body), len(body))])
                 self.assertEqual(cpk.read(path, entries[0]), body)
 
+    def test_toc_at_the_end(self):
+        body = b'payload before the TOC'   # LUNAR Remastered Collection: offsets count from 0x800, not from ContentOffset
+        header = utf_row(dict(TocOffset=0x2000, ContentOffset=0x1000))
+        toc = utf_row(dict(DirName='nested', FileName='file.dat', FileOffset=0x800, FileSize=len(body), ExtractSize=len(body)))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = bytearray(0x3000); data[0x1000:0x1000 + len(body)] = body
+            for offset, magic, table in ((0, b'CPK ', header), (0x2000, b'TOC ', toc)):
+                data[offset:offset + 0x10] = magic + struct.pack('<III', 0, len(table), 0)
+                data[offset + 0x10:offset + 0x10 + len(table)] = table
+            path = Path(tmp) / 'data.cpk'; path.write_bytes(data)
+            entries = cpk.files(path)
+            self.assertEqual(entries, [('nested/file.dat', 0x1000, len(body), len(body))])
+            self.assertEqual(cpk.read(path, entries[0]), body)
+
     def test_crilayla_literal_and_backreference(self):
         # Decode ABCABC backwards: three literals, then distance 3 and length 3.
         bits = ''.join('0' + format(x, '08b') for x in b'CBA') + '1' + '0' * 15
