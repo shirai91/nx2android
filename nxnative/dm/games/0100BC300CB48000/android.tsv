@@ -1,0 +1,12 @@
+# FINAL FANTASY X/X-2 HD Remaster on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Virtuos PhyreEngine and FMOD on SDK 5.4.0. The profile is seedds/nxnative's.
+# 2026-12-22, AYN Thor, German, Turnip Gen8 V39: 5,752 shaders, all translated; 1,432 game modules (NRO). Played: the collection menu, FFX's opening to its end without a press, the title, a new game with its
+# questions, the walk in Zanarkand, the naming screen. The game asks for 30 fps (interval 2), the naming screen for 60. Sound recorded with DM_AUDIO_DUMP in the collection menu: 0 % repeated blocks. 20 of 20 starts.
+# Not played: saving and loading, battles, FFX-2, Eternal Calm, Last Mission.
+status	playable
+tested	1.0.0 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.finalfantasyx
+orientation	landscape
+# The CPU writes the logos, the menus' pictures and the font atlases (RGBA8, no layout flag) straight into cached pools: uploaded at their first use. Without it: black
+env	DM_NVN_CPU_TEX2D_FIRST_USE=1
+readme_image	docs/images/final-fantasy-x-x-2-hd-remaster.jpg
+readme_tag	v0.5.1
