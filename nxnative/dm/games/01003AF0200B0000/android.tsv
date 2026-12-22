@@ -1,13 +1,20 @@
 # Rune Factory: Guardians of Azuma on Android (Unreal Engine 5, NVN; update v589824 = 1.1.4).
-# Experimental: plays from a new game through the village and combat. Docked it runs at about 21-25 fps against the game's 30 fps
-# target (GPU-bound, ~33-35 ms GPU a frame; DM_VK_X_FENCES removed the CPU wait on each submission). Game speed is time-based, so the low frame rate does not slow the game.
+# Brought up on an AYN Odin 2 (docked and handheld, up to combat). Docked it is GPU-bound at about 33-35 ms a frame; game speed is time-based.
 # Handheld (pause menu, Game tab) at the game's 30 fps setting, with DM_GPU_TURBO: holds 30 fps in Spring Village (GPU ~29 ms a frame). Recommended on mid-range devices.
-status	experimental
+# 2026-12-22, AYN Thor (Adreno 740, underclocked; Turnip StevenMX V39 patched), handheld, no DM_GPU_TURBO:
+# logos, all 6 DLC notices, new game, name entry (cancelled once), the opening to its end, first steps in the Spring Village. 30 fps: title GPU 24.8 ms a frame, village 19.7 ms, no [RED] line.
+# 60 chosen: about 54 fps in the village (frame p50 18.5 ms, GPU 14.9 ms, submit + present 15.3 ms). Sound recorded (DM_AUDIO_DUMP, 5.1): 28 s of the opening without a repeated or
+# missing block; after 45 s of sleep all three outputs play again. The characters are black for about a second the first time they are shown, while Turnip builds their pipelines.
+# Not reached: a save slot (none exists that early; the system save is kept), battles, farming.
+status	playable
 package	org.nx2a.runefactorygoa
 orientation	landscape
-tested	v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip)
+tested	v589824 (1.1.4) AYN Thor and Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip)
 readme_image	docs/images/rune-factory-guardians-of-azuma.jpg
-readme_tag	v0.5.0
+readme_tag	v0.5.1
+# 30 fps by default, 60 in the pause menu (game.tsv: present_interval, fps_ceiling; fps_locks.tsv sets the engine's own limits to the choice)
+pacing	fixed30
+env	DM_FPS_CHOICE=1
 # DM_VK_FDZ=0: the fragment-depth variants (gl_FragDepth = gl_FragCoord.z on draws that test a depth buffer a shader wrote) took
 # the forward base pass out of Adreno's early depth culling. Docked 1080p, character creation: GPU p50 26.4 -> 16.8 ms a frame.
 env	DM_VK_FDZ=0

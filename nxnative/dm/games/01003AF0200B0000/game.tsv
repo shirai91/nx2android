@@ -29,13 +29,23 @@ mem_stack	0x10000000
 app_pool	0xCD500000
 # the NPDM declares 32 MB of system resource
 sys_resource	0x2000000
+# UE commits and releases its virtual memory in small steps; on Android the kernel then reaches its 65,530 mappings (SVC 0x2C fails with ENOMEM): keep the alias region writable whole (hle_svc.c)
+alias_writable	on
 
 # ---- Shader split ----
 # the decoded shader code archives: the engine's global shaders and the game's material shaders
 shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
 shader_note	Rune Factory: Guardians of Azuma shaders (provisional profile)
 
+# 52 vertex shaders pick a buffer texture and its sampler from the driver's handle table (c2) at run time; without the key their draws are skipped (nxnative's profile
+# found it in the title scene, shader 3aa42c18c9fe6f94)
+tex_dyn_slots	on
+
 # ---- Timing ----
+# The game's device profile asks for present interval 2 (rhi.SyncInterval=2), but it steps by the time that really passed: presents follow the display, and a ceiling holds
+# them at 30 until the pause menu chooses 60 (android.tsv), which also raises the engine's limits (fps_locks.tsv)
+present_interval	display
+fps_ceiling	30
 # Unreal's NVN RHI stores 614,400,000 as its GPU timestamp frequency (main+0x10bdb24, main+0x10bde34, main+0x10cc498) and divides the
 # nvnCommandBufferReportCounter timestamp deltas by it; the game never calls nvnDeviceGetTimestampInNanoseconds. With the host's 19.2 MHz
 # counter ticks it reads GPU time 32 times too short; with 614.4 MHz ticks it reads the real GPU time

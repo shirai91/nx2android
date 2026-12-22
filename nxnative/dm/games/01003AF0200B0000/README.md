@@ -5,16 +5,18 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `01003AF0200B0000` |
-| Tested with nx2android | `v0.5.0` |
-| Tested build and device | v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip) |
+| Tested with nx2android | `v0.5.1` |
+| Tested build and device | v589824 (1.1.4) AYN Thor and Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip) |
 | App package | `org.nx2a.runefactorygoa` |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
 
 | Row | What it does |
 |---|---|
+| `pacing fixed30` | frame pacing preset: DM_FPS_TARGET=30, DM_ADAPTIVE_FPS=0 |
+| `DM_FPS_CHOICE=1` | 1 = the pause menu's Game tab has a Frame rate row, 30 or 60 fps, which sets DM_FPS_TARGET while the game runs (settings.txt fps_target=) |
 | `DM_VK_FDZ=0` | no fragment-depth variants: draws that test a depth buffer a fragment shader wrote through `gl_FragDepth` (in the last two presents) normally get a variant of … |
 | `DM_NGC_CONTENT_VERSION=1` | nn::ngc::ProfanityFilter::GetContentVersion result; unset: 0 |
 | `DM_NGC_CHINA_PASSTHROUGH=1` | nn::ngc::MaskProfanityWordsInTextForPlatformRegionChina leaves the text as it is instead of filtering through ngct:u, which the host does not serve (abort … |
@@ -44,10 +46,10 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - For smoother play, a Snapdragon 8 Gen 3 or newer is recommended. On the Odin 2 (Snapdragon 8 Gen 2) Docked mode has little GPU headroom at 30 fps.
 - Game speed follows real time, not the frame rate, so the game does not slow down when the frame rate drops.
 - Handheld mode is faster (about 25 fps outdoors against about 21.5 fps Docked) at a lower render resolution.
-- The port stays at 30 fps by default. Users who want a higher frame rate can unlock 60 fps with
-  `porter port --fps60`, but the game does not hold it: it drops many frames and the frame pacing is uneven. On the Odin 2
-  (Handheld, Spring Village, camera turning) it settles near 40 fps (frame time p50 25 ms, p95 31 ms). The CPU's submit and
-  present work, about 21 ms a frame, is the limit. For smooth play, keep the 30 fps default.
+- 30 fps by default, 60 fps in the pause menu (Game tab, Frame rate). The game steps by real time, so its speed is the same at
+  both. An Odin 2 did not hold 60 (Handheld, Spring Village, camera turning: near 40 fps, frame time p50 25 ms); an AYN Thor ran
+  the village at about 54 fps.
+- AYN Thor, Handheld, without `DM_GPU_TURBO`: the title and the Spring Village hold 30 fps (GPU about 25 and 20 ms a frame).
 - `gpu_tick_rate 614.4` (`game.tsv`): the game's renderer reads GPU timestamps at 614.4 MHz. Without the row it reads its GPU
   time 32 times too short. With it, the same 60 fps test reached 40 fps sooner and used less GPU time a frame (p50 about 19 ms
   against 21-23 ms), at the same 680 MHz GPU clock. At the default 30 fps the row does not make the game lower its render
@@ -62,6 +64,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 | Adreno 740 | Turnip v26.0.0_R8 by K11MCH1 (`--vulkan-driver`) | 1.1.4 | `v0.5.0` | plays: the title, character creation, a new save, Spring Village, combat; 30 fps Handheld and Docked in Spring Village at the 30 fps setting |
+| AYN Thor | Adreno 740 | Turnip V39 (StevenMX, patched) | 1.1.4 | `v0.5.1` | plays: the title, character creation, the opening, the first steps in Spring Village; 30 fps Handheld |
 
 ## Options
 
@@ -75,6 +78,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - Docked mode is below the game's 30 fps target in most scenes (see Frame rate).
+- The first time a character is shown, parts of it can be black for about a second while the driver builds its pipelines.
 - A fresh install with no saved shaders rendered the title, character creation, the opening and the first house without
   glitches.
 - The game's opening movie (`Mov001_F.bk2`) was not seen in testing.
