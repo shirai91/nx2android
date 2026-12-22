@@ -25,11 +25,12 @@ import java.nio.charset.StandardCharsets;
  * view takes the result in any of the app's activities, and a new host brings it to an app installed before.
  */
 public final class SavePicker extends Fragment {
-    static final int EXPORT = 1, IMPORT = 2;                              // save_picker_android.h DM_PICK_*
-    static final int DONE = 0, CANCELLED = 1, FAILED = 2, NO_PICKER = 3, NOT_ZIP = 4;
+    static final int EXPORT = 1, IMPORT = 2, FOLDER = 3;                              // save_picker_android.h DM_PICK_*
+    static final int DONE = 0, CANCELLED = 1, FAILED = 2, NO_PICKER = 3, NOT_ZIP = 4, FOUND = 5;
     private static final String TAG = "nx2a-saves";
     private static boolean watching;
-    private String path;   // the app's file: read by an export, written by an import
+    private String path;   // the app's file: read by an export, written by an import and by a sync folder's save found there
+    private String ending; // FOLDER: how the name of this game's file ends
 
     /** What came of a request: the file's display name, or why it failed (UTF-8). */
     static native void picked(int what, int status, byte[] text);
@@ -74,7 +75,11 @@ public final class SavePicker extends Fragment {
     }
 
     private void start(int what, String file, String title) {
-        path = file;
+        path = file; ending = title;
+        if (what == FOLDER) {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(GRANT | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), what);
+            return;
+        }
         Intent intent = new Intent(what == EXPORT ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
         if (what == EXPORT) intent.setType("application/zip").putExtra(Intent.EXTRA_TITLE, title);
         else intent.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,   // (network and cloud folders name a .zip's type differently)
@@ -86,10 +91,15 @@ public final class SavePicker extends Fragment {
         final Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
         if (uri == null) { report(what, CANCELLED, ""); return; }
         final ContentResolver resolver = getActivity().getContentResolver();
-        final String file = path;
+        final String file = path, suffix = ending;
         new Thread(new Runnable() {   // the place may be on a network
             @Override public void run() {
                 try {
+                    if (what == FOLDER) {
+                        resolver.takePersistableUriPermission(uri, GRANT);
+                        report(what, load(resolver, uri, suffix, file) ? FOUND : DONE, uri.toString());
+                        return;
+                    }
                     if (what == EXPORT) write(resolver, uri, file);
                     else if (!read(resolver, uri, file)) { report(what, NOT_ZIP, name(resolver, uri)); return; }
                     report(what, DONE, name(resolver, uri));
@@ -131,6 +141,64 @@ public final class SavePicker extends Fragment {
             return true;
         }
     }
+
+    // ---- the sync folder (save_sync_android.c): one .zip for each game in a folder the player chose, its grant kept across starts ----
+    private static final int GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+
+    /** The file in the folder whose name ends with suffix, null when there is none. */
+    private static Uri find(ContentResolver resolver, Uri tree, String suffix) throws IOException {
+        Uri list = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)), found = null;
+        String best = null;
+        try (Cursor c = resolver.query(list, new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (c == null) throw new IOException("the folder cannot be listed");
+            while (c.moveToNext()) {   // (more than one: always the same one)
+                String n = c.getString(1);
+                if (n == null || !n.endsWith(suffix) || (best != null && best.compareTo(n) <= 0)) continue;
+                best = n; found = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+            }
+        }
+        return found;
+    }
+
+    private static boolean load(ContentResolver resolver, Uri tree, String suffix, String file) throws IOException {
+        Uri doc = find(resolver, tree, suffix);
+        if (doc == null) return false;
+        try (InputStream in = resolver.openInputStream(doc); OutputStream out = new FileOutputStream(file)) {
+            if (in == null) throw new IOException("the file cannot be read");
+            copy(in, out, new byte[1 << 16], 0);
+        }
+        return true;
+    }
+
+    /** The folder's file into file: 1, 0 when it has none, -1 failed, -2 no access. */
+    static int pull(Activity activity, byte[] tree, byte[] suffix, byte[] file) {
+        try { return load(activity.getContentResolver(), Uri.parse(text(tree)), text(suffix), text(file)) ? 1 : 0; }
+        catch (IOException | RuntimeException e) { return failed(e); }
+    }
+
+    /** file into the folder, over the game's file there or as name: 0, -1 failed, -2 no access. */
+    static int push(Activity activity, byte[] tree, byte[] suffix, byte[] file, byte[] name) {
+        try {
+            ContentResolver resolver = activity.getContentResolver();
+            Uri folder = Uri.parse(text(tree)), doc = find(resolver, folder, text(suffix));
+            if (doc == null) doc = DocumentsContract.createDocument(resolver,
+                    DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder)), "application/zip", text(name));
+            if (doc == null) throw new IOException("the file cannot be made");
+            write(resolver, doc, text(file));
+            return 0;
+        } catch (IOException | RuntimeException e) { return failed(e); }
+    }
+
+    static void release(Activity activity, byte[] tree) {
+        try { activity.getContentResolver().releasePersistableUriPermission(Uri.parse(text(tree)), GRANT); } catch (RuntimeException e) { }
+    }
+
+    private static int failed(Exception e) {
+        android.util.Log.e("dmhost", "[saves] sync folder", e);
+        return e instanceof SecurityException ? -2 : -1;
+    }
+
+    private static String text(byte[] utf8) { return new String(utf8, StandardCharsets.UTF_8); }
 
     private static void copy(InputStream in, OutputStream out, byte[] buffer, int have) throws IOException {
         for (int n = have; n >= 0; n = in.read(buffer)) out.write(buffer, 0, n);

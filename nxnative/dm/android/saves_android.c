@@ -93,7 +93,7 @@ static int swap_in(const char *neu, const char *dst) {   // neu takes dst's plac
 static void result(const char *req, const char *fmt, ...) {   // saves/result.txt: this request's outcome (also the log's)
     char body[700]; va_list ap; va_start(ap, fmt); vsnprintf(body, sizeof body, fmt, ap); va_end(ap);
     char p[640], tmp[650]; snprintf(p, sizeof p, "%s/result.txt", g_dir); snprintf(tmp, sizeof tmp, "%s.new", p);
-    FILE *f = fopen(tmp, "w"); if (f) { fprintf(f, "request=%s\n%s\n", req, body); fclose(f); rename(tmp, p); }
+    FILE *f = req ? fopen(tmp, "w") : NULL; if (f) { fprintf(f, "request=%s\n%s\n", req, body); fclose(f); rename(tmp, p); }
     for (char *s = body; *s; s++) if (*s == '\n') *s = ' ';
     LOG("%s[saves] %s", strstr(body, "result=error") ? "[RED] " : "", body);
 }
@@ -281,37 +281,57 @@ int dm_saves_request_import(const char *name) { if (write_request("import.txt", 
 int dm_saves_request_delete(void) { if (write_request("delete.txt", "delete")) return -1; LOG("[saves] the save will be deleted at the next start"); return 0; }
 int dm_saves_exist(void) { return has_entries(g_save) || (is_dir(g_dev) && has_entries(g_dev)); }
 
-static void delete_apply(const char *req) {
+static int delete_apply(const char *req) {
     char err[600] = "", bk[128]; int r = dm_saves_export("-before-delete", bk, sizeof bk, err, sizeof err);   // so a deletion can be taken back
-    if (r) { result(req, "result=error\nerror=%s: nothing was deleted", r == -ENOENT ? err : "the save could not be backed up first"); return; }
+    if (r) { result(req, "result=error\nerror=%s: nothing was deleted", r == -ENOENT ? err : "the save could not be backed up first"); return -1; }
     const char *dir[2] = {g_save, g_dev}; char tmp[640];
     for (int k = 0; k < 2; k++) {   // an empty folder takes the save's place in one step, as an import does
         if (!is_dir(dir[k])) continue;
         snprintf(tmp, sizeof tmp, "%s.import", dir[k]); rm_tree(tmp);
-        if (mkdir(tmp, 0770) || (r = swap_in(tmp, dir[k]))) { result(req, "result=error\nerror=emptying %s failed (%s)", dir[k], strerror(r ? -r : errno)); return; }
+        if (mkdir(tmp, 0770) || (r = swap_in(tmp, dir[k]))) { result(req, "result=error\nerror=emptying %s failed (%s)", dir[k], strerror(r ? -r : errno)); return -1; }
     }
     result(req, "result=ok\ndeleted=1\nbackup=%s", bk);
+    return 0;
 }
 const char *dm_saves_picked(void) { static char p[640]; snprintf(p, sizeof p, "%s/%s", g_dir, DM_SAVES_PICKED); return p; }
-static void import_apply(const char *name, const char *req) {
-    char src[700], srcd[720], err[600] = "", bk[128] = ""; snprintf(src, sizeof src, "%s/%s", g_dir, name); snprintf(srcd, sizeof srcd, "%s.device", src);
+// name (in saves/) becomes the save; the one it replaces is packed first (its name ends with suffix; bk). req NULL: no request, only the log hears of it
+static int import_apply(const char *name, const char *req, const char *suffix, char *bk, int bcap) {
+    char src[700], srcd[720], err[600] = ""; bk[0] = 0; snprintf(src, sizeof src, "%s/%s", g_dir, name); snprintf(srcd, sizeof srcd, "%s.device", src);
     struct stat st; size_t L = strlen(name); int zip = L > 4 && !strcasecmp(name + L - 4, ".zip") && !stat(src, &st) && S_ISREG(st.st_mode);
-    if (!name[0] || strchr(name, '/') || (name[0] == '.' && strcmp(name, DM_SAVES_PICKED)) || (!zip && !is_dir(src))) { result(req, "result=error\nerror=no save %s in %s", name, g_dir); return; }
-    if (!zip && !has_entries(src) && !is_dir(srcd)) { result(req, "result=error\nerror=%s is empty", name); return; }
+    if (!name[0] || strchr(name, '/') || (name[0] == '.' && strcmp(name, DM_SAVES_PICKED)) || (!zip && !is_dir(src))) { result(req, "result=error\nerror=no save %s in %s", name, g_dir); return -1; }
+    if (!zip && !has_entries(src) && !is_dir(srcd)) { result(req, "result=error\nerror=%s is empty", name); return -1; }
     dm_save_entry s; char other[17] = "";
-    if (zip && dm_saves_check(src, &s, other, err, sizeof err)) { result(req, "result=error\nerror=%s: %s; the save is unchanged", name, err); return; }
-    int r = dm_saves_export("-before-import", bk, sizeof bk, err, sizeof err);   // the current save first, so an import can be taken back
-    if (r && r != -ENOENT) { result(req, "result=error\nerror=the current save could not be backed up first (%s): nothing was imported", err); return; }
+    if (zip && dm_saves_check(src, &s, other, err, sizeof err)) { result(req, "result=error\nerror=%s: %s; the save is unchanged", name, err); return -1; }
+    int r = dm_saves_export(suffix, bk, bcap, err, sizeof err);   // the current save first, so an import can be taken back
+    if (r && r != -ENOENT) { result(req, "result=error\nerror=the current save could not be backed up first (%s): nothing was imported", err); return -1; }
     if (r) bk[0] = 0;
     const char *from[2] = {src, srcd}, *to[2] = {g_save, g_dev}; char tmp[2][640]; long files = 0; long long bytes = 0; r = 0;
     for (int k = 0; k < 2; k++) { snprintf(tmp[k], sizeof tmp[k], "%s.import", to[k]); rm_tree(tmp[k]); }
     if (zip) r = unzip_save(src, tmp, &files, &bytes, err, sizeof err);   // both copies first, then both swaps
     else for (int k = 0; k < 2 && !r; k++) if (!k || is_dir(srcd)) r = copy_tree(from[k], tmp[k], &files, &bytes, err, sizeof err);   // no device save in it: the game's own stays
-    if (r) { rm_tree(tmp[0]); rm_tree(tmp[1]); result(req, "result=error\nerror=copying %s failed: %s (%s); the save is unchanged", name, err, strerror(-r)); return; }
+    if (r) { rm_tree(tmp[0]); rm_tree(tmp[1]); result(req, "result=error\nerror=copying %s failed: %s (%s); the save is unchanged", name, err, strerror(-r)); return -1; }
     for (int k = 0; k < 2; k++) if (is_dir(tmp[k]) && (r = swap_in(tmp[k], to[k]))) {
-        result(req, "result=error\nerror=swapping in %s failed (%s)%s", to[k], strerror(-r), k ? "; the save itself was imported" : ": the save is unchanged"); return; }
+        result(req, "result=error\nerror=swapping in %s failed (%s)%s", to[k], strerror(-r), k ? "; the save itself was imported" : ": the save is unchanged"); return -1; }
     result(req, "result=ok\nname=%s\nbackup=%s\nfiles=%ld\nbytes=%lld%s%s", name, bk, files, bytes, other[0] ? "\nother=" : "", other);
+    return 0;
 }
+int dm_saves_load(const char *name, const char *suffix, char *backup, int cap) { return import_apply(name, NULL, suffix, backup, cap); }
+int dm_saves_fingerprint(const char *path, uint64_t *h) {   // over the save's names, sizes and CRCs, in any order; never 0
+    dm_zip z; zip_pick k; char err[300]; int dev, r = dm_zip_open(&z, path); if (r) return r;
+    uint64_t sum = 0; r = zip_choose(&z, &k, err, sizeof err);
+    for (int i = 0; i < z.n && !r; i++) {
+        const char *p = zip_rel(&k, z.e[i].name, &dev); if (!p || !*p || p[strlen(p) - 1] == '/') continue;
+        uint64_t x = 0xcbf29ce484222325ull ^ (uint64_t)dev; for (; *p; p++) x = (x ^ (unsigned char)*p) * 0x100000001b3ull;
+        x = (x ^ z.e[i].crc) * 0x100000001b3ull; x = (x ^ z.e[i].size) * 0x100000001b3ull; sum += x ^ x >> 29;
+    }
+    dm_zip_close(&z); *h = sum ? sum : 1; return r;
+}
+int dm_saves_keep(const char *path, const char *suffix, char *name, int cap) {   // path moves into saves/ as a backup
+    char to[760]; dm_saves_new_name(suffix, name, cap); snprintf(to, sizeof to, "%s/%s", g_dir, name); return rename(path, to) ? -errno : 0;
+}
+void dm_saves_sync_name(char *name, int cap) { snprintf(name, (size_t)cap, "%s_%016llX.zip", g_name, (unsigned long long)DM_GAME_PROGRAM_ID); }
+static int g_applied;
+int dm_saves_applied(void) { return g_applied; }
 static int read_request(const char *file, char *first, int fcap, char *req, int rcap, int *quit) {   // saves/<file>: its first line, its request= token; removed
     char p[640], line[256]; snprintf(p, sizeof p, "%s/%s", g_dir, file);
     FILE *f = fopen(p, "r"); if (!f) return 0;
@@ -327,8 +347,8 @@ static int read_request(const char *file, char *first, int fcap, char *req, int 
 int dm_saves_start(const char *files_root) {
     dm_saves_paths(files_root);
     char name[256], req[96]; int quit = 0, q;
-    if (read_request("delete.txt", name, sizeof name, req, sizeof req, &q)) { quit |= q; delete_apply(req); }
-    if (read_request("import.txt", name, sizeof name, req, sizeof req, &q)) { quit |= q; import_apply(name, req); }
+    if (read_request("delete.txt", name, sizeof name, req, sizeof req, &q)) { quit |= q; if (!delete_apply(req)) g_applied |= DM_SAVES_DELETED; }
+    if (read_request("import.txt", name, sizeof name, req, sizeof req, &q)) { quit |= q; char bk[128]; if (!import_apply(name, req, "-before-import", bk, sizeof bk)) g_applied |= DM_SAVES_IMPORTED; }
     unlink(dm_saves_picked());   // the file picker's copy: imported now, or left by a start that ended first
     if (read_request("export.txt", name, sizeof name, req, sizeof req, &q)) {
         quit |= q; char out[128], err[600]; int r = dm_saves_export("", out, sizeof out, err, sizeof err);

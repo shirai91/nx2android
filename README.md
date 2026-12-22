@@ -135,6 +135,7 @@ The game's pause menu (Game tab) has **Export save**, **Import save** and **Dele
 - An export is one zip, named after the game and the time (`HARVESTELLA_2026_12_22_18_06_32.zip`; you can change the name in the picker). The save's files lie in a folder named by the game's title ID, as Switch emulators export and import them.
 - An import takes such a zip, an emulator's export, or a zipped save from a console. The game closes and imports it when you open it again. The save it replaces is kept first as a zip ending `-before-import` in `Android/data/<package>/files/saves/`; to go back to it, press **Import save** and close the file picker without choosing a file: the app then lists these backups.
 - **Delete save** lets the game start from the beginning. It asks first and keeps a backup beside the others (ending `-before-delete`); the save goes when you open the game again.
+- **Sync folder** keeps the save in a folder you choose, as one zip for each game, for a sync app (Syncthing, FolderSync) to share with your other devices. The game copies its save there while you play and when you leave it, and starts with the folder's save when another device wrote a newer one. When you played on two devices without a sync between, the folder's save wins and the other stays as a backup in the app.
 
 The desktop app's **Saves** tab moves saves between the device and the PC. Uninstalling the app deletes its saves and the backups in its folder: export the save first.
 

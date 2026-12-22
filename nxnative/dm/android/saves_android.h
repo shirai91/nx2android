@@ -21,5 +21,12 @@ int dm_saves_check_all(const char *path, dm_save_entry *s, char other[17], char 
 const char *dm_saves_picked(void);                // DM_SAVES_PICKED's path
 int dm_saves_list(dm_save_entry *out, int max);   // the .zips and save folders in saves/, newest first
 int dm_saves_request_import(const char *name);    // name is imported at the next start: 0, or -1 when the request cannot be written
+// for the sync folder (save_sync_android.c)
+int dm_saves_load(const char *name, const char *suffix, char *backup, int cap);   // name becomes the save now (at the start, before the host); the old one is kept as <Game>_<stamp><suffix>.zip
+int dm_saves_fingerprint(const char *path, uint64_t *h);                          // of the save in a .zip: the same for the same files, whenever and wherever it was packed; never 0
+int dm_saves_keep(const char *path, const char *suffix, char *name, int cap);     // the .zip path moves into saves/
+void dm_saves_sync_name(char *name, int cap);                                     // <Game>_<title ID>.zip
+enum { DM_SAVES_IMPORTED = 1, DM_SAVES_DELETED = 2 };
+int dm_saves_applied(void);                                                       // what dm_saves_start did
 int dm_saves_exist(void);                         // the game has saved
 int dm_saves_request_delete(void);                // the save is deleted at the next start, after a backup in saves/
