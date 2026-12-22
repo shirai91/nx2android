@@ -37,6 +37,8 @@ int main(void) {
     setenv("DM_ADAPTIVE_FPS", "1", 1); assert(dm_pacing_adaptive(&ex) == 1 && ex); unsetenv("DM_ADAPTIVE_FPS");
     assert(dm_pacing_pin() == 0);
     setenv("DM_FPS_PIN", "40", 1); assert(dm_pacing_pin() == 40); setenv("DM_FPS_PIN", "50", 1); assert(dm_pacing_pin() == 0); unsetenv("DM_FPS_PIN");
+    assert(dm_pacing_retry() == 10); setenv("DM_ADAPT_RETRY", "0", 1); assert(dm_pacing_retry() == 0);
+    setenv("DM_ADAPT_RETRY", "301", 1); assert(dm_pacing_retry() == 10); unsetenv("DM_ADAPT_RETRY");
     assert(dm_pacing_up_pct() == 90); setenv("DM_ADAPT_UP_PCT", "50", 1); assert(dm_pacing_up_pct() == 50);
     setenv("DM_ADAPT_UP_PCT", "100", 1); assert(dm_pacing_up_pct() == 90); unsetenv("DM_ADAPT_UP_PCT");
     assert(!dm_pacing_window_game_rate()); setenv("DM_VK_WINDOW_GAME_RATE", "1", 1); assert(dm_pacing_window_game_rate()); unsetenv("DM_VK_WINDOW_GAME_RATE");

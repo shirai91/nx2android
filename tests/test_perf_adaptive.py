@@ -39,9 +39,38 @@ static int unsetenv(const char *k) { char s[256]; snprintf(s, sizeof s, "%s=", k
 #endif
 ''' + csrc.PACING_INCLUDE + controller + r'''
 static int64_t mixed_work(int i) { return i % 64 < 48 ? 15000000 : 27000000; }
+// A GPU whose governor lowers the clock with the slack (#154): the work is 80% of the period it runs at, whatever the scene. heavy: 60 fps really does not fit
+static int64_t trap(int64_t now, double s, int heavy, int *tries) {
+    for (int64_t end = now + (int64_t)(s * 1e9); now < end; ) {
+        int was = g_step; int64_t per = STEPS[g_step], work = heavy ? 20000000 : per * 8 / 10;
+        dm_perf_present(heavy && !g_step ? 33.3 : per / 1e6);
+        adapt_frame(work, now); now += heavy && !g_step ? 33300000 : per;
+        if (g_step < was) ++*tries;
+    }
+    return now;
+}
+static int stuck(int retry) {
+    int64_t t = 1000000000ll; int tries = 0;
+    g_step = 1; g_last_change = t; g_last_up = 0; g_nwork = g_nshown = 0;
+    if (!retry) { trap(t, 600, 0, &tries); assert(g_step == 1 && tries == 0); return 0; }   // the trap itself: 32 ms of 40 fps work never fits 16.7 again
+    t = trap(t, 9, 0, &tries); assert(g_step == 1);
+    t = trap(t, 3, 0, &tries); assert(g_step == 0 && tries == 1);
+    t = trap(t, 120, 0, &tries); assert(g_step == 0 && tries == 1);   // and it stays
+    // a scene that does not fit: the tries at 60 fps get rare (10, 20, 40, ... 300 s apart)
+    tries = 0; t = trap(t, 600, 1, &tries); assert(tries >= 4 && tries <= 6);
+    tries = 0; t = trap(t, 1200, 1, &tries); assert(tries >= 3 && tries <= 4 && g_try_hold == 300000000000ll);
+    // a rate that held for a minute takes the wait back to the shortest
+    g_step = 0; g_last_change = g_last_up = t; t = trap(t, 61, 0, &tries); assert(g_step == 0);
+    t = trap(t, 6, 1, &tries); assert(g_step == 1 && g_try_hold <= 10000000000ll);
+    // frames late at the rate they have: no try
+    g_nwork = g_nshown = 0; g_last_change = t; tries = 0;
+    for (int i = 0; i < 2000; i++) { dm_perf_present(i % 8 ? 25 : 50); adapt_frame(24000000, t += 25000000); assert(g_step == 1); }
+    return 0;
+}
 int main(int argc, char **argv) {
-    (void)argv;
-    int median = argc > 1;
+    int median = argc > 1 && !strcmp(argv[1], "median");
+    setenv("DM_ADAPT_RETRY", argc > 1 && !strcmp(argv[1], "retry") ? "10" : "0", 1);
+    if (argc > 1 && !median) { unsetenv("DM_FPS_PIN"); unsetenv("DM_ADAPTIVE_FPS"); unsetenv("DM_ADAPT_UP_PCT"); game_mode_sync(); return stuck(!strcmp(argv[1], "retry")); }
     unsetenv("DM_FPS_PIN"); unsetenv("DM_ADAPTIVE_FPS");
     if (median) setenv("DM_ADAPT_UP_PCT", "50", 1); else unsetenv("DM_ADAPT_UP_PCT");
     game_mode_sync();   // presenting-frame policy initialization
@@ -96,7 +125,7 @@ int main(int argc, char **argv) {
             c.write_text(harness, encoding='utf-8'); csrc.pacing_files(tmp)   # perf_android.c asks dm_pacing.c
             result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + tmp, str(c), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for args in ([], ['median']):
+            for args in ([], ['median'], ['retry'], ['no-retry']):
                 with self.subTest(policy=args or 'default'):
                     result = subprocess.run([str(exe), *args], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
