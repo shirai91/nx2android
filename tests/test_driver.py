@@ -144,6 +144,28 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(host.stale_sources(record + '\n' + '0' * 64 + '  ../../../../build/fpslock/patches.py', bdsp, modules=[fps, sdk_mod]), [])
 
 
+class DriverLibrary(unittest.TestCase):   # --vulkan-driver takes a .so or a driver's folder (meta.json's libraryName, else its one .so)
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='nx2a_test_drvlib_')); self.addCleanup(shutil.rmtree, self.t, True)
+
+    def test_file_and_folder(self):
+        d = self.t / 'turnip-gen8'; d.mkdir(); (d / 'libvulkan_freedreno.so').write_bytes(b'x'); (d / 'other.so').write_bytes(b'y')
+        (d / 'meta.json').write_text(json.dumps({'name': 'Turnip Gen8 V39-patched', 'driverVersion': 'Vulkan 1.4.367', 'author': 'StevenMXZ', 'libraryName': 'libvulkan_freedreno.so'}), encoding='utf-8')
+        lib, about = driver.library(d)
+        self.assertEqual(lib, (d / 'libvulkan_freedreno.so').resolve())
+        self.assertIn('Turnip Gen8 V39-patched, Vulkan 1.4.367 by StevenMXZ', about)
+        self.assertEqual(driver.library(d / 'other.so')[0], (d / 'other.so').resolve())
+        one = self.t / 'one'; one.mkdir(); (one / 'vulkan.purple.so').write_bytes(b'z')   # no meta.json: the folder's one library
+        self.assertEqual(driver.library(one)[0].name, 'vulkan.purple.so')
+
+    def test_refusals(self):
+        two = self.t / 'two'; two.mkdir(); (two / 'a.so').write_bytes(b'a'); (two / 'b.so').write_bytes(b'b')
+        bad = self.t / 'bad'; bad.mkdir(); (bad / 'meta.json').write_text('{"libraryName": "missing.so"}', encoding='utf-8')
+        txt = self.t / 'x.txt'; txt.write_text('x')
+        for p in (two, bad, txt, self.t / 'none'):
+            with self.assertRaises(BuildError): driver.library(p)
+
+
 class HostDevice(Adb):   # porter host's made-up device: a port's data pack (nx2a-data.json, mods/) and its installed APK
     def __init__(self, apk, files, debuggable=False):
         super().__init__('adb'); self.serial = 'dev'; self.apk, self.files, self.debuggable, self.ops, self.installed_apk = apk, files, debuggable, [], None

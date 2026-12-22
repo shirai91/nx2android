@@ -7,6 +7,7 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from porter.driver import library as driver_lib
 from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
@@ -314,9 +315,8 @@ class Port:
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
-        if o.vulkan_driver:
-            o.vulkan_driver = Path(o.vulkan_driver).expanduser().resolve()
-            if not o.vulkan_driver.is_file() or o.vulkan_driver.suffix != '.so': raise BuildError(f'--vulkan-driver: not a .so library: {o.vulkan_driver}')
+        if o.vulkan_driver:   # a .so, or a driver's folder with its meta.json (porter/driver.py library)
+            o.vulkan_driver, about = driver_lib(o.vulkan_driver); say(f'Vulkan driver: {about}')
         if o.pipelines:   # the prewarm reads it beside the device's own record (gfx_vk_exec_pipelines.inc prewarm_start): checked here, so a wrong file fails the port, not the boot
             o.pipelines = Path(o.pipelines).expanduser().resolve()
             head = o.pipelines.read_bytes()[:8] if o.pipelines.is_file() else b''

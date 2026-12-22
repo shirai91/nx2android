@@ -13,6 +13,29 @@ from porter.upstream import BuildError, say
 ROW = 'DM_VK_DRIVER'
 
 
+def library(path):
+    """The driver library a --vulkan-driver path names → (the .so, a line about it for the log). path: the .so itself, or a driver's folder as driver packages ship
+    (Turnip builds for AdrenoTools and emulators): its meta.json's libraryName (with name, driverVersion, author for the log), else the folder's one .so"""
+    p = Path(path).expanduser().resolve()
+    if p.is_file():
+        if p.suffix != '.so': raise BuildError(f'--vulkan-driver: not a .so library: {p}')
+        return p, p.name
+    if not p.is_dir(): raise BuildError(f'--vulkan-driver: no such library or folder: {p}')
+    try: meta = json.loads((p / 'meta.json').read_text(encoding='utf-8'))
+    except FileNotFoundError: meta = {}
+    except (OSError, ValueError) as e: raise BuildError(f'--vulkan-driver: {p / "meta.json"} is not readable JSON ({e})')
+    if not isinstance(meta, dict): meta = {}
+    if meta.get('libraryName'):
+        lib = p / str(meta['libraryName'])
+        if not lib.is_file(): raise BuildError(f'--vulkan-driver: {p / "meta.json"} names {meta["libraryName"]}, which the folder does not have')
+    else:
+        libs = sorted(p.glob('*.so'))
+        if len(libs) != 1: raise BuildError(f'--vulkan-driver: {p} has {len(libs)} .so libraries and no meta.json libraryName to pick one')
+        lib = libs[0]
+    about = ', '.join(str(meta[k]) for k in ('name', 'driverVersion') if meta.get(k)) + (f' by {meta["author"]}' if meta.get('author') else '')
+    return lib, f'{lib.name} from {p.name}' + (f' ({about})' if about else '')
+
+
 def env_with_driver(text, lib):
     """env.txt with its DM_VK_DRIVER row naming lib, in place of the old row (appended when there was none), or dropped when lib is '' (the device's driver)"""
     lines = text.splitlines(); out, done = [], False
@@ -32,8 +55,8 @@ def installed_apk(adb, package):   # the installed APK's path on the device (por
 
 
 def swap(adb, package, driver=None):
-    """package's APK again with driver (a .so path), or with the device's own driver when None; env.txt names it. → {'package', 'driver', 'dropped'}"""
-    if driver and not Path(driver).is_file(): raise BuildError(f'{driver}: no such driver library')
+    """package's APK again with driver (a .so, or a driver's folder: library), or with the device's own driver when None; env.txt names it. → {'package', 'driver', 'dropped'}"""
+    if driver: driver, about = library(driver); say(f'driver: {about}')
     with tempfile.TemporaryDirectory(prefix='nx2a_driver_') as t:
         src, out = Path(t) / 'installed.apk', Path(t) / 'driver.apk'
         say(f'{package}: pulling the installed APK')

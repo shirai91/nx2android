@@ -45,7 +45,7 @@ def _parser():
                     help='multithread replay: the game\'s Vulkan commands are recorded on a thread of their own (DM_VK_MT_REPLAY=1 in env.txt), for a game whose replay '
                          'thread holds its frame rate back; it needs a port again (or env.txt edited) to turn off')
     po.add_argument('--vulkan-driver', default=None, metavar='FILE',
-                    help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno) to pack in the APK and use instead of the device\'s own driver '
+                    help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno), or a driver\'s folder (its meta.json names the library), to pack in the APK and use instead of the device\'s own driver '
                          '(DM_VK_DRIVER in env.txt); the app falls back to the device\'s driver when the library does not load. A library not named lib*.so '
                          '(vulkan.purple.so) is packed as lib<name>, the only names Android extracts. A profile with vulkan_driver turnip gets Turnip without it (porter config turnip); '
                          '"system" keeps the device\'s driver')
@@ -94,7 +94,7 @@ def _parser():
         if x is not sa: x.add_argument('--package', default='', help='the app (default: the only ported game installed)')
     dr = sub.add_parser('driver', help='another Vulkan driver for a port on the device, without the game files: its APK is rebuilt with the library and signed again (the saves stay)')
     drg = dr.add_mutually_exclusive_group(required=True)
-    drg.add_argument('library', nargs='?', help='the driver library (.so, such as Mesa\'s Turnip); the app must have been ported with --vulkan-driver once')
+    drg.add_argument('library', nargs='?', help='the driver library (.so, such as Mesa\'s Turnip) or its folder (meta.json); the app must have been ported with --vulkan-driver once')
     drg.add_argument('--system', action='store_true', help='no driver library: the device\'s own driver')
     dr.add_argument('--package', default='', help='the app (default: the only ported game installed)')
     dr.add_argument('--device', default='', help='adb serial (default: the configured device, else the only one)'); dr.add_argument('--json', action='store_true')
