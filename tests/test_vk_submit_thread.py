@@ -24,6 +24,9 @@ HARNESS = r'''
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#define pthread_setname_np(thread, name) pthread_setname_np(name)   // macOS names only the calling thread
+#endif
 #define MAIN_CBS 8
 #define VKLOG(...) ((void)0)
 #define die(...) do { fprintf(stderr, __VA_ARGS__); abort(); } while (0)
