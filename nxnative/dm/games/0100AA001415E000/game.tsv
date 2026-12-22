@@ -1,0 +1,43 @@
+# FINAL FANTASY VI (Pixel Remaster), update 1.2.1 (v393216, over the base game).
+# Unity 2020.3.37f1 IL2CPP, SDK 14.3.0, NVN 55.15; subsdk0 is NintendoSDK_movie. No game-specific patches.
+
+# ---- Identity ----
+title_id	0100AA001415E000
+program_id	0100AA001415E000
+
+# ---- App ----
+name	FINAL FANTASY VI
+ipa	FinalFantasyVI.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v393216	1.2.1	main=e77331aa7883b5886f853491d38d61ef	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v393216
+shader_versions	v393216
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/ff6_bgm_60_assets_all.bundle
+zip_store	.bundle:.dat:.json:.png:.metallib
+
+# ---- Memory ----
+# NPDM: 16 MB of system resource (virtual address memory). With the 3.21 GB pool the SDK's StandardAllocator reserves 3.14 GB of address regions, which reached
+# alias +4.25 GB of nxnative's 4.38 GB alias region: an 8 GB region here (address space only, no memory).
+mem_reserve	0x298000000
+mem_alias	0x200000000
+# a 2 GB stack region, as Horizon gives a 39-bit process (as 0100BD9004AB6000): loading a save adds threads with 8 and 16 MB stacks to the 39 there (98 MB in all), and nn::os::CreateThread
+# places each at a random address in the region (AddressSpaceAllocator::AllocateSpace, sdk+0x12d4b8, 512 tries); with 256 MB it found no gap in some runs and the SDK aborted
+# (MapAliasStack, sdk+0x12f914, from Unity's thread start at main+0x90ef4). The reserve grows by the same 1.75 GB
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Frame rate ----
+# The game presents at interval 1 (60 fps on the Switch) and steps by the time that really passed, so a ceiling can hold it at 30 (android.tsv offers both).
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	FINAL FANTASY VI shaders
