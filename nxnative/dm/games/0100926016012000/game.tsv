@@ -1,0 +1,41 @@
+# PowerWash Simulator (Unity 2020.3.48f1, IL2CPP, FMOD), SDK 16.2.0, update v1245184 = 1.11.0. Values from the survey.
+
+# ---- Identity ----
+title_id	0100926016012000
+program_id	0100926016012000
+
+# ---- App ----
+name	PowerWash Simulator
+ipa	PowerWashSimulator.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v1245184	1.11.0	main=561b0f485e699e4ea5ef08a9fff5aa2f	subsdk0=ff0149d0b5e882b87c2f06a981302b13	sdk=3053b22935e32ddf15ef81997603e5c2
+package	v1245184
+shader_versions	v1245184
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/c9dc518261f7fb189e7304aca3426704.bundle
+zip_store	.bundle:.dat:.json:.png:.unity3d:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+# a 2 GB stack region, as Horizon has, for Unity's bursts of threads with 8 and 16 MB stacks
+# 8 GB of alias region (address space only, no memory): the SDK's allocator reserves 3.14 GB in one piece, and the 4.38 GB region was full 0.6 s after the start
+mem_reserve	0x298000000
+mem_alias	0x200000000
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Frame rate ----
+# the game asks for present interval 2 (30 fps); shown at the display's rate with a 30 fps ceiling, the pause menu's choice of 60 works (android.tsv DM_FPS_CHOICE)
+fps_ceiling	30
+present_interval	display
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	PowerWash Simulator shaders

@@ -1,0 +1,8 @@
+# Engine frame limits kept in game memory that the host raises to the frame-rate target (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the
+# profile header as DM_GAME_FPS_LOCKS). Each row runs only on its main build. ptr_off: a pointer at main + ptr_off to the object holding the field (0: the field is at
+# main + field); kind: FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32; copies: consecutive copies of the value; ptr2: a second pointer at that object + ptr2 (0 = none).
+#	build	what	ptr_off	field	kind	copies	ptr2	inst
+# PowerWash Simulator 1.11.0: the game's own FrameRateLimiter, a singleton: main+0x606a350 holds the class of its SingletonMonoBehaviour, whose +0xb8 points to the static fields, the instance
+# first (inst 1), and the limit is an int32 at the instance's +0x28. The game sets 30. The address is from masagrator's FPSLocker config for this build (FPSLocker-Warehouse,
+# patches/0100926016012000/561B0F485E699E4E.yaml). With 60 there the menu ran at 59-60 fps on the AYN Thor (2026-12-22)
+561b0f485e699e4ea5ef08a9fff5aa2f	FrameRateLimiter	0x606a350	0x28	FPS_I32	1	0xb8	1

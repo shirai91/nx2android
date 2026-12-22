@@ -1,0 +1,11 @@
+# PowerWash Simulator on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Unity 2020.3.48f1 IL2CPP with FMOD on SDK 16.2.0, NVN; subsdk0 is NintendoSDK_movie. 113,616 shaders, all translated.
+# 2026-12-22, AYN Thor, German, Turnip Gen8 V39: played: the logos, the licence agreement, the menus, the first career job (the van) to 20 %, its save and the save's return after a restart. 30 fps held, GPU 4 ms a frame.
+# Sound recorded with DM_AUDIO_DUMP: 0 % repeated blocks. At 60 fps (pause menu) only the start and the menus were checked: 58-60 fps. Not played: later jobs, the DLC's content, online play.
+status	playable
+tested	1.11.0 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.powerwashsimulator
+orientation	landscape
+pacing	fixed30
+env	DM_FPS_CHOICE=1
+readme_image	docs/images/powerwash-simulator.jpg
+readme_tag	v0.5.1
