@@ -60,7 +60,12 @@ int main(void) {
     assert(red_logs == 0);
     assert(clear_tex_calls == 0);
 
-    /* 2. Synchronous mode (async = 0): finalized slot is free immediately and cleared on reuse */
+    /* 2. Synchronous mode (async = 0): same-address same-(mem,off) revive preserves registrations; new owner clears */
+    entry_nvnTexturePoolFinalize(&t0);
+    assert(nvn_dpool_base(&t0, 1) == 0);
+    assert(entry_nvnTexturePoolInitialize(&t0, &memA, 0, 272));
+    assert(nvn_dpool_base(&t0, 1) == 0);
+    assert(clear_tex_calls == 0);
     entry_nvnTexturePoolFinalize(&t0);
     assert(nvn_dpool_base(&t0, 1) == 0);
     NVNtexturePool t_sync = {0};
@@ -131,14 +136,37 @@ int main(void) {
     assert(nvn_dpool_base(&t_reclaim, 1) == 768);
     assert(clear_tex_base == 768 && clear_tex_n == 256);
 
-    /* 4c. Same-address reuse after replay finished (done >= dead_job): revives in place and clears stale range */
+    /* 4c. Same-address reuse after replay finished (done >= dead_job): same (mem,off) keeps registrations */
     mock_queued = 160;
-    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 160, base = 768, n = 256 */
+    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 160, base = 768, n = 256, memB, off 0 */
     mock_done = 160;
     int clears_before_4c = clear_tex_calls;
     assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memB, 0, 128));
     assert(nvn_dpool_base(&t_reclaim, 1) == 768);
+    assert(clear_tex_calls == clears_before_4c);
+
+    /* 4d. Same-address reuse after replay finished with changed offset: keeps base and clears range */
+    mock_queued = 170;
+    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 170, memB, off 0 */
+    mock_done = 170;
+    assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memB, 4096, 128));
+    assert(nvn_dpool_base(&t_reclaim, 1) == 768);
     assert(clear_tex_calls == clears_before_4c + 1 && clear_tex_base == 768 && clear_tex_n == 256);
+
+    /* 4e. Same-address reuse after replay finished with changed memory pool: keeps base and clears range */
+    mock_queued = 180;
+    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 180, memB, off 4096 */
+    mock_done = 180;
+    assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memA, 4096, 128));
+    assert(nvn_dpool_base(&t_reclaim, 1) == 768);
+    assert(clear_tex_calls == clears_before_4c + 2 && clear_tex_base == 768 && clear_tex_n == 256);
+
+    /* 4f. Same-address reuse with changed memory pool while dead_job is still in flight: keeps base and does NOT clear */
+    mock_queued = 190;
+    entry_nvnTexturePoolFinalize(&t_reclaim); /* dead_job = 190, memA, off 4096 */
+    assert(entry_nvnTexturePoolInitialize(&t_reclaim, &memB, 0, 128));
+    assert(nvn_dpool_base(&t_reclaim, 1) == 768);
+    assert(clear_tex_calls == clears_before_4c + 2);
 
     /* 5. Memory-pool teardown drops both texture and sampler pools backed by memA, gated by done >= dead_job */
     NVNtexturePool t_memA = {0};

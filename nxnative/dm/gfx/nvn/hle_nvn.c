@@ -254,26 +254,26 @@ enum { NDPOOL = 1024 };
 // without asynchronous replay that is 0, so the slot is free at once). If the same pool address is re-initialized in time with a fitting size, it revives in place at the same base
 // so queued async submissions still see its earlier registrations; otherwise a dead slot whose dead_job <= nvn_jobs_done() is reused (smallest-fit) and its old host range cleared.
 // No live pool is evicted.
-static struct dpool_base { const void *pool; const void *mem; int base; int n; uint8_t dead; uint64_t dead_job; } g_tpb[NDPOOL], g_spb[NDPOOL];
+static struct dpool_base { const void *pool; const void *mem; ptrdiff_t off; int base; int n; uint8_t dead; uint64_t dead_job; } g_tpb[NDPOOL], g_spb[NDPOOL];
 static int g_ntpb, g_nspb, g_tnext, g_snext;
 static pthread_mutex_t g_dpool_mu = PTHREAD_MUTEX_INITIALIZER;
-static int dpool_put(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, int need, uint64_t done, const char *kind, int *clear_base, int *clear_n) {
+static int dpool_put(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, ptrdiff_t off, int n, int need, uint64_t done, const char *kind, int *clear_base, int *clear_n) {
     int best = -1;
     for (int i = 0; i < *nt; i++)
         if (t[i].dead && t[i].n >= need && done >= t[i].dead_job && (best < 0 || t[i].n < t[best].n)) best = i;
     if (best >= 0) {
-        t[best].pool = pool; t[best].mem = mem; t[best].dead = 0; t[best].dead_job = 0;
+        t[best].pool = pool; t[best].mem = mem; t[best].off = off; t[best].dead = 0; t[best].dead_job = 0;
         *clear_base = t[best].base; *clear_n = t[best].n; return t[best].base;
     }
     if (*nt < NDPOOL) {
-        t[*nt] = (struct dpool_base){pool, mem, *next, need, 0, 0};
+        t[*nt] = (struct dpool_base){pool, mem, off, *next, need, 0, 0};
         if (*nt) LOG("[nvn] pool #%d (%s, %d entries): numbered from %d in the host table, separate from the earlier pools", *nt + 1, kind, n, *next);
         int b = *next; *next += need; (*nt)++; return b;
     }
     LOG("[RED] %s pools exceed %d: later ones share the first pool's numbering", kind, NDPOOL);
     return 0;
 }
-static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, int n, const char *kind, int tex, int *cap_out) {   // → the pool's base (assigned at its first Initialize)
+static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool, const void *mem, ptrdiff_t off, int n, const char *kind, int tex, int *cap_out) {   // → the pool's base (assigned at its first Initialize)
     int need = n > 0 ? ((n + 255) & ~255) : 256;
     int clear_base = -1, clear_n = 0, b = 0;
     pthread_mutex_lock(&g_dpool_mu);
@@ -281,18 +281,22 @@ static int dpool_add(struct dpool_base *t, int *nt, int *next, const void *pool,
     for (int i = 0; i < *nt; i++) {
         if (t[i].pool != pool) continue;
         if (t[i].n >= need) {
-            if (t[i].dead && done >= t[i].dead_job) { clear_base = t[i].base; clear_n = t[i].n; }
-            t[i].mem = mem; t[i].dead = 0; t[i].dead_job = 0; b = t[i].base;
+            // Descriptors live in the backing (mem, off) memory; same-address re-init keeps registrations (matching NVN and main)
+            // unless dead_job has finished and the pool now points at another memory pool or offset.
+            if (t[i].dead && done >= t[i].dead_job && (t[i].mem != mem || t[i].off != off)) { clear_base = t[i].base; clear_n = t[i].n; }
+            t[i].mem = mem; t[i].off = off; t[i].dead = 0; t[i].dead_job = 0; b = t[i].base;
             if (cap_out) *cap_out = *next;
             pthread_mutex_unlock(&g_dpool_mu);
             if (clear_base >= 0) { if (tex) mtl_clear_tex_range(clear_base, clear_n); else mtl_clear_samp_range(clear_base, clear_n); }
             return b;
         }
+        // Detaching t[i].pool means a job queued before finalize resolves this address to the new base (rare; main has the same limit),
+        // while the old slot's host range still waits for done >= dead_job before another pool can reuse it.
         t[i].pool = NULL;
         if (!t[i].dead) { t[i].dead = 1; t[i].dead_job = nvn_jobs_queued(); }
         break;
     }
-    b = dpool_put(t, nt, next, pool, mem, n, need, done, kind, &clear_base, &clear_n);
+    b = dpool_put(t, nt, next, pool, mem, off, n, need, done, kind, &clear_base, &clear_n);
     if (cap_out) *cap_out = *next;
     pthread_mutex_unlock(&g_dpool_mu);
     if (clear_base >= 0) { if (tex) mtl_clear_tex_range(clear_base, clear_n); else mtl_clear_samp_range(clear_base, clear_n); }
@@ -321,7 +325,7 @@ int nvn_dpool_base(const void *pool, int tex) { return tex ? dpool_base(g_tpb, &
 // Dark Souls Remastered binds one of 12 sampler pools in more than 64 command buffers, and every later one read its samplers through the first pool's numbering
 NVN(nvnTexturePoolInitialize, NVNboolean, NVNtexturePool *tp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
     *(dpool_t *)tp = (dpool_t){(const pool_t *)p, off, n}; OLOG("TexturePool n=%d", n);
-    int cap = 0; dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, p, n, "texture", 1, &cap); mtl_set_tex_pool_n(cap);
+    int cap = 0; dpool_add(g_tpb, &g_ntpb, &g_tnext, tp, p, off, n, "texture", 1, &cap); mtl_set_tex_pool_n(cap);
     return 1;
 }
 NVN(nvnTexturePoolFinalize, void, NVNtexturePool *tp) { dpool_del(g_tpb, &g_ntpb, tp); }
@@ -334,7 +338,7 @@ NVN(nvnTexturePoolRegisterImage, void, const NVNtexturePool *tp, int id, const N
     mtl_reg_tex(dpool_base(g_tpb, &g_ntpb, tp) + id, (const tex_t *)t, (const view_t *)v);
 }
 NVN(nvnSamplerPoolInitialize, NVNboolean, NVNsamplerPool *sp, const NVNmemoryPool *p, ptrdiff_t off, int n) {
-    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, p, n, "sampler", 0, NULL); return 1;
+    *(dpool_t *)sp = (dpool_t){(const pool_t *)p, off, n}; OLOG("SamplerPool n=%d", n); dpool_add(g_spb, &g_nspb, &g_snext, sp, p, off, n, "sampler", 0, NULL); return 1;
 }
 NVN(nvnSamplerPoolFinalize, void, NVNsamplerPool *sp) { dpool_del(g_spb, &g_nspb, sp); }
 NVN(nvnSamplerPoolRegisterSampler, void, const NVNsamplerPool *sp, int id, const NVNsampler *s) { mtl_reg_samp(dpool_base(g_spb, &g_nspb, sp) + id, &((const samp_t *)s)->p); }
