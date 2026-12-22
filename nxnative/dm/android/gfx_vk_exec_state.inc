@@ -36,6 +36,31 @@ static void state_reset(void) {
     S.smask[0] = S.smask[1] = S.swmask[0] = S.swmask[1] = 0xff;
     for (int i = 0; i < 8; i++) { S.blend[i].target = i; S.blend[i].src_rgb = S.blend[i].src_a = 2; S.blend[i].dst_rgb = S.blend[i].dst_a = 1; S.blend[i].eq_rgb = S.blend[i].eq_a = 1; }
 }
+// GPU bindings belong to a queue and last across its submissions. FFX/X-2 destroys its launcher's queue before the game it starts creates one: with one state for all queues the game inherited the
+// launcher's programs, buffers and textures, whose memory it had already freed. Two queues that submit in turn (Fire Emblem: Three Houses) keep their own too
+typedef struct queue_state { uint64_t serial; typeof(S) s; struct queue_state *next; } queue_state;
+static queue_state *g_queue_states, *g_active_queue;
+static int g_state_inited;
+void mtl_queue_activate(uint64_t serial) {   // caller holds the submission lock; no pass is open between submissions
+    if (g_active_queue && g_active_queue->serial == serial) return;
+    if (g_active_queue) g_active_queue->s = S;
+    queue_state *q = g_queue_states;
+    while (q && q->serial != serial) q = q->next;
+    if (q) S = q->s;
+    else {
+        q = calloc(1, sizeof *q); if (!q) die("queue state allocation failed");
+        q->serial = serial; q->next = g_queue_states; g_queue_states = q; state_reset();
+    }
+    g_active_queue = q; g_state_inited = 1;
+}
+void mtl_queue_forget(uint64_t serial) {   // caller holds the submission lock
+    queue_state **p = &g_queue_states;
+    while (*p && (*p)->serial != serial) p = &(*p)->next;
+    if (!*p) return;
+    queue_state *q = *p; *p = q->next;
+    if (g_active_queue == q) { g_active_queue = NULL; state_reset(); }
+    free(q);
+}
 static void prewarm_start(void); static void compute_warm_start(void); static void build_dump(void); static void cskip_load(void);
 static uint64_t g_set_epoch = 1;   // the submission the descriptor set cache belongs to (stage_set)
 static int32_t g_pass_bb[4];   // bounding box of the scissors the open pass's draws used (x0 y0 x1 y1)
