@@ -1,0 +1,18 @@
+# Persona 5 Royal on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Atlus's engine, update 1.0.2 (v65536). The shader tables come from the game's GSC shader archives (shader_split.py reads Atlus GSC).
+# Before the fix, frames from earlier scenes stayed on screen and overlapped the new ones from the first moments after launch, and the battle was black under its
+# menus. The game clears textures with a partial channel mask (ClearTexture); DM_VK_TEX_CLEAR_MASK=1 honours that mask with a masked draw, as NVN does.
+# On the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip from Mesa 26.0.0-devel, 2026-12-05/06), played by hand from the beginning to Ryuji's awakening
+# (Captain Kidd), battles included: no glitches seen. About 117 minutes in one session at a steady 30 fps (33.3 ms frames), no missing shader and no yellow line.
+# Red lines in that session: SetRenderEnableConditional (the host draws anyway) at 21.7 s; two audio stalls of about 201 ms (744.8 s, 6778.4 s), both recovered;
+# from 6886 s to 6949 s two copies across two chunks of a memory pool (DM_VK_ZC_CHUNK_MB) and three buffer-to-texture copies past a memory pool (768x1536,
+# 1536x768 and 1024x1024 textures, mip 1), with nothing wrong seen on screen. One freeze of 1.28 s at 1316 s, likely Vulkan pipelines being built (they are kept
+# in vk_pipelines.bin for the next launch). 60 fps is not tested.
+status	playable
+tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.persona5royal
+orientation	landscape
+readme_image	docs/images/persona-5-royal.jpg
+readme_tag	v0.4.0
+# a battle clears only the alpha of its scene target (mask 0x8): cleared whole, the 3D battle was black under the menus
+env	DM_VK_TEX_CLEAR_MASK=1
