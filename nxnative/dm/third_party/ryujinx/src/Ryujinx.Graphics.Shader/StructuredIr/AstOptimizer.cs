@@ -81,7 +81,8 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             return source is AstOperation operation && (operation.Inst & Instruction.Mask) switch
             {
                 Instruction.Ballot or Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny or
-                Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or Instruction.ShuffleXor => true,
+                Instruction.Shuffle or Instruction.ShuffleDown or Instruction.ShuffleUp or Instruction.ShuffleXor or
+                Instruction.QuadBroadcast => true,
                 _ => false,
             };
         }

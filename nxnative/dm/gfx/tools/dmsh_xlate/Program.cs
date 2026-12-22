@@ -144,6 +144,8 @@ static class SwshXlate
         // Job "render_scale" = false (the Android chain, whose support buffer holds 1.0 in every render scale: gfx_vk_shader.c): no TexelFetchScale / TextureSizeUnscale helpers.
         // Their branch at each texel fetch made the Adreno 830 compiler fail on Fire Emblem: Three Houses' particle compute shaders (TexturePass.cs)
         public bool QueryHostSupportsRenderScale() => !(_job["render_scale"] is JsonNode n && !(bool)n);
+        // Job "quad_broadcast" = true (the Android chain): a fragment shader's shuffle inside its pixel quad is a quad broadcast, which runs helper invocations (ShufflePass.cs)
+        public bool QueryHostSupportsQuadBroadcast() => _job["quad_broadcast"] is JsonNode n && (bool)n;
         JsonObject Xfb(int b) => _job["xfb"] is JsonArray a && b < a.Count ? a[b] as JsonObject : null;
         public bool QueryTransformFeedbackEnabled() => _job["xfb"] != null;
         public ReadOnlySpan<byte> QueryTransformFeedbackVaryingLocations(int bufferIndex)
