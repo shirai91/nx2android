@@ -7,7 +7,7 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `01005CA01580E000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.1` |
 | Tested build and device | v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.persona5royal` |
 

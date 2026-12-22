@@ -13,6 +13,6 @@ tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.persona5royal
 orientation	landscape
 readme_image	docs/images/persona-5-royal.jpg
-readme_tag	v0.4.0
+readme_tag	v0.5.1
 # a battle clears only the alpha of its scene target (mask 0x8): cleared whole, the 3D battle was black under the menus
 env	DM_VK_TEX_CLEAR_MASK=1
