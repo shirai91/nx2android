@@ -19,8 +19,9 @@ void dm_guest_sleep_ns(int64_t ns);   // hle_thread.c
 static int ldn_trace(void) { static int t = -1; if (t < 0) { const char *e = getenv("DM_LAN_TRACE"); t = e && *e == '1'; } return t; }
 #define LT(...) do { if (ldn_trace()) LOG("[lan] " __VA_ARGS__); } while (0)
 
-// Local play over the LAN is there for every game unless DM_LAN=0; the pause menu's Local Play toggle turns it on (it starts held; front_android.c turns it on at start when settings.txt has lan=1 from an earlier run)
-int dm_lan_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_LAN"); on = !(e && *e == '0'); LOG("[lan] local play over the LAN is %s", on ? "available (Local Play in the pause menu)" : "off (DM_LAN=0)"); } return on; }
+// Local play over the LAN only for a game whose profile sets DM_LAN=1 (as main): without it no Multiplayer tab and no nifm / ldn change. The pause menu's Local Play
+// toggle opens it (it starts held; front_android.c turns it on at start unless settings.txt has lan=0 from an earlier run)
+int dm_lan_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_LAN"); on = e && *e == '1'; if (on) LOG("[lan] local play over the LAN is on (DM_LAN=1; Local Play in the pause menu)"); } return on; }
 // The pause menu's Multiplayer tab holds local play while Local Play is off (front_android.c): no new scan, network or connection, and turning it off ends the one in
 // progress (lan_end, below): a station leaves its room, a host closes its room, and port 11452 is closed until Local Play is on again
 static _Atomic int g_lan_held = 1;

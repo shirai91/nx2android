@@ -73,7 +73,7 @@ DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (k
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
-DM_LAN	bool	1	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): on for every game (the pause menu's Multiplayer tab, Local Play off until the player turns it on); 0 = off, no Multiplayer tab
+DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): 1 = on, for a game whose profile sets it (the pause menu's Multiplayer tab; Local Play starts on unless the player turned it off: settings.txt lan=0); 0 = off, as a game without local play
 DM_LANG	str	en-US	porter	?	hle_oe.c main.m front_android.c	the system language the game sees (en-US, ja, fr, ...); system follows the Android locale at app launch
 DM_LANG_SUPPORTED	str		porter	start	front_android.c	space-separated language codes from the title's control data for DM_LANG=system
 DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with local play on (`DM_LAN`, the pause menu's Local Play): every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines; without it, one `[lan]` line of socket counts every 5 s, only while a room is hosted or joined

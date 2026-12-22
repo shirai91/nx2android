@@ -49,7 +49,7 @@ GAME_MODE_CONFIG = ('game-mode-config', [(True, 'supportsPerformanceGameMode', T
 MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.version_code), (True, 'versionName', ARGS.version_name)], [
     ('uses-sdk', [(True, 'minSdkVersion', MIN_SDK), (True, 'targetSdkVersion', TARGET_SDK)], []),
     ('uses-permission', [(True, 'name', 'android.permission.VIBRATE')], []),   # rumble and the touch gamepad's taps (a normal permission: granted at install)
-    # Local play over the LAN (every game unless env.txt's DM_LAN=0, hle_ldn.c / hle_socket.c): sockets, the Wi-Fi address, and a multicast lock without which the Wi-Fi driver drops the broadcasts
+    # Local play over the LAN (a game whose env.txt has DM_LAN=1, hle_ldn.c / hle_socket.c): sockets, the Wi-Fi address, and a multicast lock without which the Wi-Fi driver drops the broadcasts
     # other players scan with. All normal permissions (granted at install); no socket opens until the player turns Local Play on in the pause menu
     ('uses-permission', [(True, 'name', 'android.permission.INTERNET')], []),
     ('uses-permission', [(True, 'name', 'android.permission.ACCESS_NETWORK_STATE')], []),

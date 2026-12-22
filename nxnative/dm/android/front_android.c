@@ -63,7 +63,7 @@ static jmethodID g_audio_menu_method;
 static jmethodID g_external_size_menu_method;
 int dm_menu_audio_available(void) { return g_audio_menu_method != NULL; }
 int dm_menu_external_size_available(void) { return g_external_size_menu_method != NULL; }
-// ---- the pause menu's Multiplayer tab (overlay_layout.h OVM_LAN_*): local play over the LAN as hle_ldn.c runs it, for every game unless DM_LAN=0.
+// ---- the pause menu's Multiplayer tab (overlay_layout.h OVM_LAN_*): local play over the LAN as hle_ldn.c runs it, for a game whose profile sets DM_LAN=1.
 // lan_refresh copies hle_ldn.c's view while the tab is open; the panel reads the copy, so a draw takes no lock of the game's ----
 int dm_lan_on(void); void dm_lan_hold(int held); int dm_lan_held(void);   // hle_ldn.c
 int dm_lan_view(int *state, int *count, int *max, uint32_t *ip, char names[8][33], uint32_t ips[8]);
@@ -144,7 +144,7 @@ static _Atomic int g_set_touch;   // touch passthrough: every touch is the game'
 static _Atomic int g_set_opacity = 60;   // the gamepad's opacity, percent (OV_OPACITY_MIN..MAX: the menu's Opacity slider)
 static _Atomic int g_set_sr;   // Super resolution: the game's picture upscaled into a larger window by the present pass (gfx_vk_present.c sr_ready)
 static _Atomic int g_set_sharp;   // its Sharpness, percent by 25 (the menu's slider, settings.txt sharpness=)
-static _Atomic int g_set_lan;   // the Multiplayer tab's Local Play (settings.txt lan=): off until the player turns it on, then on again in the next run until turned off
+static _Atomic int g_set_lan = 1;   // the Multiplayer tab's Local Play (settings.txt lan=): on at start in a DM_LAN=1 game, as on main, until the player turns it off; then off in the next run too, until turned on again
 static _Atomic int g_set_grid;   // the layout editor's Snap to grid
 static _Atomic int g_set_zone;   // the sticks' touch area: 0 their circles, 1 half the screen each (overlay_layout.h dm_overlay_stick_zone)
 static _Atomic int g_set_display;   // Display: how the picture takes the window, OV_FIT (the default), OV_FILL or OV_STRETCH (overlay_layout.h ov_fit, gfx_vk_present.c)
@@ -1907,7 +1907,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));
     if (g_lan_name[0]) dm_lan_set_name(g_lan_name);   // the User Name the player typed in an earlier run: the name other players see
     dm_lan_android_power_save(atomic_load(&g_set_lan_ps));   // (before the Wi-Fi lock is first taken)
-    if (atomic_load(&g_set_lan) && dm_lan_on()) { dm_lan_android_start(act); dm_lan_hold(0); }   // Local Play left on in an earlier run: on from the start (the Wi-Fi lock, and no hold)
+    if (atomic_load(&g_set_lan) && dm_lan_on()) { dm_lan_android_start(act); dm_lan_hold(0); }   // a DM_LAN=1 game: Local Play on from the start, as on main, unless the player turned it off in an earlier run (lan=0) (the Wi-Fi lock, and no hold)
     g_vm = act->vm;
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }
     { pthread_t w; if (!pthread_create(&w, NULL, temp_watch, act->vm)) pthread_detach(w); }

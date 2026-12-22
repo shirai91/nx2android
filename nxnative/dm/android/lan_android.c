@@ -78,7 +78,7 @@ out:
     return NULL;
 }
 void dm_lan_android_start(ANativeActivity *act) {
-    static _Atomic int started; int dm_lan_on(void);   // hle_ldn.c: DM_LAN=0 turns local play off
+    static _Atomic int started; int dm_lan_on(void);   // hle_ldn.c: local play only with DM_LAN=1
     if (!act || !dm_lan_on() || atomic_exchange(&started, 1)) return;
     g_vm = act->vm; g_actobj = act->clazz; atomic_store(&g_lp, 1); atomic_store(&g_ps_ready, 1);
     pthread_t t; if (!pthread_create(&t, NULL, lan_thread, NULL)) pthread_detach(t);
