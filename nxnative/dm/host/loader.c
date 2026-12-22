@@ -614,6 +614,22 @@ static void module_slack(module_t *m) { if (mprotect(m->base + m->size, MODULE_S
 static void module_slack(module_t *m) { (void)m; }
 #endif
 
+// Seals [0, text_end) read-only+execute. A tiny module can start its data on the page its text ends on (16 KB pages): the LEGO Harry Potter Collection launcher's main
+// (010052A00B5D2000) has text to 0xbb8 and data from 0x3000, so a sealed page made its first relocation fault (SIGSEGV at main+0x3000 in relocate). That one page
+// stays writable and executable; a module whose data begins on a page of its own is sealed as before
+static void seal_text(module_t *m) {
+    uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
+    if (m->data_off && m->data_off < rx) {
+        uint64_t lo = m->text_end & ~0x3FFFull;
+        LOG("[RED] %s: text ends at %#llx and data starts at %#llx on the same %llu-byte page: [%#llx, %#llx) stays writable and executable", m->name,
+            (unsigned long long)m->text_end, (unsigned long long)m->data_off, 0x4000ull, (unsigned long long)lo, (unsigned long long)rx);
+        if (lo && mprotect(m->base, lo, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
+        if (mprotect(m->base + lo, rx - lo, PROT_READ | PROT_WRITE | PROT_EXEC)) die("%s mprotect shared text/data page", m->name);
+        return;
+    }
+    if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
+}
+
 static void map_image(module_t *m, const char *dir) {
     char path[1024]; snprintf(path, sizeof path, "%s/%s.patched.bin", dir, m->name);
     size_t sz; uint8_t *raw = slurp(path, &sz);
@@ -627,8 +643,7 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre; module_slack(m);
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); revert_cuts(m, dir); install_key_page(m);
-        uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
-        if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
+        seal_text(m);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
         if (pre > m->patch_len && mprotect(a + m->patch_len, pre - m->patch_len, PROT_NONE)) die("%s mprotect gap", m->name);
         return;
@@ -638,8 +653,7 @@ static void map_image(module_t *m, const char *dir) {
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     module_slack(m);
     memcpy(m->base, raw, sz); free(raw); revert_cuts(m, dir); install_key_page(m);
-    uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
-    if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
+    seal_text(m);
     uint64_t po = m->patch_off & ~0x3FFFull;
     if (mprotect(m->base + po, m->size - po, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
 }

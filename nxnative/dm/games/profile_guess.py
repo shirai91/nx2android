@@ -207,7 +207,7 @@ def shader_sources(imports, glsl_src, glslc_mods, spirv, unreal_paks, trinity_pa
             'ue_decode': (not vulkan and not gl and bool(unreal_paks or io_shaders), f'{unreal_paks} Unreal pak(s), {io_shaders} IoStore shader container(s): the shader libraries use the Unreal decode step (the game\'s decoder when Oodle-compressed)'),
             'oodle_packs': (not vulkan and not gl and bool(trinity_packs or oodle_pkz or oodle_gfpak), (f'{trinity_packs} Trinity pack file(s) (ONEPACK, arc/data.trpfs: Pokémon Legends: Z-A)' if trinity_packs else
                             f'{oodle_pkz} PlatinumGames PKZ archive(s) with Oodle Kraken entries (Bayonetta 3)' if oodle_pkz else f'{oodle_gfpak} Game Freak GFPAK archive(s) with Oodle Kraken entries (Pokémon Legends: Arceus)') + ', Oodle-compressed: the shader split decodes them with the game\'s own decoder in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE)'),
-            'ue_legacy': (not vulkan and not gl and bool(legacy_paks), f'{legacy_paks} legacy Unreal pak(s) (version 4, UE 4.18: DRAGON QUEST XI S): the shaders are inline in the cooked packages, compressed in the pak; the shader split decodes them with the game\'s own decoder in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE)')}
+            'ue_legacy': (not vulkan and not gl and bool(legacy_paks), f'{legacy_paks} Unreal pak(s) with the shaders inline in the cooked packages, in files only the game\'s own decoder reads (LZ5 in a version 4 pak: DRAGON QUEST XI S; Oodle in a version 11 pak: Five Nights at Freddy\'s: Security Breach): decoded in the Mac host (dm/host/hle_oodle.c DM_OODLE_SERVE) or on the Android device (profile key ue_legacy_decode)')}
 
 
 def build_sources(exefs, romfs, modules):

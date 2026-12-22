@@ -61,6 +61,26 @@ class OodleRoute(unittest.TestCase):
             self.check('win32', False, None)
         self.assertFalse(self.port.oodle_mac)
 
+    def inline_unreal(self, **attrs):
+        self.src.update(oodle_packs=(False, ''), ue_legacy=(True, '2 Unreal pak(s) with the shaders inline'))
+        for k, v in attrs.items(): setattr(self.port, k, v)
+        self.port.tools = {'adb': 'adb'}
+        with patch.object(pipeline, 'Adb') as adb:
+            self.port.check_graphics()
+            adb.return_value.pick.assert_called_once()
+
+    def test_a_provisional_profile_decodes_inline_unreal_shaders_on_the_device(self):
+        self.inline_unreal(provisional=True)
+        self.assertTrue(self.port.uel_why)
+
+    def test_a_profile_without_the_key_is_still_refused(self):
+        with self.assertRaisesRegex(pipeline.BuildError, 'cannot run yet'): self.inline_unreal(provisional=False)
+
+    def test_a_profile_with_the_key_decodes_on_the_device(self):
+        self.port.g['ue_legacy_decode'] = 'device'
+        self.inline_unreal(provisional=False)
+        self.assertTrue(self.port.uel_why)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -872,6 +872,18 @@ NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) {
         return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
     }
     if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u already", (void *)s, o->fenced); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
+    // DM_NVN_SYNC_POLL_MS (profile): a wait shorter than this on a sync whose GPU work is not done waits for that work, up to this long. Hades II polls the sync
+    // of its submission two before with timeout 0 and, when the poll fails, goes on to fill that submission's vertex, index and uniform ring again: on the Switch
+    // the GPU has always finished by then. A room's light bake (up to 64 passes into 640x360 overlays, one submission) took longer here, and the passes the GPU
+    // had not run yet drew the next frames' data: colour noise and wrong shapes in the room's light until the next bake (Oceanus and later regions)
+    { static uint64_t poll_ns = ~0ull; if (poll_ns == ~0ull) { const char *e = getenv("DM_NVN_SYNC_POLL_MS"); poll_ns = e && atoi(e) > 0 ? (uint64_t)atoi(e) * 1000000ull : 0; }
+      if (poll_ns && timeout < poll_ns) {
+          uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, poll_ns), ms = (int)((now_ns() - t0) / 1000000);
+          static int held, longest; held++; if (ms > longest) longest = ms;
+          if (held <= 3 || !(held % 200) || ms > 100) LOG("[nvn] a sync poll waited %d ms for its GPU work (%s; %d such waits, longest %d ms; DM_NVN_SYNC_POLL_MS)", ms, r ? "done" : "still not done", held, longest);
+          SEQ("syncwait %p kind %u timeout %llu held %d ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, ms, r);
+          if (r) return NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED;
+          return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; } }
     uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, timeout);
     SEQ("syncwait %p kind %u timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, (now_ns() - t0) / 1e6, r);
     return r ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
@@ -2075,6 +2087,7 @@ static void fstep_tick(const win_t *o) {
     // refresh more than its hold: a cheap 50 ms frame shows 54.5 ms at 165 Hz, which counted as late kept the hold at 20 fps for good
     int hz = front_screen_max_fps(); g_fs.shown_slack = link ? (hz > 60 && hz % 60 ? 60.0 / hz : 0) : (k0 > kmin ? 0.45 : 0);
     int cslow = fstep_cpu_slowed(o->presents), gslow = nvn_fstep_gpu_slowed(&g_fg, gpu, k0 ? k0 : kmin, kmin, pphase) && dm_thermal_now() <= 1 && !dm_low_power_now();   // same gates as the CPU's
+    g_fs.game_k = o->interval;   // the game's own present interval: a trial below it waits for the game to follow (nvn_fstep.h FSTEP_GAME_WAIT)
     int n = nvn_fstep_next(&g_fs, shown, cost, kmin, kmax, fixed, cslow || gslow);
     __atomic_store_n((uint32_t *)(dm_fps_state + 0x20), (uint32_t)n, __ATOMIC_RELAXED); atomic_store(&g_fs_k, g_fs.k);
     held[g_fs.k]++; if (fixed) fixed_sum += (uint64_t)n;   // the stubs count only the host's steps

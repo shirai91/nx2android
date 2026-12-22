@@ -32,3 +32,8 @@ env	DM_FS_RO_DIRFD=1
 # Ryza 1 with it on (Odin 2, Adreno 740): boot, a save loaded and saved again, 30 minutes of play; stable, no glitches,
 # 33 ms frames at the 30 fps target, no range crossed a chunk's end.
 env	DM_VK_CROSS_BRIDGE=1
+# Catch-up frames only in the renderer's first 200 frames (issue #805): Gust's KTSL voices stream from looping buffers refilled once per renderer event, and a
+# catch-up frame does not signal it, so each one replays 20 ms. The AYN Thor (Snapdragon 8 Gen 2, Turnip) rendered 55-65 catch-ups a second (about 1 output block
+# in 3) and the sound stretched; the Odin 2 rendered 3-33 in 130 s. The renderer opens with 17 effects, which the start-up frames still initialize (as Fire Emblem:
+# Three Houses). With this row the reporter's Thor plays without stretched sound, and a retest on the Odin 2 stayed stable with no new glitches.
+env	DM_AUDREN_CATCHUP_FRAMES=200

@@ -1,0 +1,19 @@
+# LEGO Harry Potter Collection on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# TT Games' engine on NVN, SDK 5, update v131072 (1.0.2): a launcher (main + libHarryLauncher.nro) that loads Years 1-4 (libharry1.nro) or Years 5-7 (libharry2.nro).
+# Tested 2026-12-13 on a Samsung Galaxy S23 Ultra SM-S918B (Snapdragon 8 Gen 2, Adreno 740, Android 17) with the device's own driver, from a clean install (no captured
+# shaders): the launcher, Years 1-4 (title, menus, a save from the Switch loaded, Diagon Alley) and Years 5-7 (title, menus, a save loaded, the playground level, walking
+# and casting), with the on-screen gamepad and with controllers. 7,294 shaders, all translate: 6,922 from the archives
+# (dm/tools/tt_dat), 372 from the NROs; no draw left out for a missing program in either game.
+# Core fixes this game needed: main's text and data share a 16 KB page (dm/host/loader.c seal_text: SIGSEGV at main+0x3000 at start), and Years 5-7's threaded update
+# (patches.py, a cut in libharry2.nro: SIGSEGV at nro0+0xd3a2c a few seconds after picking it). Before the archive reader the app knew only the NROs' 372 shaders: the
+# ground and the characters were missing until a later port carried the device's capture.
+# Frame rate: 30 fps in play (600 presents in 20.5 s in Years 5-7's playground, frame work p50 25 / p95 29 ms), 60 in the menus.
+status	playable
+tested	v131072 Samsung Galaxy S23 Ultra SM-S918B (Snapdragon 8 Gen 2, Adreno 740, Android 17)
+readme_image	docs/images/lego-harry-potter-collection.jpg
+readme_tag	v0.5.1
+package	org.nx2a.t010052a00b5d2000
+orientation	landscape
+# new pipelines built at once: built in the background, a draw is left out until its pipeline is ready, and the ground and walls blinked out for a moment
+# while walking into a new area (1,037 draws left out in 3.5 minutes of Diagon Alley with it on, none with it off)
+env	DM_VK_ASYNC_PIPE=0
