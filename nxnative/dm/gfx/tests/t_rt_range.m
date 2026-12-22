@@ -2,7 +2,7 @@
 #include "../nvn/nvn_mtl.m"
 void *front_metal_layer(void){return NULL;}
 module_t *module_of(const void *p){(void)p;return NULL;}
-module_t g_mod[MAX_MOD];int g_nmod;
+static module_t g_mod_slots[128]; module_t *g_mod = g_mod_slots;int g_nmod;
 void svc_thread_dump(void){}
 uint64_t now_ns(void){return bp_now();}
 static int cases,bad,enabled,small_depth,force_invalid,sample_attachment,both_flags;
