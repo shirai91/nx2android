@@ -110,7 +110,7 @@ int main(void) {
     // a profile that pins the operation mode (DM_OPMODE_LOCK): the Game tab has no Mode row
     assert(ov_menu_item(1, 5) == OVM_MODE);
     mode_available = 0;
-    assert(ov_menu_item(1, 5) == -1 && ov_menu_body_count(1) == 6);
+    assert(ov_menu_item(1, 5) == -1 && ov_menu_body_count(1) == 8);
     mode_available = 1;
     audio_available = 0;
     assert(ov_menu_item(0, 9) == -1);

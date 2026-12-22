@@ -1098,7 +1098,7 @@ static void sp_delete(void) {   // Delete save
 }
 static void sy_show(int what) {
     pthread_mutex_lock(&g_sp_mu); g_sp.n = g_sp.page = g_sp.closing = g_sp.confirm = g_sp.del = g_sp.picked = 0; g_sp.other[0] = g_sp.bad[0] = 0; g_sp.ptr = -1; g_sp.sync = what; pthread_mutex_unlock(&g_sp_mu);
-    atomic_store(&g_sp_hi, OVM_VIEW_ROWS - 1); atomic_store(&g_sp_on, 1); sp_changed();
+    atomic_store(&g_sp_hi, OVM_VIEW_ROWS - 1); atomic_store(&g_sp_on, 1); save_hold(2, 1); sp_changed();
 }
 static void sy_pick(void) {
     if (atomic_exchange(&g_picking, 1)) return;
@@ -1165,7 +1165,7 @@ static void sp_do(int row) {
     if (row == OVM_VIEW_ROWS - 1) { sp_back(); return; }
     if (g_sp.sync) {
         int first = row == OVM_VIEW_ROWS - 3;
-        if (g_sp.sync == SY_ON) { atomic_store(&g_sp_on, 0); dm_overlay_redraw(); if (first) sy_pick(); else dm_sync_off(); return; }
+        if (g_sp.sync == SY_ON) { atomic_store(&g_sp_on, 0); save_hold(2, 0); dm_overlay_redraw(); if (first) sy_pick(); else dm_sync_off(); return; }
         if (!first) { unlink(dm_saves_picked()); dm_sync_set(g_sy_uri); sy_show(SY_ON); return; }
         if (dm_sync_use(g_sy_uri)) return;
         pthread_mutex_lock(&g_sp_mu); g_sp.sync = 0; g_sp.picked = 1; pthread_mutex_unlock(&g_sp_mu); sp_close(); return;

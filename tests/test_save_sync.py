@@ -40,6 +40,7 @@ int main(int c, char **v) {   // <files root> <actions>...: a session of the app
 class SaveSync(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if sys.platform == 'win32': raise unittest.SkipTest('the save manager needs a POSIX C library')
         cc = shutil.which('cc') or shutil.which('clang')
         if not cc: raise unittest.SkipTest('a C compiler is needed')
         cls.build = Path(tempfile.mkdtemp(prefix='nx2a_test_sync_')); b = cls.build

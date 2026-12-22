@@ -79,8 +79,9 @@ static int push(const char *why) {   // the app's save to the folder, unless ano
     if (!r) { g_last = h; g_mine = g_writing = 0; g_pushed = commits; conf_save(); state(DM_SYNC_OK, why); }
     unlink(out); unlink(in); return r;
 }
+static uint64_t g_first;
 static void *watch_run(void *a) {   // the folder follows the game's saves: a player who swipes the app away gives no other sign
-    (void)a; uint64_t seen = dm_fs_commit_count(), tried = seen; time_t last = 0;
+    uint64_t seen = *(uint64_t *)a, tried = seen; time_t last = 0;   // (the count at the start, not this thread's first look: a save made before that counts)
     for (;;) {
         sleep(QUIET_S); if (!atomic_load(&g_on)) continue;
         uint64_t c = dm_fs_commit_count(); struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
@@ -90,7 +91,7 @@ static void *watch_run(void *a) {   // the folder follows the game's saves: a pl
     return NULL;
 }
 void dm_sync_start(ANativeActivity *act) {
-    g_act = act; pthread_mutex_lock(&g_mu); conf_load(); g_pushed = dm_fs_commit_count();
+    g_act = act; pthread_mutex_lock(&g_mu); conf_load(); g_first = g_pushed = dm_fs_commit_count();
     if (g_uri[0]) {
         char in[700], out[700], err[600], bk[128] = ""; uint64_t there = 0, own = 0; int applied = dm_saves_applied(); snprintf(in, sizeof in, "%s", dm_saves_picked());
         snprintf(out, sizeof out, "%s/.sync-out.zip", dm_saves_dir());
@@ -111,7 +112,7 @@ void dm_sync_start(ANativeActivity *act) {
         unlink(in);
     }
     pthread_mutex_unlock(&g_mu);
-    pthread_t t; if (pthread_create(&t, NULL, watch_run, NULL)) LOG("[RED] [saves] sync folder: cannot watch the game's saves"); else pthread_detach(t);
+    pthread_t t; if (pthread_create(&t, NULL, watch_run, &g_first)) LOG("[RED] [saves] sync folder: cannot watch the game's saves"); else pthread_detach(t);
 }
 int dm_sync_on(void) { return atomic_load(&g_on); }
 int dm_sync_state(void) { return atomic_load(&g_state); }
