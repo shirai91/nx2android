@@ -8,7 +8,7 @@
 | Status | **playable** |
 | Title ID | `01007300020FA000` |
 | Tested with nx2android | `v0.5.0` |
-| Tested build and device | 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip) |
+| Tested build and device | 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip); AYN Odin 3 (Adreno 830, Android 15, MrPurple T30 Turnip) |
 | App package | `org.nx2a.astralchain` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
 
@@ -41,10 +41,11 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 (Android 13) | Adreno 740 | Turnip (KIMCHI turnip v26.0.0_R8, Mesa 26.0.0-devel; packed by default) | 1.0.1 | `v0.5.0` | plays: the opening, the first mission's dialogue, cutscenes and battles |
+| AYN Odin 3 (Android 15) | Adreno 830 | MrPurple T30 Turnip (`mrpurple_t30.so`: PurpleVK 26.3.0-devel, git-62ac221a33; packed with `--vulkan-driver`) | 1.0.1 | `v0.5.0-184` (main, 2026-12-22) | plays: the opening bicycle section and the floor after it, with `DM_VK_CROSS_BRIDGE=1` |
 
 ## Options
 
-- The profile packs Turnip by default (`vulkan_driver turnip`; tested with KIMCHI turnip v26.0.0_R8). `--vulkan-driver system` keeps the device's own Qualcomm driver, which was not tested.
+- The profile packs Turnip by default (`vulkan_driver turnip`; tested with KIMCHI turnip v26.0.0_R8). The AYN Odin 3 was tested with MrPurple T30 Turnip (`--vulkan-driver` pointing at `mrpurple_t30.so`). `--vulkan-driver system` keeps the device's own Qualcomm driver, which was not tested.
 - Lower render resolution (opt-in): the profile does not set it, because the picture looks noticeably softer. To turn it on, add the line `DM_RENDER_SCALE=0.75` to the data pack's `env.txt`, or the row `env	DM_RENDER_SCALE=0.75` to [`android.tsv`](android.tsv) before porting. Then restart the game. At 0.75, handheld renders at 960x540 and docked at 1152x648. This lowers the GPU load, for example to play docked.
 - Keep the profile's env rows. Without them the game loses the GPU in the first mission, the floor is missing after its cutscenes, and black streaks cover the truck "Shoot" section (see the comment header of [`android.tsv`](android.tsv)).
 

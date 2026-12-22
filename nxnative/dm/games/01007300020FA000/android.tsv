@@ -10,7 +10,7 @@ package	org.nx2a.astralchain
 orientation	landscape
 pacing	game
 vulkan_driver	turnip
-tested	1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip)
+tested	1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip); AYN Odin 3 (Adreno 830, Android 15, MrPurple T30 Turnip)
 readme_image	docs/images/astral-chain.jpg
 readme_tag	v0.5.0
 setting	overlay=0
