@@ -37,4 +37,4 @@ shader_note	ENDER LILIES: Quietus of the Knights shaders
 
 # ---- Frame rate ----
 # The game is 60 fps on the Switch and Unreal Engine 4.26 steps by the time that really passed, so it also runs at normal speed at 30 (checked: the same walk at 60 and at a
-# DM_FPS_PIN=30 pin covered the same distance). The profile locks it at 60 whatever the 60 fps option says: no fps_ceiling, the game's own target and present interval
+# DM_FPS_PIN=30 pin covered the same distance). The profile does not lock the frame rate: there is no fps_ceiling or DM_FPS_PIN row, so the game runs at its own rate and present interval

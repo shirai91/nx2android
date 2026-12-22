@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `0100CCF012E9A000` |
-| Tested with nx2android | `v0.4.0` |
+| Tested with nx2android | `v0.5.0` |
 | Tested build and device | v458752 1.1.5c AYN Odin 2 (Adreno 740, Turnip) |
 | App package | `org.nx2a.enderlilies` |
 
@@ -20,13 +20,13 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 60 fps, the game's own rate, on the tested device. The profile locks it there whatever the 60 fps option says. The game steps by the time that really passed, so it also runs at normal speed at 30 fps, but 60 fps is how it was made and it is light enough on the Odin 2 (about 0.95 A drawn from the battery in play, GPU about 40 to 55 %).
+- The game runs at its own rate, with no lock: the profile has no `fps_ceiling` or `DM_FPS_PIN` row, so the game presents at its own interval. That was 60 fps on the tested device. The game steps by the time that really passed, so it also runs at normal speed at 30 fps. It is light on the Odin 2 (about 0.95 A drawn from the battery in play, GPU about 40 to 55 %).
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 | Adreno 740 | KIMCHI turnip v26.0.0_R8 | 1.1.5c | `v0.4.0` | plays: the title, a new save, the opening areas |
+| AYN Odin 2 | Adreno 740 | KIMCHI turnip v26.0.0_R8 | 1.1.5c | `v0.5.0` | plays: the title, a new save, the first hour of the game |
 
 ## Options
 
@@ -34,4 +34,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known. A fresh install (no captured shaders, no pipeline cache) played the opening with no graphical glitches.
+- Experimental for now: only about the first hour of the game was played. Later areas, bosses and effects were not tested, so they may show graphical glitches, missing shaders or crashes.
+- In that first hour no issue was seen. A fresh install (no captured shaders, no pipeline cache) played the opening with no graphical glitches.
