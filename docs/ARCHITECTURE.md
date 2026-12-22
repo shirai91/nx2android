@@ -140,6 +140,8 @@ next start. The front end's suspend path still hands playback to the silent sink
 Backend state is atomic because the device callback and silent sink read it
 without the lock that serializes lifecycle changes.
 
+**Uniform components picked per pixel** (`android/tools/spv_uniform_component.py`, the last pass over every fragment shader): `table[row][component]` with a run-time component index is read as the whole row and chosen by comparisons. The value is the same; Turnip returned another component for some pixels (LUNAR Remastered Collection's font shader picks its glyph page that way, and its letters were cut up and flickered).
+
 The shader translator's existing native-perspective compensation rule accepts either outer operand order in `(input * FragCoord.w) * (1 / FragCoord.w)`. Both alpha depth and material variants must reach the same native interpolated input; leaving the multiply/divide round trip in only one variant can change alpha coverage and retain old HDR colour. The FP32, input-load, FragCoord.w and constant-one guards remain in place.
 
 The vertex shader translator simplifies constant-buffer address expressions only

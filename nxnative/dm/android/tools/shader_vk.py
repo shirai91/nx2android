@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path[:0] = [str(TOOLS), str(HERE)]
-import android_profile, dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
+import android_profile, dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets, spv_uniform_component   # noqa: E402  (DM_GAME picks the profile)
 from forkpool import fork_map   # noqa: E402  (the pool without /dev/shm's semaphores, as on Android)
 from shader_split import glslc_stage   # the package reader also recognizes headerless compute code
 
@@ -421,7 +421,7 @@ def _final_one(item):
                 raise ValueError('translator did not enable constant-buffer address optimization')
             if shader_products.vertex_input_signature(translated) != signature:
                 raise ValueError('address optimization changed the baseline vertex input interface')
-        spv = spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(translated)))
+        spv = spv_uniform_component.lower(spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(translated))))
         binds, local, io = spirv_bindings(spv)
         shader_products.validate_bindings(binds, res)
         return translated, res, spv, binds, local, io
