@@ -26,6 +26,8 @@ int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
+static int import_available;
+int dm_menu_lossless_import_available(void) { return import_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -96,17 +98,22 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // Nine logical rows a tab (five visible, scrolling): Gamepad has Touch input and Menu button after Show gamepad, Stick area after Edit layout, and Audio output (when available)
+    // Eleven logical rows a tab (five visible, scrolling): Gamepad has Touch input and Menu button after Show gamepad, Stick area after Edit layout, and Audio output (when available)
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 3) == -1 && ov_menu_item(1, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_SR && ov_menu_item(1, 3) == OVM_SHARP && ov_menu_item(1, 4) == OVM_DISPLAY && ov_menu_item(1, 7) == OVM_IMPORT && ov_menu_item(1, OVM_ROWS - 3) == OVM_FG_TARGET && ov_menu_item(1, OVM_ROWS - 2) == -1);
     assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 4) == OVM_OPACITY && ov_menu_item(0, 5) == OVM_EDIT && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 7) == OVM_RUMBLE);
     menu_btn_available = 0;
     assert(ov_menu_item(0, 3) == -1);
     menu_btn_available = 1;
     audio_available = 0;
-    assert(ov_menu_item(0, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(0, 9) == -1);
     audio_available = 1;
-    assert(ov_menu_item(0, OVM_ROWS - 2) == OVM_AUDIO && ov_menu_item(0, OVM_ROWS - 3) == OVM_PAD);
+    assert(ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(0, 8) == OVM_PAD);
+    assert(ov_menu_item(1, 9) == OVM_FRAMEGEN && ov_menu_item(1, 10) == OVM_FG_TARGET);
+    assert(ov_menu_item(1, OVM_ROWS - 2) == -1);
+    import_available = 1;
+    assert(ov_menu_item(1, OVM_ROWS - 2) == OVM_FG_IMPORT);
+    assert(ov_menu_item(1, OVM_ROWS - 1) == OVM_RESUME);
     ui_zh = 0;
     assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter") && !strcmp(OVM_TAB_NAMES[3], "Style"));
     assert(!strcmp(FPSO_POS_NAMES[0], "Top left") && !strcmp(FPSO_SIZE_NAMES[3], "Extra large"));
@@ -127,10 +134,18 @@ int main(void) {
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
         float W = screens[s][0], H = screens[s][1], step = H / OVE_GRID_ROWS, p[4];
         ov_menu_rect(W, H, p);
-        for (int row = 0; row < OVM_VIEW_ROWS; row++) {
-            float r[4]; ov_menu_rowrect(p, row, r);
-            assert(ov_menu_row_at(r[0] + r[2] / 2, r[1] + r[3] / 2, W, H) == row);
+        for (int slot = 0; slot < OVM_VIEW_ROWS; slot++) {
+            float r[4]; ov_menu_rowrect(p, slot, r);
+            assert(ov_menu_row_at(r[0] + r[2] / 2, r[1] + r[3] / 2, W, H) == slot);
         }
+        const int target = 10;
+        float slot = ov_menu_scroll_slot(1, ov_menu_scroll_limit(1), target), r[4];
+        assert(ov_menu_fg_choice(ov_menu_item(1, target)));
+        ov_menu_rowrect(p, slot, r);
+        float end = r[0] + r[2] - r[3] * 0.15f, width = ov_menu_fg_choice_width(r);
+        assert(ov_menu_fg_choice_at(end - 1.5f * width, p, slot) == 0);
+        assert(ov_menu_fg_choice_at(end - 0.5f * width, p, slot) == 1);
+        assert(ov_menu_fg_choice_at(r[0], p, slot) == -1);
         for (int axis = 0; axis < 2; axis++) for (int i = -10; i <= 110; i++) {
             float extent = screens[s][axis], half = H * 0.12f;
             float pos = ov_drag_pos(extent * i / 100, half, extent, step);

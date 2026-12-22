@@ -28,7 +28,8 @@ class OverlayVisibility(unittest.TestCase):
         menu_btn = csrc.between(front, 'int dm_menu_btn_available(void)', 'static _Atomic int g_set_labels')
         fade = csrc.function(front, 'float dm_menu_btn_fade(')
         hit = csrc.between(front, 'static int ctl_at(', '// dragging the menu button:')
-        menu = csrc.between(front, 'static void menu_do(', 'static void menu_touch(')
+        menu = (csrc.function(front, 'int dm_framegen_enabled(void)') + csrc.function(front, 'static void menu_set_fg_choice(')
+                + csrc.function(front, 'static void menu_do('))
         zone = csrc.between(front, 'static int zone_stick(', 'static void touch_event(AInputEvent *e) {')   # Stick area half screen (issue #589)
         events = csrc.between(front, 'static void touch_event(AInputEvent *e) {', 'static int on_input(')
         harness = r'''
@@ -46,10 +47,14 @@ static int g_menu_reveal_ptr = -1;
 #define MENU_REVEAL_NS 4000000000ll
 #define MENU_FADE_NS    500000000ll
 static _Atomic int g_cust[2][2][OV_N][4];
-static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_stick_at[2][2], g_menu;
-static int layout, saves;
+static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_stick_at[2][2], g_menu, g_set_framegen;
+static int layout, saves, lossless_available;
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+static _Atomic int g_set_fg_target = 60;
+static int dm_framegen_target(void) { return atomic_load(&g_set_fg_target); }
+static int vk_lsfg_available(void) { return lossless_available; }
+int dm_menu_lossless_import_available(void) { return 1; }
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -71,6 +76,8 @@ static void sp_open(void) {}
 static void save_export(void) {}
 static void *g_audio_menu_method, *g_external_size_menu_method;
 static void menu_java(void *method, const char *name) { (void)method; (void)name; }
+static int dll_imports;
+static void menu_lossless_import(void) { ++dll_imports; }
 static void menu_close(void) {}
 static void dm_overlay_redraw(void) {}
 ''' + menu_btn + visible + hidden + fade + hit + menu + r'''
@@ -523,6 +530,24 @@ int main(int argc, char **argv) {
             assert(saves == 1 && dm_overlay_visible() == 1); controls(1);
             menu_do(OVM_OVERLAY);
             assert(saves == 2 && dm_overlay_visible() == 2); controls(0);
+            menu_do(OVM_FRAMEGEN);
+            assert(!dm_framegen_enabled() && saves == 2);
+            lossless_available = 1;
+            assert(!dm_framegen_enabled());  // Import does not turn on the switch.
+            menu_do(OVM_FRAMEGEN);
+            assert(dm_framegen_enabled() && saves == 3);
+            lossless_available = 0;
+            assert(!dm_framegen_enabled());
+            menu_do(OVM_FRAMEGEN);
+            assert(!dm_framegen_enabled() && saves == 3);
+            lossless_available = 1;
+            assert(dm_framegen_enabled());   // A replacement DLL restores the saved choice.
+            menu_do(OVM_FRAMEGEN);
+            assert(!dm_framegen_enabled() && saves == 4);
+            lossless_available = 0;
+            int before = dll_imports;
+            menu_do(OVM_FG_IMPORT);
+            assert(dll_imports == before + 1 && saves == 4);
             menu_do(OVM_DISPLAY); assert(atomic_load(&g_set_display) == OV_FILL); menu_do(OVM_DISPLAY); menu_do(OVM_DISPLAY);   // a press steps Fit, Fill, Stretch and round
             assert(atomic_load(&g_set_display) == OV_FIT);
         }
