@@ -96,7 +96,8 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "long_pause")) {   // in the background past HOLD_MAX_S the endpoint is given back, and the return opens a new one
         dm_audio_suspend(1);
         usleep(300000); assert(refs() == N);   // a short pause keeps the streams
-        usleep(1500000); assert(refs() == 0);
+        for (int i = 0; i < 150 && refs(); i++) usleep(100000);   // the hold time is counted in silence played, 200 callbacks: longer than 1 s where the sleeps are
+        assert(refs() == 0);
         dm_audio_suspend(0);
         assert(all_play(0) && endpoint() == 2 && refs() == N);
     } else assert(0);
