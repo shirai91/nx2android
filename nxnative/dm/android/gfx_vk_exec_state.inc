@@ -7,7 +7,7 @@ static struct {
     uint32_t vattr[16]; vs_st vstream[16]; NVNbufferRange vbuf[16];
     float vp[16][4]; float dnear, dfar; p_scissor sc; int sc_set; uint8_t vp_sw[16][4];   // vp_sw: viewport swizzles XOR the identity (p_vp_swizzle)
     int sref[2], smask[2], swmask[2];
-    p_poly_offset pofs; float blendc[4]; int depth_clamp, rast_discard, prim_restart; float aref;
+    p_poly_offset pofs; float blendc[4]; int depth_clamp, rast_discard, prim_restart, patch_size; float aref;
     tex_t rt_col[8], rt_dep; view_t rt_cview[8], rt_dview; uint8_t rt_has_col[8], rt_has_cview[8], rt_has_dep, rt_has_dview; int rt_n; uint32_t rt_bad[8];   // rt_bad: the first word of a colour slot that is not a texture object (traces)
     int64_t row_stride, image_stride;
     // the open render pass
@@ -103,6 +103,7 @@ int g_prof_on; uint64_t g_prof_ns[8]; static uint64_t g_prof_t0, g_prof_pkg0, g_
 static int g_async_pipe = 1;   // DM_VK_ASYNC_PIPE (see async_pipe)
 static uint64_t g_sync_pipe_ns, g_sync_pipe_ns_used, g_sync_pipe_frame, g_sync_pipe_span_ns, g_sync_pipe_t0;   // DM_VK_SYNC_PIPE_MS budget, the replay thread's builds in present g_sync_pipe_frame; DM_VK_SYNC_PIPE_SPAN_MS (0: per present) and its window start
 static int g_lin_back = 1;   // DM_VK_LIN_BACK (see lin_back)
+static int g_tess;           // DM_VK_TESSELLATION: patch-list draws get hull/domain stages (off: the draw path is the one without them)
 static int g_samp_snap = 1;   // DM_NVN_SAMP_SNAP=0 (live): samplers as registered now, not as the bind saw them (gfx_vk_tex.c vk_samp_at)
 static uint64_t g_x_flat[8]; static int g_x_flat_mode[8], g_x_nflat;   // DM_VK_X_FLAT_VS=<vertex shader key>[:mode][,...] (debugging; pipelines made after it is set): mode bits 1 solid magenta pixel shader, 2 no depth test, 4 no blending (7 when left out)
 // Additional diagnostic bits: 8 no alpha coverage, 16 no depth bias, 32 no depth test/write, 64 no stencil. The mode is part of the pipeline key so live changes take effect.
@@ -144,12 +145,12 @@ void vk_texdump_note(vkimg_t *im) { if (g_td_off >= 0 && !g_td_done && !g_td_im 
 static uint64_t g_lst_rd[48]; static int g_lst_nrd;
 // the images each stage's set was last collected with (prepare_draw: a memoized set keeps its last collection's), for the order barrier check below
 typedef struct { uint64_t pool; int64_t off, size; } stimg_t;
-static stimg_t g_stimg[3][32]; static int g_stn[3], g_coll_st = -1;
+static stimg_t g_stimg[5][32]; static int g_stn[5], g_coll_st = -1;   // by NVN stage: vertex, fragment, geometry, hull, domain
 // the images each stage's set binds, with the levels and layers of their views and whether as a storage image (tex_desc_for), for fb_mark. A set from the memo
 // brings the list it was made with (set_memo_t): the last collection belongs to another set after an rmemo hit. FB_MAX + 1: too many to keep
 enum { FB_MAX = 32 };
 typedef struct { vkimg_t *im; uint32_t lv0, nlv, ly0, nly; int storage; } fbimg_t;
-static fbimg_t g_fbimg[3][FB_MAX]; static int g_fbn[3];
+static fbimg_t g_fbimg[5][FB_MAX]; static int g_fbn[5];
 static int fb_copy_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_FEEDBACK_COPY"); v = e && *e ? atoi(e) != 0 : vk_quirk(VQ_FEEDBACK_COPY); } return v; }   // (gfx_vk_exec_draws.inc fb_mark; after vk_init)
 static int fb_list_len(int n) { return n < 0 ? 0 : n > FB_MAX ? FB_MAX : n; }   // the entries of a list (fbn) that are kept: FB_MAX + 1 keeps FB_MAX
 static int g_fb_redirect;   // a draw's sets made again with its sampled attachments' twins (fb_copy): the view and set memos are not used or filled
@@ -202,6 +203,7 @@ static void x_read(void) { cpu_ready_config(); prune_color_config(); { const cha
     { const char *tf = getenv("DM_VK_TRACE_FRAME"); snprintf(g_x_traceframe, sizeof g_x_traceframe, "%s", tf && strcmp(tf, "0") ? tf : ""); }
     { const char *tz = getenv("DM_VK_TRACE_SIZE"); snprintf(g_x_tracesize, sizeof g_x_tracesize, "%s", tz ? tz : ""); } const char *e; g_x_nobar = (e = getenv("DM_VK_X_NOBAR")) && atoi(e); g_x_depth = (e = getenv("DM_VK_X_DEPTH")) && atoi(e); g_x_color = (e = getenv("DM_VK_X_COLOR")) && atoi(e);
     g_x_nosetc = (e = getenv("DM_VK_X_NOSETC")) && atoi(e); g_x_nodrvc = (e = getenv("DM_VK_X_NODRVC")) && atoi(e); g_x_landcut = (e = getenv("DM_VK_X_LANDCUT")) && atoi(e);
+    g_tess = (e = getenv("DM_VK_TESSELLATION")) && atoi(e);
     g_x_nodispbar = (e = getenv("DM_VK_X_NODISPBAR")) && atoi(e);
     g_x_depth_clear_color = (e = getenv("DM_VK_X_DEPTH_CLEAR_COLOR")) && atoi(e);
     g_x_nokeep = (e = getenv("DM_VK_X_NOKEEP")) && atoi(e); g_x_nobc = (e = getenv("DM_VK_X_NOBC")) && atoi(e); g_x_nobcm = (e = getenv("DM_VK_X_NOBC_MASK")) ? (int)strtol(e, NULL, 0) : 0; g_x_noshc = (e = getenv("DM_VK_X_NOSHC")) && atoi(e); g_x_cutany = (e = getenv("DM_VK_X_CUTANY")) && atoi(e); g_x_nogs = (e = getenv("DM_VK_X_NOGS")) && atoi(e); g_spv_alt = (e = getenv("DM_VK_SPV_ALT")) && atoi(e); g_rd_touch = !((e = getenv("DM_VK_RD_TOUCH")) && !atoi(e));
