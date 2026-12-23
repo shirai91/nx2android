@@ -155,6 +155,22 @@ class AndroidProfiles(unittest.TestCase):
         finally:
             shutil.rmtree(t, ignore_errors=True)
 
+    def test_apk_label_outside_the_bmp(self):   # an app name with an emoji: string pool lengths are UTF-16 units, and Android refuses the manifest when one is off
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_apk_'))
+        try:
+            so = t / 'libdmhost.so'; so.write_bytes(b'\x7fELF' + b'\0' * 60); label = 'Zelda \U0001F5E1 2'
+            import subprocess, zipfile
+            subprocess.run([sys.executable, str(REPO / 'nxnative/dm/android/apk/mkapk.py'), str(so), str(t / 'a.apk'), str(t / 'k.json'), '--lib', 'dmhost', '--label', label], check=True, capture_output=True)
+            with zipfile.ZipFile(t / 'a.apk') as z: xml = z.read('AndroidManifest.xml')
+            count, _, _, start, _ = struct.unpack_from('<5I', xml, 16); names = []
+            for at in struct.unpack_from(f'<{count}I', xml, 36):
+                at += 8 + start; n, = struct.unpack_from('<H', xml, at)
+                self.assertEqual(xml[at + 2 + 2 * n:at + 4 + 2 * n], b'\0\0')   # where Android looks for the terminator
+                names.append(xml[at + 2:at + 2 + 2 * n].decode('utf-16-le'))
+            self.assertIn(label, names)
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+
     def test_apk_adaptive_icon(self):   # mkapk.py --icon-fg/--icon-bg: an anydpi-v26 adaptive icon beside the plain one, its layers as drawables 1 and 2
         t = Path(tempfile.mkdtemp(prefix='nx2a_test_apk_'))
         try:
