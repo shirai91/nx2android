@@ -27,6 +27,7 @@
 #   · GFPAK (Game Freak, Pokémon Legends: Arceus): BNSH entries of the archives under bin/archive (Oodle Kraken, decoded by the game's own decoder when DM_OODLE_HOST is set), see gfpak_members
 #   · MGFX (MonoGame effects, Celeste): the effects in its XNB files and SpriteBatch's in main, each shader a control section and a code area, see mgfx_effect
 #   · dvdbnd (FromSoftware, Dark Souls Remastered): GLSLC outputs in the BND3 archives (DCX zlib entries) of the .bdt files, indexed by the .bhd5 beside each, see bhd5_entries and bdt_shaders
+#   · Diablo III's packages (Diablo III: Eternal Collection's .cpk files, not CRI's): control sections each followed by its code area in the zlib streams of the game's SNO assets, see d3cpk.py and d3cpk_shaders
 #   · data.arc (Super Smash Bros. Ultimate, smash_arc.py): GLSLC outputs in its SSBH shader databases and BNSH in its effects and UI layouts, each of its current files (zstd) scanned, see smash_arc_jobs
 #   · PKZ (PlatinumGames, Bayonetta 3): shader objects (VSO / PSO / CSO / HSO / DSO, a control section and a code area each) in the DAT archives of the PKZ entries (Oodle Kraken, decoded by the
 #       game's own decoder in the Mac host), see pkz_entries, pgdat_members and pg_shader
@@ -684,6 +685,97 @@ def pkz_shaders(path, rel, ents, out):
             else: red(f'/{rel}/{name}: compression {comp!r} is not known')
             if len(d) != usz: red(f'/{rel}/{name}: {len(d)} bytes decoded, the entry says {usz}')
             scan_blob(d, f'/{rel}/{name}', out)
+
+# Adapted from seedds/nxnative's shader_split.py, as d3cpk.py is.
+D3CPK = b'D3CPK'   # job tag of a Diablo III package's sub-block range (d3cpk_jobs)
+def d3cpk_jobs(files, parts=64):
+    """Diablo III's console packages (d3cpk.py; .cpk like CRI's, another format) in sub-block ranges of about equal physical size: Diablo III: Eternal Collection 2.7.7 has 37, 16 GB.
+    → ([(path, rel, (D3CPK, start_sub, end_sub)), …], the package paths)"""
+    import d3cpk
+    ds, taken = [], set()
+    for p, r in files:
+        if not p.lower().endswith('.cpk'): continue
+        with open(p, 'rb') as f: h = f.read(d3cpk.HEAD_V7)
+        if not d3cpk.is_d3cpk(h): continue
+        taken.add(p)
+        try: hdr = d3cpk.parse_header(h, os.path.getsize(p))
+        except d3cpk.Error as e:
+            print(f'[RED] /{r}: {e}; its shaders are left out', flush=True)
+            continue
+        if hdr.n_subblocks: ds.append((p, r, hdr.n_subblocks, hdr.subblock_size))
+    byte_step = max(sum(n * sub for _, _, n, sub in ds) // parts, 1 << 24)
+    jobs = []
+    for p, r, n, sub in ds:
+        step = max(1, byte_step // sub)
+        jobs.extend((p, r, (D3CPK, a, min(a + step, n))) for a in range(0, n, step))
+    return jobs, taken
+
+def d3cpk_shaders(path, rel, k0, k1, out):
+    """A sub-block range [k0, k1) of a Diablo III package (d3cpk_jobs): decodes each physical sub-block through its header and table-3 logical offsets (d3cpk.py, including cut
+    sub-block streams and 0x8000 XOR-scrambled records), stitches decoded bytes across sub-block and job boundaries, and extracts every control section (0x760..0x880 bytes) directly
+    followed by its code area (control +0x704 bytes). Each is a program of one stage (separable_pairs). A control section whose code area is missing or invalid is named in a red line."""
+    import d3cpk
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as f:
+            hdr = d3cpk.parse_header(f.read(d3cpk.HEAD_V7), size)
+            offs = d3cpk.read_subblock_offsets(f, hdr)
+            k1 = min(k1, hdr.n_subblocks)
+            if k0 >= k1: return
+            limit = offs[k1]
+            buf = bytearray()
+            buf_log = offs[k0]
+            scan_pos = 0
+            lost = []
+            mlen = len(CTL_MAGIC)
+
+            def drain(*, final=False):
+                nonlocal buf_log, scan_pos
+                while True:
+                    max_start = min(len(buf), limit - buf_log)
+                    if scan_pos >= max_start: break
+                    c = buf.find(CTL_MAGIC, scan_pos, min(len(buf), max_start + mlen - 1))
+                    if c < 0:
+                        scan_pos = max_start if final else max(scan_pos, min(max_start, len(buf) - (mlen - 1)))
+                        break
+                    if c + 0x708 > len(buf):
+                        if final: scan_pos = c + mlen; continue
+                        scan_pos = c; break
+                    n, k = struct.unpack_from('<I', buf, c + 0x20)[0], struct.unpack_from('<I', buf, c + 0x704)[0]
+                    if not 0x760 <= n <= 0x880 or not 0 < k < (1 << 24):   # the magic in other data
+                        scan_pos = c + mlen; continue
+                    label = f'/{rel}#D3@{buf_log + c:#x}'
+                    if c + n + 4 <= len(buf):
+                        code4 = bytes(buf[c + n:c + n + 4])
+                        maybe_cs = n >= 0x754 and all(struct.unpack_from('<3I', buf, c + 0x748))
+                        if code4 not in (GFX_MAGIC, CS_MAGIC) and not maybe_cs:
+                            lost.append(label); scan_pos = c + mlen; continue
+                    if c + n + k > len(buf):
+                        if not final and buf_log + c + n + k <= hdr.total_size:
+                            scan_pos = c; break
+                        lost.append(label); scan_pos = c + mlen; continue
+                    ctl, code = bytes(buf[c:c + n]), bytes(buf[c + n:c + n + k])
+                    st = glslc_stage(ctl, code)
+                    if st and not check(label, st, ctl, code):
+                        out.append((label, st, ctl, code)); scan_pos = c + n + k
+                    else:
+                        lost.append(label); scan_pos = c + mlen
+                if scan_pos > 0:
+                    del buf[:scan_pos]; buf_log += scan_pos; scan_pos = 0
+
+            for _, _, chunk in d3cpk.iter_subblocks(f, hdr, offs, k0, k1):
+                buf += chunk
+                drain(final=False)
+            if buf_log < limit and k1 < hdr.n_subblocks:
+                for _, _, chunk in d3cpk.iter_subblocks(f, hdr, offs, k1, hdr.n_subblocks):
+                    buf += chunk
+                    drain(final=False)
+                    if buf_log >= limit: break
+            drain(final=True)
+    except d3cpk.Error as e:
+        print(f'[RED] /{rel} sub-blocks {k0}..{k1}: {e}; its shaders are left out', flush=True)
+        return
+    if lost: print(f'[RED] /{rel} sub-blocks {k0}..{k1}: {len(lost)} control section(s) not followed by their code area, left out (first: {lost[0]})', flush=True)
 
 # CPK and binding-table readers adapted from seedds/nxnative's shader_split.py.
 # The local NieR 1.0.3 DAT census matches its 1,371 objects / 1,225 distinct keys.
@@ -1787,7 +1879,7 @@ def ps_inputs(code):
     """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
     return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
 
-SINGLE_STAGE = ('#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#D3@', '#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); and control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs
@@ -2403,6 +2495,9 @@ def scan_file(args):
     if len(args) > 2 and head[:4] == b'BDF3':   # entries of a FromSoftware dvdbnd archive (bdt_jobs)
         bdt_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and args[2][0] == D3CPK:   # a sub-block range of a Diablo III package (d3cpk_jobs)
+        d3cpk_shaders(path, rel, args[2][1], args[2][2], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
         linkdata_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -2589,10 +2684,11 @@ def main():
     arc_jobs, arcs = smash_arc_jobs(files)   # Super Smash Bros. Ultimate's data.arc: its current files, in ranges
     pz_jobs, pkzs = pkz_jobs(files)   # Bayonetta 3's PKZ archives, Oodle Kraken decoded by the game's own decoder in the Mac host
     ar_jobs, ards = ard_jobs(files)   # Xenoblade Chronicles 3's archive (bf3.arh / bf3.ard)
+    d3_jobs, d3s = d3cpk_jobs(files)   # Diablo III's packages (zlib streams, d3cpk.py)
     cp_jobs, cpks = cpk_jobs(files)   # CRI CPK entries, decoded and scanned recursively (PlatinumGames DATs)
     ls_jobs, lspks = lspk_jobs([(p, r) for p, r in files if p not in paks])   # Divinity: Original Sin 2's Larian packages (and their footerless _N parts)
-    big += cp_jobs + pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ar_jobs + ls_jobs + ea_jobs
-    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in ards and p not in cpks and p not in lspks and p not in ea_archives]
+    big += d3_jobs + cp_jobs + pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ar_jobs + ls_jobs + ea_jobs
+    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in ards and p not in cpks and p not in d3s and p not in lspks and p not in ea_archives]
     with cf.ProcessPoolExecutor(J, initializer=_pool_init, initargs=(common, {}, zdicts)) as ex:
         results += list(ex.map(scan_file, big)) + list(ex.map(scan_file, files, chunksize=16))
     trees, defer = {}, []
