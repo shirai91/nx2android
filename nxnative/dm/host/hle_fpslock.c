@@ -18,7 +18,7 @@
 enum { FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32 };
 #define MS_MARGIN 0.5f
 static float ms_want(int fps) { return 1000.0f / (float)fps - (fps == 60 ? MS_MARGIN : 0); }
-static const struct { const char *build, *what; uint64_t ptr_off; uint32_t field; uint8_t kind, copies; uint32_t ptr2; } k_locks[] = {   // ptr2: a second pointer at that object + ptr2 (an IL2CPP class's static fields), 0 = none
+static const struct { const char *build, *what; uint64_t ptr_off; uint32_t field; uint8_t kind, copies; uint32_t ptr2; uint8_t inst; } k_locks[] = {   // ptr2: a second pointer at that object + ptr2 (an IL2CPP class's static fields), 0 = none; inst 1 (an optional last column): the first field there is a pointer to the object that holds the value (a singleton's instance: PowerWash Simulator's FrameRateLimiter)
 #ifdef DM_GAME_FPS_LOCKS
     DM_GAME_FPS_LOCKS   // the profile's fps_locks.tsv (dm/games/game.py)
 #else
@@ -150,6 +150,7 @@ void dm_fps_lock_tick(void) {
         int k = rows[r]; uint64_t obj = (uint64_t)(uintptr_t)base;
         if (k_locks[k].ptr_off && (!rd((uint64_t)(uintptr_t)(base + k_locks[k].ptr_off), &obj, sizeof obj) || !obj)) continue;   // not created yet
         if (k_locks[k].ptr2 && (!rd(obj + k_locks[k].ptr2, &obj, sizeof obj) || !obj)) continue;   // the class's static fields not allocated yet
+        if (k_locks[k].inst && (!rd(obj, &obj, sizeof obj) || !obj)) continue;   // the singleton not made yet
         for (int c = 0; c < k_locks[k].copies; c++) {
             uint64_t a = obj + k_locks[k].field + 4 * (uint64_t)c; uint32_t cur, want; char was[16];
             if (!rd(a, &cur, sizeof cur)) break;
