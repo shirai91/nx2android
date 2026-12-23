@@ -1,0 +1,15 @@
+# Urban Jungle on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Unity 6000.0.59f2 IL2CPP with FMOD on SDK 20.5.19, NVN; subsdk0 is NintendoSDK_movie. 9,164 shaders, all translated; the surveyed
+# profile ran at once, no patch and no env row needed.
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.0.1 with the Brother's Wedding Story DLC (a licence, no files), German, handheld, Turnip Gen8 V39-patched, 2026-12-19:
+# - the opening to its end, the whole first chapter (choosing, turning and placing plants, the camera, the tutorial), the change to the second chapter and its start, the main menu, settings, the diary.
+# - six starts without a crash; "Continue" loads the save after the app was killed, in both chapters; Home and back; controller keys.
+# - 60 fps on screen with no late frame in the last 300 of a run; about one cpu core; 620-640 draws a frame, the GPU 8 ms of them; 1.1 GB of memory.
+# - Sound goes through nn::audio AudioOut (record it with DM_AUDIO_DUMP, not DM_AUDREN_DUMP): 752 s and 905 s with no repeated blocks, 0 underruns.
+# - The DLC is in the game's list and opens after chapter 3 (the game's own rule). No [RED] lines.
+# Not played: the second chapter past its start, the later ones, the DLC's story, the creative mode, docked mode, the touch gamepad; the system's Vulkan driver was not tried.
+status	playable
+tested	1.0.1 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.urbanjungle
+orientation	landscape
+readme_image	docs/images/urban-jungle.jpg
+readme_tag	v0.5.1
