@@ -111,7 +111,7 @@ HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: launc
 // Launch another program of a multi-program application (Octopath Traveler 0 imports it); on hardware it does not return. The host has only this program: logged, and the game carries on.
 // With DM_LAUNCH_PARAMS, program 0 is the launcher the player would pick another start in: the next choice of the list is saved and the app starts again with it. LUNAR's games have an
 // undefined instruction after the call, so returning ended them
-__attribute__((weak)) int dm_app_relaunch(void) { return 0; }   // front_android.c: ends the app and starts it again; returns only when it could not
+__attribute__((weak)) void dm_app_relaunch(void) {}   // front_android.c: ends the app and starts it again; returns only when it could not, with the GPU's work drained and its clock control given back
 HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged; DM_LAUNCH_PARAMS: program 0 starts the app again with the next choice)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {
     (void)param; char t[LAUNCH_PARAM_MAX]; int i = index ? -1 : launch_choice(t);
     if (i >= 0) {
@@ -119,8 +119,8 @@ HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the appl
         snprintf(p, sizeof p, "%s/launch_param.txt", root ? root : "."); FILE *f = fopen(p, "w");
         if (f) { fprintf(f, "%s\n", t); fclose(f); } else LOG("[RED] launch parameter: cannot write %s", p);
         LOG("oe::ExecuteProgram(0): the application's launcher; the app starts again with launch parameter \"%s\"", t);
-        if (!dm_app_relaunch()) LOG("[RED] the app could not start itself again: it ends");
-        exit(0);
+        dm_app_relaunch(); LOG("[RED] the app could not start itself again: it ends");
+        _exit(0);   // (no exit handlers: the game's other threads still run)
     }
     LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n);
 }
