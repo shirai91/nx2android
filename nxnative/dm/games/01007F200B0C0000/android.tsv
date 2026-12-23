@@ -1,0 +1,19 @@
+# Ys VIII: Lacrimosa of DANA on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Falcom's own engine, SDK 4.5.0, NVN; modules main, subsdk0, sdk. Update v1, display 1.05. RomFS is one data.dat (14.6 GB, FAFULLFS), 156 shaders read from it.
+# AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15), system driver 512.800.72, one session of about 56 minutes: title, New Game, the ship by day and night,
+# the first fight (Tentacle of the Unknown), the opening movie, the beach. 30 fps in 3D (the game's own present interval 2), 60 fps in the title; p99 33.45 ms
+# on screen, GPU 8-13 ms, 0 audio underruns, footprint 1.8-1.9 GB, no [RED] line. Found on the way, besides the rows below: a texture without a tiled level
+# must report a sparse tile size of 0 (black screen), RGBA4 textures (the menu text), an empty job taken from the game's queue (patches.py)
+status	playable
+tested	v1 (1.05) AYN Odin 3 (Adreno 830, Android 15); system driver
+package	org.nx2a.ysviii
+orientation	landscape
+readme_image	docs/images/ys-viii-lacrimosa-of-dana.jpg
+readme_name	Ys VIII: Lacrimosa of DANA
+readme_tag	v0.5.1
+# Its shaders have no discard of their own: without NVN alpha test a transparent shore strip writes depth and leaves holes in the sea
+env	DM_VK_ALPHA_TEST=1
+# The depth texel written back when a pass switches to another depth buffer (bit 4) is left out: with it whole blocks of the characters, or nearly the whole
+# picture, were black in the captain's quarters (298 of 298 recorded frames, 9-28% of a test area black; 0 of 299 without that bit, the same as with no touch).
+# The read before a load pass (2) and the write-back at a cut (8) stay. System Qualcomm driver 512.800.72
+env	DM_VK_LRZ_TOUCH=10
