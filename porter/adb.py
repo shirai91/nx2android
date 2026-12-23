@@ -282,14 +282,15 @@ class Adb:
                 if len(h) == 32: out[name] = h
         return out
 
-    def push_tree(self, local, remote, chunk=64 << 20, skip=(), keep=(), verify=None, progress=None, have=None, exclude=()):
-        """local folder → remote folder. skip: relative paths not pushed; exclude: top-level folders left out whole (the RomFS, when the app reads it from another
-        folder: install --romfs-at); keep: relative paths pushed only when the device has none (the player's settings);
+    def push_tree(self, local, remote, chunk=64 << 20, skip=(), keep=(), verify=None, progress=None, have=None, exclude=(), place=None):
+        """local folder → remote folder. place(rel): the path under remote of the local file rel, when it is another (split folders, datapack.split_path); the other arguments
+        take that path. skip: relative paths not pushed; exclude: top-level folders left out whole (the RomFS, when the app reads it from another folder: install --romfs-at); keep: relative paths pushed only when the device has none (the player's settings);
         verify(rel): files whose content can change at the same size (the rewritten modules: a rewriter cut keeps the module's size), pushed again when their MD5 differs.
         progress(done_bytes, total_bytes, note) after each transfer. have: remote_sizes(remote) when the caller listed it already (a big pack takes seconds to list).
         Returns the bytes pushed"""
         local, remote = Path(local), remote.rstrip('/')
-        files = sorted((p.relative_to(local).as_posix(), p) for top in local.iterdir() if top.name not in exclude for p in (top.rglob('*') if top.is_dir() else [top]) if p.is_file())
+        place = place or (lambda rel: rel)
+        files = sorted((place(p.relative_to(local).as_posix()), p) for top in local.iterdir() if top.name not in exclude for p in (top.rglob('*') if top.is_dir() else [top]) if p.is_file())
         if have is None: have = self.remote_sizes(remote)
         same = [rel for rel, p in files if verify and verify(rel) and rel not in keep and rel not in skip and have.get(rel) == p.stat().st_size]
         rmd5 = self.remote_md5(remote, same) if same else {}
