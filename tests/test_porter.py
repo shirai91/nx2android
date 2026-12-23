@@ -766,6 +766,17 @@ class Saves(unittest.TestCase):   # porter/saves.py: the save folders on the dev
         self.assertEqual((rows[1]['files'], rows[1]['bytes'], rows[1]['device']), (2, 15, True))
         self.assertEqual((rows[0]['files'], rows[0]['bytes'], rows[0]['device']), (1, 3, False))
 
+    def test_a_lost_device_is_one_json_error(self):   # the GUI parses stdout whole: never a traceback and an empty document
+        import contextlib, io
+        from porter import cli
+        from porter.adb import AdbError
+        for argv in (['saves', 'apps', '--json'], ['saves', 'list', '--json'], ['driver', '--system', '--json'], ['host', '--json']):
+            out = io.StringIO()
+            with self.subTest(argv=argv), mock.patch('porter.toolchain.find_adb', return_value='adb'), mock.patch('porter.saves.connect', side_effect=AdbError('device offline')), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(argv), 1)
+            self.assertEqual(json.loads(out.getvalue()), {'error': 'device offline'})
+
     def test_pick_app(self):
         from porter import saves
         from porter.upstream import BuildError

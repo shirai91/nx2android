@@ -251,6 +251,7 @@ def cmd_config(a):
 def cmd_saves(a):
     import contextlib
     from porter import config, saves, toolchain
+    from porter.adb import AdbError
     from porter.upstream import BuildError
     try:
         with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):   # with --json, stdout is the one JSON document (the GUI parses it whole)
@@ -261,7 +262,7 @@ def cmd_saves(a):
                 if a.saves_cmd == 'list': out = saves.listing(adb, pkg)
                 elif a.saves_cmd == 'export': out = {'package': pkg, 'folder': str(saves.export(adb, pkg, Path(a.dest), a.name))}
                 else: out = dict(saves.import_(adb, pkg, Path(a.src), a.name), package=pkg)
-    except BuildError as e:
+    except (BuildError, AdbError) as e:   # AdbError: the device went away on the way (a pulled cable, adb killed)
         if a.json: _print_json({'error': str(e)})
         else: print(e, file=sys.stderr)
         return 1
@@ -277,6 +278,7 @@ def cmd_saves(a):
 def cmd_driver(a):   # porter driver and porter host: the installed APK rebuilt without the game files
     import contextlib
     from porter import config, driver, host, paths, saves, toolchain
+    from porter.adb import AdbError
     from porter.upstream import BuildError
     try:
         with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):   # with --json, stdout is the one JSON document
@@ -287,7 +289,7 @@ def cmd_driver(a):   # porter driver and porter host: the installed APK rebuilt 
                       host.update(adb, saves.pick_app(adb, a.package), a.jobs)
             finally:
                 if lock: lock.close()
-    except BuildError as e:
+    except (BuildError, AdbError) as e:   # AdbError: the device went away on the way (a pulled cable, adb killed)
         if a.json: _print_json({'error': str(e)})
         else: print(e, file=sys.stderr)
         return 1
