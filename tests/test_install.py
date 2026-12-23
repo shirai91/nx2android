@@ -327,11 +327,21 @@ class RomfsAt(unittest.TestCase):
         with zipfile.ZipFile(self.t / 'a.apk') as z: els = axml_elements(z.read('AndroidManifest.xml'))
         perms = {a['name']: a.get('maxSdkVersion') for tag, a in els if tag == 'uses-permission'}
         self.assertEqual(perms, {'android.permission.VIBRATE': None, install.ACCESS: None, 'android.permission.READ_EXTERNAL_STORAGE': 29,
-                                 # local play over the LAN (DM_LAN): sockets, the Wi-Fi address, the multicast lock
+                                 # local play over the LAN (DM_LAN): sockets, the Wi-Fi address, the multicast lock, the Wi-Fi lock
                                  'android.permission.INTERNET': None, 'android.permission.ACCESS_NETWORK_STATE': None,
                                  'android.permission.ACCESS_WIFI_STATE': None, 'android.permission.CHANGE_WIFI_MULTICAST_STATE': None})
         app = next(a for tag, a in els if tag == 'application')
         self.assertIs(app['requestLegacyExternalStorage'], True); self.assertIs(app['debuggable'], False)
+
+    def test_apk_wake_lock_only_with_local_play(self):   # WAKE_LOCK (the Wi-Fi lock, lan_android.c) only with --wake-lock, which porter passes for a port with DM_LAN on
+        so = self.t / 'libdmhost.so'; so.write_bytes(b'\x7fELF' + b'\0' * 60)
+        def perms(*extra):
+            apk = self.t / f'w{len(extra)}.apk'
+            subprocess.run([sys.executable, str(REPO / 'nxnative/dm/android/apk/mkapk.py'), str(so), str(apk), str(self.t / 'k.json'), '--lib', 'dmhost', '--release', *extra],
+                           check=True, capture_output=True)
+            with zipfile.ZipFile(apk) as z: return {a['name'] for tag, a in axml_elements(z.read('AndroidManifest.xml')) if tag == 'uses-permission'}
+        self.assertNotIn('android.permission.WAKE_LOCK', perms())
+        self.assertIn('android.permission.WAKE_LOCK', perms('--wake-lock'))
 
 
 class Hold(unittest.TestCase):
