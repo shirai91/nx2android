@@ -16,6 +16,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_VK_TEX_CLEAR_MASK=1` | 1 = a texture clear (ClearTexture) of some channels only writes only those channels, with a draw whose colour write mask is the clear's; skipped where the draw … |
+| `DM_VK_X_FENCES=1` | submissions signal a ring of fences instead of a timeline semaphore, as on a Vulkan 1.1 driver without timeline semaphores (the Adreno 618 / 619 of 2021, issue … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
@@ -26,7 +27,8 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 30 fps, steady (33.3 ms frames) in about two hours of play. 60 fps is not tested.
+- 30 fps by default, steady (33.3 ms frames) in about two hours of play.
+- 60 fps with porter's `--fps60` (60 fps toggle). Game speed stays normal at 60. On the AYN Odin 3, the casino prologue held 16.7 ms frames (GPU about 8 ms).
 
 ## Tested devices
 

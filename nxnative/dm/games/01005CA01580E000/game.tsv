@@ -31,6 +31,13 @@ app_pool	0xCD500000
 # the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
 sys_resource	0x0
 
+# ---- Frame rate ----
+# 30 fps by default (as on the Switch), 60 with porter's --fps60. The game asks for present interval 2, which display mode ignores, so presents follow the display
+# (60) and fps_ceiling 30 holds the adaptive frame rate at 30; --fps60 lifts the ceiling (DM_FPS_CEILING=0). The game steps by the time that really passed: at 60 fps
+# (DM_PRESENT_INTERVAL=display) on the AYN Odin 3 (2026-12-22) it ran at normal speed, not twice as fast (seen by hand in the casino prologue)
+present_interval	display
+fps_ceiling	30
+
 # ---- Shader split ----
 shader_groups	/CPK/=cpk /app_config/=appconfig
 shader_note	Persona 5 Royal shaders (provisional profile)

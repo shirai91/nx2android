@@ -7,7 +7,10 @@
 # Red lines in that session: SetRenderEnableConditional (the host draws anyway) at 21.7 s; two audio stalls of about 201 ms (744.8 s, 6778.4 s), both recovered;
 # from 6886 s to 6949 s two copies across two chunks of a memory pool (DM_VK_ZC_CHUNK_MB) and three buffer-to-texture copies past a memory pool (768x1536,
 # 1536x768 and 1024x1024 textures, mip 1), with nothing wrong seen on screen. One freeze of 1.28 s at 1316 s, likely Vulkan pipelines being built (they are kept
-# in vk_pipelines.bin for the next launch). 60 fps is not tested.
+# in vk_pipelines.bin for the next launch).
+# 60 fps (porter's --fps60; game.tsv present_interval display, fps_ceiling 30 by default): on the AYN Odin 3 (Snapdragon 8 Elite, Android 15, mrpurple Turnip,
+# 2026-12-22), with DM_PRESENT_INTERVAL=display, the casino prologue in play (about 1480 draws): frame time p50 16.67 / p95 16.74 ms, GPU busy p50 7.8 / p95 8.3 ms,
+# the governor at 60 with no late frame; the title screen (2210 draws) p50 16.68 ms. Game speed is normal at 60 (the game steps by the time that really passed).
 status	playable
 tested	v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.persona5royal
@@ -16,3 +19,7 @@ readme_image	docs/images/persona-5-royal.jpg
 readme_tag	v0.5.1
 # a battle clears only the alpha of its scene target (mask 0x8): cleared whole, the 3D battle was black under the menus
 env	DM_VK_TEX_CLEAR_MASK=1
+# DM_VK_X_FENCES=1: with Turnip every submission that signals the timeline semaphore waited in vkQueueSubmit for the previous frame's GPU work (the driver's
+# completion wait holds the emulated timeline's lock), so replay and GPU ran one after the other. Early-game spot on the AYN Odin 2 (2026-12-22): queue submit
+# 17-20.6 -> 0.15-0.29 ms a frame, frame time p50 35-39 -> 33.3 ms (27 -> 30 fps), GPU busy unchanged (17-20 ms). Same fix as 010055D009F78000 (settings.tsv DM_VK_X_FENCES)
+env	DM_VK_X_FENCES=1
