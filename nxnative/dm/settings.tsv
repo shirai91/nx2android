@@ -256,8 +256,8 @@ DM_SLOWFRAME	str		debug	start	hle_nvn.c	one `[slowframe]` line per dropped frame
 DM_SPIN	bool		debug	?	hle_thread.c	
 DM_SPIN_POLL	str		debug	?	hle_thread.c	
 DM_STEADY_REALTIME	bool	0	profile	?	hle_time.c	1 = the steady clock follows real time also when the host fixes the time
-DM_STICK_DEADZONE	float	0.12	profile	start	stick_axis.h	analog stick radial deadzone threshold in [0, 0.9) (default 0.12)
-DM_STICK_RESCALE	bool	0	profile	start	stick_axis.h	1 = linearly rescale stick deflection past DM_STICK_DEADZONE back to [0, 1] so small motions are not stepped
+DM_STICK_DEADZONE	float	0.12	profile	start	stick_axis.h	analog stick per-axis deadzone threshold in [0, 0.9) (default 0.12)
+DM_STICK_RESCALE	bool	0	profile	start	stick_axis.h	1 = linearly rescale each stick axis past DM_STICK_DEADZONE back to [0, 1] so small motions are not stepped
 DM_SVC	str		debug	?	main.c	
 DM_SVC_SPIN	bool		debug	live	hle_thread.c	the SVC layer's lock G and guest waits sleep at once, as before (default: taking G spins a few microseconds before sleeping, and a guest thread that waits on a lock, condition variable, address or synchronization object spins on its wake flag first, `DM_SVC_SPIN_US`, before it parks; a thread whose 
 DM_SVC_SPIN_US	bool		debug	live	hle_thread.c	how long a guest wait spins before it parks (30)
