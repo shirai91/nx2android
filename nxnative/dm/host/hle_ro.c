@@ -17,6 +17,9 @@ HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host ha
 
 HLE_FORCE("_ZN2nn2ro12LookupSymbolEPmPKc", "look up a definition by name in the loaded modules", Result, h_ro_LookupSymbol, uintptr_t *out, const char *name) {
     void *p = name ? guest_sym(name) : NULL;
+    // A game that loads Vulkan by name (Minecraft: main imports no vk* function and looks vkGetInstanceProcAddr up here; on the Switch subsdk0, NVIDIA's driver, has it, which the host does
+    // not load): the same entry points as for a vk* import (hle.c resolve_import)
+    if (!p && name) p = hle_vk_import(name);
     static int n; if (n++ < 40) LOG("ro::LookupSymbol %s → %p", name ? name : "(null)", p);
     if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); return RO_FAIL; }
     if (out) *out = (uintptr_t)p;
