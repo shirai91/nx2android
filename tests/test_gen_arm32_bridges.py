@@ -42,6 +42,11 @@ class GenArm32BridgesTest(unittest.TestCase):
             ['Z', 'l'],
         )
 
+    def test_event_out_pointer_is_a_guest_address(self):
+        m = '_ZN2nn3web17OfflineWebSession5StartEPPNS_2os15SystemEventTypeERKNS0_22ShowOfflineHtmlPageArgE'
+        self.assertEqual(gb.classify_param('void **ev', m, 1), 'G')
+        self.assertEqual(gb.classify_param('void **out', '_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE', 0), 'Q')
+
     def test_hooks_that_run_sdk_code_are_marked(self):
         """The software Opus decoder behind the hardware one calls the SDK's functions as 64-bit code: a 32-bit game stops there with the name."""
         with tempfile.TemporaryDirectory() as t:

@@ -1067,6 +1067,17 @@ static void h_close_event(uint32_t h) {   // holding G: an event handle (either 
 // Real device: the service hands the read end of a kernel event to the client, and the guest waits on it through SDK nn::os. Host: on a guest thread, call the SDK's own
 // CreateSystemEvent(inter-process=true), and the SDK creates the kernel event through SVC 0x45; the write-end handle is recorded, after which any thread (including the host audio thread) can signal it.
 // The binding table (g_se) sits with the handle table at the top: CloseHandle unbinds through it
+// The storage of an event the host itself owns and hands to the game (a page's exit event, notifications). A 32-bit game reaches only its 4 GiB window: its copy lies in the
+// window's auxiliary pool, one per host buffer (of at most 0x100 bytes), and every use goes through here
+void *hle_own_event(void *host) {
+    if (!g_is_arm32) return host;
+    static struct { void *host; uint32_t g32; } own[16]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    int i = 0; while (i < n && own[i].host != host) i++;
+    if (i == n) { if (n == 16) die("hle_own_event: table full"); own[n].host = host; own[n++].g32 = arm32_alloc_aux(0x100, 16); }
+    uint32_t g = own[i].g32; pthread_mutex_unlock(&mu);
+    return arm32_ptr(g);
+}
 void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on a guest thread (it has to execute SDK code)
     pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
     if (wh) return;

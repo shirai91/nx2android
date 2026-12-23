@@ -6,7 +6,7 @@ int dm_lan_active(void);   // hle_ldn.c: Local Play on (DM_LAN, and on in the pa
 
 // Notification event that never fires (GetSystemEvent-style calls return a pointer; bound on the guest thread on first use)
 static _Alignas(16) uint8_t g_ev_notify[0x100], g_ev_invite[0x100];
-static void *quiet_event(uint8_t *ev) { hle_bind_system_event(ev, 0); return ev; }
+static void *quiet_event(uint8_t *own) { void *ev = hle_own_event(own); hle_bind_system_event(ev, 0); return ev; }
 
 HLE_FORCE("_ZN2nn7friends10InitializeEv", "connects to the friends service (cut)", void, h_fr_Initialize, void) {}
 // AsyncContext: no request is sent; the completion event fires immediately and the result is failure (same as hle_account.c)

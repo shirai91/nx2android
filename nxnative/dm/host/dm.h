@@ -148,6 +148,7 @@ extern uint64_t g_t0_ns;   // Host start time (now_ns), used for relative times 
 extern struct dm_flags { int thr, svc, fs, movie, dbg, imports, bootprof; } g_flag;
 void *objmap_get(const void *guest); void objmap_put(const void *guest, void *host); void *objmap_del(const void *guest);
 void hle_signal_system_event(void *g);   // hle_thread.c: signal a service-layer SystemEvent (any thread)
+void *hle_own_event(void *host);   // the storage of an event the host owns, where the game (64-bit or 32-bit) can reach it
 void hle_bind_system_event(void *g, int autoclear);   // On a guest thread, bind a guest SystemEvent to a kernel event
 void hle_rebind_system_event(void *g, int autoclear);   // the same, dropping a binding this address had (a struct reused without being destroyed)
 void hle_clear_system_event(void *g);    // hle_thread.c: clear a bound service-layer SystemEvent (any thread)
