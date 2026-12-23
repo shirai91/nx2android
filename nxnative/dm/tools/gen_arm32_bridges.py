@@ -90,6 +90,8 @@ def classify_param(param_c, mangled, idx):
     if '(*' in param_c:
         return 'i'
     # Check pointer-to-pointer (Display**, Layer**, void**, AudioRendererHandle*)
+    if t.count('*') >= 2 and re.search(r'PPN[0-9S_]*\w*EventType', mangled):
+        return 'G'   # an nn::os event the game waits on itself: its address in the guest window, not a handle
     if t.count('*') >= 2:
         return 'Q'
     if '*' in t:

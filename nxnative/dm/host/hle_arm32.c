@@ -541,6 +541,7 @@ static void arm32_h64_free(uint32_t tok) {
 //        O (GL ptr-or-offset: < ARM32_MOD_START -> raw intptr, else arm32_ptr),
 //        Z (out size_t* : passes &uint64_t, writes back uint32_t to *g32),
 //        Q (out handle* : passes &uint64_t, interns 64-bit handle into 32-bit token and writes back to *g32),
+//        G (out pointer to a guest object* : passes &uint64_t, writes back its guest address to *g32),
 //        H (in opaque 64-bit handle from 32-bit token),
 //        X (in opaque 64-bit handle from 32-bit token, freed after call)
 static void arm32_marshal_call(arm32_ctx_t *ctx, void *fn, const char *sig) {
@@ -580,9 +581,9 @@ static void arm32_marshal_call(arm32_ctx_t *ctx, void *fn, const char *sig) {
         case 'O': { uint32_t a = NEXT_U32(); ia[ni++] = (a >= ARM32_MOD_START) ? (uint64_t)(uintptr_t)arm32_ptr(a) : (uint64_t)a; break; }
         case 'H': { uint32_t tok = NEXT_U32(); ia[ni++] = arm32_h64_get(tok); break; }
         case 'X': { uint32_t tok = NEXT_U32(); ia[ni++] = arm32_h64_get(tok); close_tok = tok; break; }
-        case 'Z': case 'Q': {
+        case 'Z': case 'Q': case 'G': {
             uint32_t a = NEXT_U32();
-            if (a) { out_buf[nout] = *(uint32_t *)arm32_ptr(a); out_g32[nout] = a; out_is_h64[nout] = (*p == 'Q'); ia[ni++] = (uint64_t)(uintptr_t)&out_buf[nout]; nout++; }
+            if (a) { out_buf[nout] = *(uint32_t *)arm32_ptr(a); out_g32[nout] = a; out_is_h64[nout] = *p == 'Q' ? 1 : *p == 'G' ? 2 : 0; ia[ni++] = (uint64_t)(uintptr_t)&out_buf[nout]; nout++; }
             else ia[ni++] = 0;
             break;
         }
@@ -633,7 +634,7 @@ static void arm32_marshal_call(arm32_ctx_t *ctx, void *fn, const char *sig) {
 
     if (close_tok) arm32_h64_free(close_tok);
     for (int k = 0; k < nout; k++) {
-        uint32_t v32 = out_is_h64[k] ? arm32_h64_intern(out_buf[k]) : (uint32_t)out_buf[k];
+        uint32_t v32 = out_is_h64[k] == 2 ? host_to_g32(out_buf[k]) : out_is_h64[k] ? arm32_h64_intern(out_buf[k]) : (uint32_t)out_buf[k];
         *(uint32_t *)arm32_ptr(out_g32[k]) = v32;
     }
 
