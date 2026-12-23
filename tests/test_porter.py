@@ -191,6 +191,23 @@ class AndroidProfiles(unittest.TestCase):
         finally:
             shutil.rmtree(t, ignore_errors=True)
 
+    def test_port_icon(self):   # --icon: the given picture instead of the game's, its middle square, to the edge of what the launcher's mask shows
+        try: from PIL import Image
+        except ImportError: self.skipTest('Pillow')
+        from types import SimpleNamespace as NS
+        from porter import pipeline
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_icon_'))
+        try:
+            Image.new('RGB', (256, 256), (0, 0, 255)).save(t / 'icon.jpg')
+            wide = Image.new('RGB', (300, 100), (255, 0, 0)); wide.paste((0, 255, 0), (100, 0, 200, 100)); wide.save(t / 'own.png')
+            for own, want in ((None, (0, 0, 254)), (t / 'own.png', (0, 255, 0))):
+                args = pipeline.Port.icon(NS(o=NS(icon=own), game=t, base=t, aw=t))
+                self.assertEqual(args[::2], ['--icon', '--icon-fg', '--icon-bg'])
+                with Image.open(args[1]) as im: self.assertEqual((im.size, im.getpixel((0, 128)), im.getpixel((255, 128))), ((256, 256), want, want))
+                with Image.open(args[3]) as im: self.assertEqual((im.size, im.getpixel((72, 216)), im.getpixel((359, 216))[:3]), ((432, 432), want + (255,), want))
+                with Image.open(args[5]) as im: self.assertEqual(im.getpixel((0, 216)), want)
+        finally: shutil.rmtree(t, ignore_errors=True)
+
 
 class DataPack(unittest.TestCase):
     def test_build(self):

@@ -57,6 +57,7 @@ class Options:
     version: str = ''                  # v<N> to pack (default: the newest in the folder)
     language: str = ''                 # a code, a name or system (default: English)
     app_name: str = ''                 # the launcher label (default: the game's name in its control data)
+    icon: Path = None                  # --icon: a picture as the app's icon instead of the game's (a collection's games all carry the collection's)
     install: bool = False              # install on the device after packing
     device: str = ''                   # adb serial
     replace_signer: bool = False       # uninstall an app of the same package signed with another key
@@ -321,6 +322,13 @@ class Port:
             o.pipelines = Path(o.pipelines).expanduser().resolve()
             head = o.pipelines.read_bytes()[:8] if o.pipelines.is_file() else b''
             if len(head) < 8 or head[:4] not in (b'PPE1', b'PPE2', b'PPE3', b'PPE4'): raise BuildError(f'--pipelines: not a pipeline record (vk_pipelines.bin, devtools/pipeline_seed.py): {o.pipelines}')
+        if o.icon:   # checked before the long stages
+            o.icon = Path(o.icon).expanduser().resolve()
+            try:
+                from PIL import Image
+                with Image.open(o.icon) as im: im.verify()
+            except ImportError: raise BuildError('--icon needs Pillow (pip install pillow)')
+            except (OSError, SyntaxError) as e: raise BuildError(f'--icon: not a picture: {o.icon} ({e})')
         if o.shared_font:
             o.shared_font = Path(o.shared_font).expanduser().resolve()
             if not o.shared_font.is_file() or o.shared_font.suffix.lower() != '.ttf': raise BuildError(f'--shared-font: not a .ttf font: {o.shared_font}')
@@ -1285,12 +1293,13 @@ class Port:
     def icon(self):
         """mkapk's icon arguments: the game's icon (nx_extract saves the control data's English one as icon.jpg) as a 256 px PNG, and an adaptive icon's layers
         (Android 8+ launchers draw a plain icon small on a white disc): the icon fills the 72 dp the launcher's mask shows, over a blurred copy that fills
-        the 108 dp layer. [] without Pillow or an icon"""
-        src = next((d / 'icon.jpg' for d in (self.game, self.base) if (d / 'icon.jpg').exists()), None)
+        the 108 dp layer. --icon's picture takes the place of the game's, cut to its middle square. [] without Pillow or an icon"""
+        src = self.o.icon or next((d / 'icon.jpg' for d in (self.game, self.base) if (d / 'icon.jpg').exists()), None)
         if not src: say('[RED] no game icon in the extraction: the app gets the system\'s default icon'); return []
         try: from PIL import Image, ImageFilter
         except ImportError: say('[RED] no Pillow (pip install pillow): the app gets the system\'s default icon'); return []
-        art = Image.open(src).convert('RGB'); plain, fg, bg = self.aw / 'icon.png', self.aw / 'icon_fg.png', self.aw / 'icon_bg.png'
+        art = Image.open(src).convert('RGB'); side = min(art.size); left, top = (art.width - side) // 2, (art.height - side) // 2
+        art = art.crop((left, top, left + side, top + side)); plain, fg, bg = self.aw / 'icon.png', self.aw / 'icon_fg.png', self.aw / 'icon_bg.png'
         art.resize((256, 256), Image.LANCZOS).save(plain)
         layer, shown = 432, 288   # 108 dp and 72 dp at 4 px per dp
         art.resize((layer, layer), Image.LANCZOS).filter(ImageFilter.GaussianBlur(24)).save(bg)
