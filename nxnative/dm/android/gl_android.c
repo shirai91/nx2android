@@ -596,6 +596,18 @@ EGLB(eglWaitNative, EGLBoolean, EGLint e) { (void)e; return EGL_TRUE; }
 // The frame to the screen: the pbuffer's image, flipped into an AHardwareBuffer the Vulkan present path shows (gfx_vk_present.c vk_present_ahb)
 vkimg_t *vk_image_from_ahb(AHardwareBuffer *b, uint32_t w, uint32_t h);
 uint64_t vk_present_vkimg(vkimg_t *im, const int crop[4], double period);
+int dm_fps_ceiling(void);   // gfx_vk_present.c: 30 while the 30 fps ceiling holds, else 0
+static int frame_vsyncs(void) {   // how many 60 Hz vsyncs a frame is held
+    int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
+    // Opt-in (env DM_GL_SWAP_INTERVAL=n, a profile's env row): the smallest swap interval used when the game sets none or a lower one. Yu-Gi-Oh! Legacy of
+    // the Duelist: Link Evolution never calls eglSwapInterval and its speed is bound to its frame rate, so it would present at 60 and run 2x fast; its profile sets 2.
+    static int minvs = -1; if (minvs < 0) { const char *e = getenv("DM_GL_SWAP_INTERVAL"); minvs = e ? atoi(e) : 0; minvs = minvs < 0 ? 0 : minvs > 4 ? 4 : minvs; if (minvs) GLOG("swap interval at least %d (DM_GL_SWAP_INTERVAL)", minvs); }
+    if (vs < minvs) vs = minvs;
+    // The 30 fps ceiling (game.tsv fps_ceiling, DM_FPS_CEILING), asked each frame: the pause menu's Frame rate row lifts it while the game runs. NVN games get it in
+    // dm_present_period_adapt, which this path does not go through: Dokyusei: Bangin' Summer stayed at 60 fps with the ceiling set
+    if (vs < 2 && dm_fps_ceiling() == 30) vs = 2;
+    return vs;
+}
 void mtl_present_wait(uint64_t tk);
 void dm_guest_frame_tick(void);
 static void slot_drop(slot_t *s) {   // what a slot_make that failed had made: eglSwapBuffers tries the slot again every frame, and each try allocated a frame buffer (8 MB at 1920x1080), an EGL image, a texture and a framebuffer more
@@ -653,13 +665,8 @@ EGLB(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface surf) {
     r_glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rf); r_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)df);
     if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
     r_glFinish();   // the GL work is done before Vulkan reads the buffer
-    int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
-    // Opt-in (env DM_GL_SWAP_INTERVAL=n, a profile's env row): the smallest swap interval used when the game sets none or a lower one. Yu-Gi-Oh! Legacy of
-    // the Duelist: Link Evolution never calls eglSwapInterval and its speed is bound to its frame rate, so it would present at 60 and run 2x fast; its profile sets 2.
-    static int minvs = -1; if (minvs < 0) { const char *e = getenv("DM_GL_SWAP_INTERVAL"); minvs = e ? atoi(e) : 0; minvs = minvs < 0 ? 0 : minvs > 4 ? 4 : minvs; if (minvs) GLOG("swap interval at least %d (DM_GL_SWAP_INTERVAL)", minvs); }
-    if (vs < minvs) vs = minvs;
     const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};   // the surface's corner of the buffer (slot_make)
-    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
+    s->ticket = vk_present_vkimg(s->vk, crop, frame_vsyncs() / 60.0);
     G.cur = (G.cur + 1) % 3;
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented (%dx%d)", (unsigned long long)G.frames, G.w, G.h);
     dm_guest_frame_tick();
@@ -700,9 +707,8 @@ static uint64_t p_present_tex(void *v) {
     r_glColorMask(cm[0], cm[1], cm[2], cm[3]); r_glClearColor(cc[0], cc[1], cc[2], cc[3]);
     if (sc) r_glEnable(GL_SCISSOR_TEST); if (rd) r_glEnable(GL_RASTERIZER_DISCARD);
     r_glFinish();
-    int vs = G.interval < 1 ? 1 : G.interval > 4 ? 4 : G.interval;
     const int crop[4] = {0, 0, G.w < s->w ? G.w : s->w, G.h < s->h ? G.h : s->h};
-    s->ticket = vk_present_vkimg(s->vk, crop, vs / 60.0);
+    s->ticket = vk_present_vkimg(s->vk, crop, frame_vsyncs() / 60.0);
     G.cur = (G.cur + 1) % 3;
     if (++G.frames <= 3 || G.frames % 1800 == 0) GLOG("frame %llu presented from GL texture %u through the NVN window (%dx%d, %s)", (unsigned long long)G.frames, a->name, G.w, G.h, fl ? "flipped" : "not flipped");
     dm_guest_frame_tick();

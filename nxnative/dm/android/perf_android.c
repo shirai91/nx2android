@@ -484,6 +484,8 @@ void dm_perf_frame(double period) {
     int64_t p = period > 0 && period < 1 ? (int64_t)(period * 1e9) : 16666667, t = perf_now();
     // the CPU hint's target is the game's own period, not the adaptive one: with the longer target the CPU clocks drop until the work fills it,
     // and the work then never shows the room to step back up (NEO stayed at 30 fps with frames of 31 to 48 ms)
+    // An OpenGL ES or Vulkan game never asks dm_present_period_adapt: the frame's own period is the graph's target there (at 30 fps every frame was red against 60)
+    if (!g_game_period) __atomic_store_n(&g_period_now, p, __ATOMIC_RELAXED);
     if (g_game_period && (int64_t)g_game_period < p) p = (int64_t)g_game_period;
     hint_init(p);
     { static unsigned n; if (++n % 60 == 0) gpu_turbo(); }
