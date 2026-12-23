@@ -2336,14 +2336,14 @@ int main(int argc, char **argv) {
         csz[i] = rd32(nso + 0x60 + i * 4);
     }
     uint32_t bss_sz = rd32(nso + 0x3C);
-    // The fields are the file's own: sums in 64 bits, every segment inside the file, and an image that fits the module area of the 4 GiB window (arm32.h)
+    // The fields are the file's own: sums in 64 bits, every segment inside the file, and an image that fits the 4 GiB window: one too big for the module area lies at the end of the heap region (loader.c, arm32.h)
     uint64_t end64 = 0;
     for (int i = 0; i < 3; i++) {
         uint64_t in = flags & (1u << i) ? csz[i] : sz[i];
         if (sz[i] && (uint64_t)fo[i] + in > (uint64_t)fsz) { fprintf(stderr, "%s: segment %d lies outside the file\n", argv[1], i); return 1; }
         if ((uint64_t)mo[i] + sz[i] > end64) end64 = (uint64_t)mo[i] + sz[i];
     }
-    if (!sz[0] || (mo[0] | sz[0]) & 3 || end64 + bss_sz > ARM32_MOD_END - ARM32_MOD_START) {
+    if (!sz[0] || (mo[0] | sz[0]) & 3 || end64 + bss_sz > ARM32_HEAP_SIZE) {
         fprintf(stderr, "%s: bad NSO header (text %#x +%#x, image %#llx + bss %#x)\n", argv[1], mo[0], sz[0], (unsigned long long)end64, bss_sz); return 1; }
     uint32_t file_end = (uint32_t)end64;
     uint32_t image_size = (file_end + bss_sz + 0x3FFFu) & ~0x3FFFu;

@@ -750,8 +750,11 @@ static void map_image32(module_t *m, const char *dir) {
     if (!g_is_arm32) { g_is_arm32 = 1; arm32_runtime_init(); }
     uint32_t gbase = (g_arm32_next_base + 0xFFFFu) & ~0xFFFFu;
     size_t imgsz = (size_t)((m->image_size + 0xFFFFu) & ~0xFFFFu);
-    if (gbase + imgsz > ARM32_MOD_END) die("arm32: modules exceed %#x", ARM32_MOD_END);
-    g_arm32_next_base = gbase + (uint32_t)imgsz;
+    if (gbase + imgsz <= ARM32_MOD_END) g_arm32_next_base = gbase + (uint32_t)imgsz;
+    else {   // Super Mario Galaxy's main has 374 MB of bss: the end of the heap region takes what the module region cannot hold
+        if (imgsz > g_arm32_heap_end - ARM32_HEAP_START) die("%s (arm32): image of %#zx bytes does not fit the window", m->name, imgsz);
+        gbase = g_arm32_heap_end -= (uint32_t)imgsz;
+    }
     m->guest_base32 = gbase;
     m->base = g_guest32_base + gbase;
     m->size = imgsz;

@@ -14,6 +14,7 @@
 
 int g_is_arm32;
 uint8_t *g_guest32_base;
+uint32_t g_arm32_heap_end = ARM32_HEAP_START + ARM32_HEAP_SIZE;
 arm32_mod_desc_t *g_arm32_mod_dir[65536];
 
 static _Atomic uint32_t g_tls32_next = ARM32_TLS_START;

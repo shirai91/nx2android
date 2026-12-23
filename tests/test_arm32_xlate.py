@@ -31,6 +31,8 @@ class Xlate(unittest.TestCase):
                 if at is not None: struct.pack_into('<I', d, at, value)
                 nso.write_bytes(d); return subprocess.run([x, nso, Path(t) / 'out'], capture_output=True).returncode
             self.assertEqual(run(), 0)
+            self.assertEqual(run(0x3c, 374 << 20), 0)   # a bss bigger than the module region: the loader puts such a module into the heap region
+            self.assertIn(f'# IMAGE_SIZE\t{(0x2000 + (374 << 20) + 0x3fff) & ~0x3fff:x}\n', (Path(t) / 'out.fixups.tsv').read_text())
             for what, at, value in [('text offset', 0x10, 0xfffffff8), ('text size', 0x18, 0x1000), ('no text', 0x18, 0), ('data address', 0x34, 0xfffffff0),
                                     ('data size', 0x38, 0x80000000), ('bss', 0x3c, 0xfffffff0)]:
                 with self.subTest(what): self.assertEqual(run(at, value), 1)
