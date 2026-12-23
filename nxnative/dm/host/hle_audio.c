@@ -255,6 +255,7 @@ static void au_go(aout *a, uint64_t now) {
 #ifdef __ANDROID__
 void dm_aaudio_set_device(int32_t id);
 int dm_aaudio_route_stale(AudioUnit u);
+int dm_aaudio_hold_ended(AudioUnit u);
 void dm_audio_route_device(int32_t id) {
     pthread_mutex_lock(&g_aos_lock);
     dm_aaudio_set_device(id);
@@ -272,33 +273,60 @@ void dm_audio_route_device(int32_t id) {
 // The time is read under g_aos_lock: au_go stamps wd_t under it too, and a watchdog time read before the lock was older than the stamp of an AudioUnit the return from the background had just
 // started (DRAGON QUEST VII Reimagined on an iPhone: "has not called back for 18446744073662 ms", a restart of a running AudioUnit)
 enum { WD_TICK_MS = 50, WD_STALL_MS = 200 };
+static void au_stall(aout *a, uint64_t t) {
+    LOG("[RED] audio #%d: the device has not called back for %.0f ms while playing: the silent sink stands in, retrying the AudioUnit", a->id, (t - a->wd_t) / 1e6);
+    AudioOutputUnitStop(a->au); a->backend = BK_NONE; null_start(a);
+    a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
+}
+#ifdef __ANDROID__
+// Android plays all of an app's streams through one shared endpoint, which lives until the last of them is closed. When that endpoint is what got stuck, an output restarted alone joins it
+// again through the others' streams: Rune Factory: Guardians of Azuma on an AYN Odin 3, asleep for 21 hours, restarted its three outputs 66 times in 50 s onto the endpoint of the day before
+// and stayed silent until the app was closed. So after a stall every output that does not play (stalled, or stopped and only held) gives its stream up, and the stalled ones are retried
+// together, after the last is closed. An output that was called back since the last tick keeps its stream: its endpoint works
+static void au_drop_silent(uint64_t t) {
+    int ms = 0;
+    for (int i = 0; i < AOMAX; i++) { aout *a = g_aos[i]; if (a && a->au && a->backend == BK_AU && a->wd_t != t) au_stall(a, t); }
+    for (int i = 0; i < AOMAX; i++) {
+        aout *a = g_aos[i]; if (!a || !a->au || a->backend == BK_AU) continue;
+        AudioUnitUninitialize(a->au);   // may take a second: a stuck stream's callback thread sits in a write
+        if (a->stalled && a->retry_ms > ms) ms = a->retry_ms;
+    }
+    uint64_t at = now_ns() + (uint64_t)ms * 1000000;
+    for (int i = 0; i < AOMAX; i++) if (g_aos[i] && g_aos[i]->stalled) g_aos[i]->retry_at = at;
+}
+#endif
 static void *au_watchdog(void *p) {
     (void)p; uint64_t last = now_ns();
     for (;;) {
         usleep(WD_TICK_MS * 1000);
         pthread_mutex_lock(&g_aos_lock);
-        uint64_t t = now_ns(), gap = t - last; last = t;
+        uint64_t t = now_ns(), gap = t - last; last = t; int stall = 0;
         for (int i = 0; i < AOMAX; i++) {
             aout *a = g_aos[i]; if (!a || !a->au) continue;
 #ifdef __ANDROID__
             if (!g_suspended && a->backend == BK_AU && dm_aaudio_route_stale(a->au)) {
                 AudioOutputUnitStop(a->au); a->backend = BK_NONE; au_go(a, t);
             }
+            // Paused or stopped for so long that the stream has ended: close it, or it keeps the device's endpoint through the whole sleep (see au_drop_silent)
+            if (a->backend != BK_AU && dm_aaudio_hold_ended(a->au)) AudioUnitUninitialize(a->au);
 #endif
             uint64_t n = atomic_load_explicit(&a->cb_n, memory_order_relaxed);
             if (a->backend != BK_AU || g_suspended || gap > 4ull * WD_TICK_MS * 1000000 || n != a->wd_n) {
                 if (a->backend == BK_AU && n != a->wd_n) a->retry_ms = 0;   // callbacks seen: a later stall starts the back-off from 1 s again
                 a->wd_n = n; a->wd_t = t;
             } else if (t - a->wd_t > WD_STALL_MS * 1000000ull) {
-                LOG("[RED] audio #%d: the device has not called back for %.0f ms while playing: the silent sink stands in, retrying the AudioUnit", a->id, (t - a->wd_t) / 1e6);
-                AudioOutputUnitStop(a->au); a->backend = BK_NONE; null_start(a);
-                a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
+                au_stall(a, t); stall = 1;
             }
             if (a->stalled && a->backend == BK_NULL && !g_suspended && t >= a->retry_at) {
                 null_stop(a); au_go(a, t);
                 if (a->backend == BK_AU) LOG("audio #%d: AudioUnit restarted", a->id);
             }
         }
+#ifdef __ANDROID__
+        if (stall) au_drop_silent(t);
+#else
+        (void)stall;
+#endif
         pthread_mutex_unlock(&g_aos_lock);
     }
     return NULL;
