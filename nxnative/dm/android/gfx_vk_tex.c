@@ -643,8 +643,23 @@ static int lin_copy(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {   // 1 = th
     if (stride % f->bpb || stride < (size_t)im->w * f->bpb || !vk_buf_at((uint64_t)(uintptr_t)t->mem, (uint64_t)stride * (im->h - 1) + (uint64_t)im->w * f->bpb, &b, &o) || o % f->bpb) return 0;
     // the GPU wrote it (a clear, a copy, a storage write): it holds that until the CPU writes its storage again, which its pages, set read-only, tell
     size_t len = stride * (im->h - 1) + (size_t)im->w * f->bpb;
-    if (im->gpu_w && !im->lin_mem) { nvn_dirty_protect(t->mem, len); im->lin_stamp = nvn_dirty_now(); im->lin_span = nvn_dirty_span(t->mem, len); im->lin_mem = t->mem; im->lin_len = len; return 1; }
-    if (im->gpu_w) { if (!nvn_dirty_since_span(im->lin_span, t->mem, len, im->lin_stamp)) return 1; nvn_dirty_release(im->lin_mem, im->lin_len); im->lin_mem = NULL; im->gpu_w = 0; im->lin_gen = 0; }
+    // Pages are shared: a write beside the texture marks it too, so its own bytes (a hash of them) say whether the CPU wrote it. HARVESTELLA's map multiplies
+    // its land's opacity by a 256x1 RGBA8 ramp, a linear texture of 1 KB inside a page of a small-texture pool that the GPU wrote: a write elsewhere on that page
+    // copied the ramp again from its storage, which held zeros, and the map lost its land while its markers stayed. DM_VK_LIN_HASH=1 (start-up, a profile env row) turns the
+    // hash on; else any write to its pages counts. With it on, each write beside such a texture hashes all of it: nothing for 1 KB, worth measuring for a large one
+    static int by_hash = -1; if (by_hash < 0) { const char *e = getenv("DM_VK_LIN_HASH"); by_hash = e && atoi(e); }
+    if (im->gpu_w && !im->lin_mem) {   // (the stamp and the protection come before the hash: a write racing it is seen at the next lookup)
+        im->lin_stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, len); im->lin_span = nvn_dirty_span(t->mem, len); im->lin_mem = t->mem; im->lin_len = len;
+        im->lin_hash = by_hash ? pkg_hash(t->mem, len) : 0; return 1; }
+    if (im->gpu_w) {
+        if (!nvn_dirty_since_span(im->lin_span, t->mem, len, im->lin_stamp)) return 1;
+        uint64_t s0 = nvn_dirty_now();
+        if (by_hash && im->lin_mem == t->mem && im->lin_len == len) {
+            nvn_dirty_protect(t->mem, len);
+            if (pkg_hash(t->mem, len) == im->lin_hash) { im->lin_stamp = s0;
+                static int nl; if (nl++ < 16) VKLOG("linear texture %ux%u nvn format %#x at %p: its pages were written, its bytes were not and the GPU wrote it: kept", im->w, im->h, t->d.format, (const void *)t->mem);
+                return 1; } }
+        nvn_dirty_release(im->lin_mem, im->lin_len); im->lin_mem = NULL; im->gpu_w = 0; im->lin_gen = 0; }
     VkCommandBuffer cb = vk_upload_cmd();
     if (im->lin_gen == g_up_gen) return 1;
     im->lin_gen = g_up_gen;
