@@ -1,12 +1,16 @@
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from host_java import needs_jdk  # noqa: E402
 SOURCE = ROOT / 'nxnative/dm/android/java/org/nx2a/AudioChoices.java'
 
 class AudioChoicesTest(unittest.TestCase):
+    @needs_jdk
     def test_call_only_device_is_hidden_and_media_keeps_its_name(self):
         stub = '''package android.media; public class AudioDeviceInfo {
  public static final int TYPE_BUILTIN_SPEAKER=2, TYPE_BLUETOOTH_SCO=7, TYPE_BLUETOOTH_A2DP=8, TYPE_HDMI=9, TYPE_HDMI_ARC=10, TYPE_USB_DEVICE=11, TYPE_USB_HEADSET=22, TYPE_BLE_HEADSET=26, TYPE_BLE_SPEAKER=27;

@@ -313,7 +313,7 @@ class ConstantBufferAddressTests(unittest.TestCase):
         require_dotnet10(dotnet)
         packages = cached_packages()
         with tempfile.TemporaryDirectory(prefix='nx2a_cbuf_') as directory:
-            work = Path(directory)
+            work = Path(directory).resolve()   # macOS: /var is a link to /private/var, and MSBuild finds its restored assets only under one of the two
             project = work/'Check.csproj'
             project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
                                '<TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable>'
