@@ -17,7 +17,7 @@
 
 // Guest 32-bit address space regions inside [g_guest32_base, g_guest32_base + 4 GiB)
 #define ARM32_MOD_START        0x00400000u   // guest ELF32 modules (aligned to 64 KiB)
-#define ARM32_MOD_END          0x08000000u   // 124 MiB for modules
+#define ARM32_MOD_END          0x08000000u   // 124 MiB for modules; one that does not fit lies at the end of the heap region (g_arm32_heap_end)
 #define ARM32_TLS_START        0x0A000000u   // guest TLS / ThreadLocalRegion pool (16 MiB)
 #define ARM32_TLS_SIZE         0x01000000u
 #define ARM32_AUX_START        0x0B000000u   // guest scratch/argv/env/movie input allocations (80 MiB: 0x0B000000..0x10000000)
@@ -124,6 +124,7 @@ _Static_assert(offsetof(arm32_ctx_t, host_sp_save) == ARM32_CTX_HOST_SP_OFF, "ho
 #ifdef DM_ARM32_IMPL
 extern int g_is_arm32;
 extern uint8_t *g_guest32_base;
+extern uint32_t g_arm32_heap_end;   // the heap region ends here: ARM32_HEAP_START + ARM32_HEAP_SIZE, less the modules too big for the module region
 extern arm32_mod_desc_t *g_arm32_mod_dir[65536];
 void arm32_runtime_init(void);
 void arm32_register_module(arm32_mod_desc_t *desc);
@@ -144,6 +145,7 @@ int arm32_hle_implements(const char *name);
 #else
 __attribute__((weak)) int g_is_arm32;
 __attribute__((weak)) uint8_t *g_guest32_base;
+__attribute__((weak)) uint32_t g_arm32_heap_end = ARM32_HEAP_START + ARM32_HEAP_SIZE;
 __attribute__((weak)) void arm32_runtime_init(void) {}
 __attribute__((weak)) void arm32_register_module(arm32_mod_desc_t *desc) { (void)desc; }
 __attribute__((weak)) arm32_ctx_t *arm32_thread_ctx(void) { return NULL; }
