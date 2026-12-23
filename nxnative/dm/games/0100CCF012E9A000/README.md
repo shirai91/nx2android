@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `0100CCF012E9A000` |
-| Tested with nx2android | `v0.5.0` |
+| Tested with nx2android | `v0.5.1` |
 | Tested build and device | v458752 1.1.5c AYN Odin 2 (Adreno 740, Turnip) |
 | App package | `org.nx2a.enderlilies` |
 
@@ -26,7 +26,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 | Adreno 740 | KIMCHI turnip v26.0.0_R8 | 1.1.5c | `v0.5.0` | plays: the title, a new save, the first hour of the game |
+| AYN Odin 2 | Adreno 740 | KIMCHI turnip v26.0.0_R8 | 1.1.5c | `v0.5.1` | plays: the title, a new save, the first hour of the game |
 
 ## Options
 
