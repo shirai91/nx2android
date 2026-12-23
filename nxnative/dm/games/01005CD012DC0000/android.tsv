@@ -1,0 +1,24 @@
+# Perky Little Things on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Defold engine on SDK 10.4.1, Vulkan (not NVN): main's Vulkan calls go to the device's Vulkan driver through dm/android/vk_android.c.
+# Tested 2026-12-17 on the AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15) with Mesa Turnip 27.0.0-devel: boot, the title, the first scenes by touch,
+# save commits in the log; 60 fps (0 late frames in 1200), 0 audio underruns.
+# Fixes that came with it (core): vi::CreateLayer with LayerCreationSettings (hle_vi.c); the debug extensions listed to the game (Defold always asks for
+# VK_EXT_debug_report) and at most 127 device extensions handed out (Defold asserts fewer than 128) in vk_android.c.
+# Handheld by default: the Switch's touch panel is 1280x720 in both modes and Defold takes its values as window pixels, so docked (1920x1080) taps landed
+# at two thirds of where they were made; handheld the game makes a 1280x720 layer and taps land where they are (checked by the user 2026-12-17).
+# 2026-12-18, Odin 3, Turnip Gen8 V39 (patched): a fresh port, the intro, the game's own options (it starts in English whatever DM_LANG says: its language is
+# its own setting, kept in its save), the first level by touch (panning, an item found), Main menu, a forced stop and a relaunch (the language and the level list load;
+# a level left unfinished starts again, as the game keeps finished levels only). 10 save commits, no [RED] line. Audio: AudioOut, 2 channels; in 2 minutes 0 device
+# underruns and 0 ms zero-padded (2000 callbacks every 10 s), and the game's own PCM (DM_AUDIO_DUMP) has no gap: the dropouts the user heard were not reproduced.
+# Not tested yet: a whole play-through, the controller, Qualcomm's own driver since the Vulkan fixes.
+status	playable
+tested	1.0.0 AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15; Mesa Turnip Gen8 V39)
+package	org.nx2a.perkylittlethings
+orientation	landscape
+vulkan_driver	turnip
+# Handheld only (game.tsv op_mode handheld): DM_OPMODE_LOCK keeps it there and takes the pause menu's Mode row away, so docked cannot be picked
+env	DM_OPMODE_LOCK=1
+setting	docked=0
+setting	overlay=0
+readme_image	docs/images/perky-little-things.jpg
+readme_tag	v0.5.1
