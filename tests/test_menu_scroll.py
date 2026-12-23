@@ -38,6 +38,7 @@ const uint8_t *dm_overlay_font(void) { return font; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
 int dm_menu_external_size_available(void) { return 0; }
+int dm_auto_external(void) { return -1; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
 int dm_menu_btn_autohide(void) { return 0; }
@@ -116,7 +117,9 @@ int main(int argc,char **argv) {
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
-int dm_menu_external_size_available(void) { return 0; }
+static int external_rows;
+int dm_menu_external_size_available(void) { return external_rows; }
+int dm_auto_external(void) { return external_rows ? 1 : -1; }
 int dm_menu_audio_available(void) { return 0; }
 static int menu_btn_available = 1;
 int dm_menu_btn_available(void) { return menu_btn_available; }
@@ -226,6 +229,19 @@ int main(void) {
         assert(ov_menu_scroll_slot(1,0,0)==0 && ov_menu_scroll_slot(1,1,0)==0);
         assert(ov_menu_scroll_slot(1,0,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
         assert(ov_menu_scroll_slot(1,1,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
+        // Both external settings scroll above the pinned Exit / Resume controls.
+        external_rows=1; menu_tab(1); actions=0;
+        int bottom=ov_menu_scroll_limit(1);
+        atomic_store(&g_menu_scroll,bottom*OVM_SCROLL_UNITS);
+        const int expected[]={OVM_EXTERNAL_SIZE, OVM_AUTO_EXTERNAL, OVM_EXIT, OVM_RESUME};
+        for (int i=0;i<4;i++) {
+            int row=i<2 ? OVM_ROWS-3+i : OVM_ROWS-1;
+            assert(ov_menu_scroll_rowrect(p,1,bottom,row,r));
+            x=r[0]+r[2]*(i==2 ? .25f : .75f); y=r[1]+r[3]/2;
+            touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H); touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
+            assert(last_action==expected[i] && actions==i+1);
+        }
+        external_rows=0; menu_tab(0);
         if (p[0] > 0) {   // the bottom row's split, on a screen where the panel's x offset is not 0 (the #463 case): Exit game on the left half, Resume on the right
             atomic_store(&g_menu_tab,0); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
             float rr[4]; ov_menu_scroll_rowrect(p,0,0,OVM_ROWS-1,rr); float ry=rr[1]+rr[3]/2;
