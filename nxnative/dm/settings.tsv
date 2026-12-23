@@ -15,6 +15,7 @@ DM_AMIIBO_DIR	str		debug	start	hle_sdk16.c	the folder of the virtual amiibo appl
 DM_AOC_DIR	str		porter	?	hle_fs.c hle_misc.c	the folder of the add-on content (DLC) the porter installed
 DM_AOC_OWNED	int		debug	?	hle_misc.c	
 DM_AUDIO	int		debug	start	hle_audio.c	silent sink (Android defaults to real output)
+DM_AUDIO_AHEAD_MS	int	0	profile	start	hle_audio.c	the device plays an AudioOut this many ms (1..40) behind the game's queue, so the game's audio thread may refill it that much later without a gap
 DM_AUDIO_DUMP	str		debug	?	hle_audio.c	
 DM_AUDIO_MUTE	bool		debug	?	hle_audio.c	diagnostic: the whole real-output path (AudioUnit callback pacing, background take-over) but with the output silenced (lifecycle tests on the Mac without noise)
 DM_AUDREN_CATCHUP_FRAMES	int		profile	start	hle_audren.c	catch-up frames (a frame rendered on the updating thread when nothing was rendered since the last update) only while fewer than this many frames have been rendered; unset: always. For games that update several times per renderer event and stream from looping voice buffers (Fire Emblem: Three Houses: 200)

@@ -25,6 +25,7 @@ typedef struct {
     struct { gbuf *b; void *ptr; uint64_t size; } q[QMAX]; _Atomic uint32_t q_head, q_tail;   // Pending: written by the game side, read by the output side (see h_au_Append)
     gbuf *rel[RELMAX]; _Atomic uint32_t rel_head, rel_tail; // Released: written by the output side, read by the game side
     uint64_t pos;                      // Bytes already played of the current block
+    uint8_t *ahead; uint64_t ahead_cap, ahead_n, ahead_r;   // DM_AUDIO_AHEAD_MS: samples taken from the queue before the device needs them (ring: size, fill, read position; touched only by the consumer)
     _Atomic uint64_t played;           // Bytes of the game's blocks played since the open (the silence of an underrun is not counted)
     AudioUnit au;
     _Atomic int backend;               // BK_*: lifecycle writes hold g_aos_lock; device callbacks and the silent sink read it without that lock
@@ -128,6 +129,35 @@ static void pull(aout *a, uint8_t *dst, uint64_t n) {
     }
 }
 
+// DM_AUDIO_AHEAD_MS=N (1 to 40, a profile's env; off without it): the device plays N ms behind the queue, so the game gets its blocks back N ms sooner and its thread may wake that much later
+// before the sound breaks off. FINAL FANTASY RESONANCE's CRIWARE output holds three blocks of 5 ms and refills them every 10 to 15 ms; on an AYN Thor its thread came 0.6 to 5.7 ms late about
+// once a minute (every block released, none appended for 12 to 19 ms), each time a gap of 5 ms. The samples held here count as played
+static uint64_t ahead_bytes(int ch) {
+    const char *e = getenv("DM_AUDIO_AHEAD_MS"); int ms = e ? atoi(e) : 0;
+    return ms <= 0 ? 0 : (uint64_t)(ms > 40 ? 40 : ms) * (RATE / 1000) * 2u * (unsigned)ch;
+}
+static uint64_t queued_bytes(const aout *a) {   // consumer side: what pull() can give without an underrun
+    if (atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) return 0;
+    uint32_t h = atomic_load_explicit(&a->q_head, memory_order_relaxed), t = atomic_load_explicit(&a->q_tail, memory_order_acquire);
+    uint64_t n = 0; for (uint32_t i = h; i != t; i++) n += a->q[i & (QMAX - 1)].size;
+    return n > a->pos ? n - a->pos : 0;
+}
+static void pull_ahead(aout *a, uint8_t *dst, uint64_t n) {
+    if (!a->ahead) { pull(a, dst, n); return; }
+    while (n && a->ahead_n) {
+        uint64_t k = a->ahead_cap - a->ahead_r; if (k > a->ahead_n) k = a->ahead_n; if (k > n) k = n;
+        memcpy(dst, a->ahead + a->ahead_r, k);
+        dst += k; n -= k; a->ahead_n -= k; a->ahead_r = (a->ahead_r + k) % a->ahead_cap;
+    }
+    if (n) pull(a, dst, n);   // nothing held: straight from the queue, an underrun when that is empty too
+    for (uint64_t q; a->ahead_n < a->ahead_cap && (q = queued_bytes(a)) != 0;) {
+        uint64_t w = (a->ahead_r + a->ahead_n) % a->ahead_cap, k = a->ahead_cap - a->ahead_n;
+        if (k > a->ahead_cap - w) k = a->ahead_cap - w;
+        if (k > q) k = q;
+        pull(a, a->ahead + w, k); a->ahead_n += k;
+    }
+}
+
 // A six-channel output (front-left front-right center LFE back-left back-right) goes to the device as stereo, downmixed here with the audio renderer's default Q15 coefficients (hle_audren.c):
 // Core Audio's own 6 → 2 mapping keeps only the front pair, so voices on the center (Luigi's Mansion 3) and the back channels were silent. The queue still takes all six guest channels,
 // in blocks through a stack buffer (no allocation in the real-time callback)
@@ -138,13 +168,13 @@ static int device_channels(const aout *a) { return a->ch == 6 ? 2 : a->ch; }
 static int pull_begin(aout *a) { return !atomic_exchange_explicit(&a->pulling, 1, memory_order_acquire); }
 static void pull_end(aout *a) { atomic_store_explicit(&a->pulling, 0, memory_order_release); }
 static void pull_device(aout *a, uint8_t *dst, uint64_t bytes) {
-    if (a->ch != 6) { pull(a, dst, bytes); return; }
+    if (a->ch != 6) { pull_ahead(a, dst, bytes); return; }
     enum { BLOCK = 128, CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
     int16_t scratch[BLOCK * 6], *out = (int16_t *)dst;
     uint64_t frames = bytes / (2 * sizeof *out);
     while (frames) {
         uint64_t n = frames < BLOCK ? frames : BLOCK;
-        pull(a, (uint8_t *)scratch, n * 6 * sizeof *scratch);
+        pull_ahead(a, (uint8_t *)scratch, n * 6 * sizeof *scratch);
         for (uint64_t i = 0; i < n; i++) {
             const int16_t *p = scratch + 6 * i;
             int64_t c = (int64_t)p[2] * CC + (int64_t)p[3] * CL;
@@ -353,6 +383,7 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
     atomic_init(&a->null_run, 0); atomic_init(&a->notify_run, 1);
     atomic_init(&a->notify_pending, 0); atomic_init(&a->notify_armed, 0);
     a->notify_sem = dispatch_semaphore_create(0); a->id = atomic_fetch_add(&nopen, 1);
+    a->ahead_cap = ahead_bytes(ch); if (a->ahead_cap && !(a->ahead = malloc(a->ahead_cap))) die("AudioOut: out of memory");
     pthread_create(&a->notify_th, NULL, event_notify, a);
     if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
     objmap_put(g, a);
@@ -410,7 +441,7 @@ static void au_stop_at(void *g, void *lr) {   // lr NULL: the stop inside Close,
         uint32_t released = atomic_load_explicit(&a->rel_tail, memory_order_relaxed);
         for (uint32_t i = head; i != tail; i++)
             a->rel[released++ & (RELMAX - 1)] = a->q[i & (QMAX - 1)].b;
-        a->pos = 0;
+        a->pos = a->ahead_n = a->ahead_r = 0;
         atomic_store_explicit(&a->q_head, tail, memory_order_release);
         atomic_store_explicit(&a->rel_tail, released, memory_order_release);
         pthread_mutex_unlock(&a->m);
@@ -435,7 +466,7 @@ static void au_close(void *g, void *lr) {
     while (atomic_load_explicit(&a->pulling, memory_order_acquire)) sched_yield();   // a late device callback still in pull() (pull_begin)
     dispatch_release(a->notify_sem);
     if (a->rel_sem) dispatch_release(a->rel_sem);
-    pthread_mutex_destroy(&a->m); free(a);
+    pthread_mutex_destroy(&a->m); free(a->ahead); free(a);
 }
 HLE_FORCE("_ZN2nn5audio13CloseAudioOutEPNS0_8AudioOutE", "close the audio output", void, h_au_Close, void *g) { au_close(g, __builtin_return_address(0)); }
 HLE_FORCE("_ZN2nn5audio16GetAudioOutStateEPKNS0_8AudioOutE", "playback state", int, h_au_State, const void *g) { return atomic_load_explicit(&ao(g)->state, memory_order_acquire); }
