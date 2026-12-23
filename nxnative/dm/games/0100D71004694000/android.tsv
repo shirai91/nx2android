@@ -1,0 +1,18 @@
+# Minecraft on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Vulkan, not NVN: its calls go to the device's Vulkan driver (dm/android/vk_android.c).
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.26.45, German, handheld, Turnip Gen8 V39-patched, 2026-12-18:
+# - first start, the character choice, a new survival world, walking, mining, a death and the respawn, inventory, pause menu, save and quit, the world loaded again three times.
+# - The first run's "Play Minecraft" started no world: the game refuses one while the player's skin is not ready yet, and saves here are faster than that (patches.py). With the patch it starts.
+# - The main menu's local mode: switched on and back, the world played, saved and loaded in both. No second console was there to join.
+# - Worlds need no socket: created, loaded and saved without game.tsv's sock_loopback.
+# - 60 fps in the world (single late frames while a world loads), about one cpu core, the GPU 30% busy at 401 MHz, 1.3 GB of memory.
+# - Sound (DM_AUDIO_DUMP, 106 s): no repeated and no silent blocks, 0 underruns.
+# - The log's one [RED] line, CreateH264Decoder not in the media module, is the game asking for an optional decoder.
+# Not played: the Nether, the End, big worlds, docked mode, split screen, local play with others, vibrant visuals; the system's Vulkan driver was not tried.
+status	playable
+tested	1.26.45 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.minecraft
+orientation	landscape
+# at most 1 frame waits for the present thread: 59 ms from the game's present to the screen, 93 ms without (AYN Thor, 2026-12-18)
+env	DM_VK_AHEAD=1
+readme_image	docs/images/minecraft.jpg
+readme_tag	v0.5.1

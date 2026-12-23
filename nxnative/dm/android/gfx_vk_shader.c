@@ -21,7 +21,7 @@ static const uint8_t *g_bundle; static uint32_t g_nent; static const bent *g_ent
 // and reflection headers stay untouched until their shader is requested.
 void vk_shaders_open(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC); struct stat st;
-    if (fd < 0 || fstat(fd, &st)) { if (getenv("DM_GL_ACTIVE")) VKLOG("no shader bundle at %s: an OpenGL ES game (gl_android.c) needs none", path);
+    if (fd < 0 || fstat(fd, &st)) { if (getenv("DM_GL_ACTIVE") || getenv("DM_VK_GUEST_ACTIVE")) VKLOG("no shader bundle at %s: an OpenGL ES or Vulkan game (gl_android.c, vk_android.c) needs none", path);
                                     else VKLOG("[RED] no shader bundle at %s: nothing will be drawn", path); if (fd >= 0) close(fd); return; }
     const uint8_t *b = st.st_size >= 12 ? mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED; close(fd);
     if (b == MAP_FAILED || memcmp(b, "DMSV", 4)) { VKLOG("[RED] %s is not a shader bundle", path); if (b != MAP_FAILED) munmap((void *)b, (size_t)st.st_size); return; }

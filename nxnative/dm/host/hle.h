@@ -14,6 +14,7 @@ typedef uint32_t Result;   // nn::Result: w0, 0 = success
 #define RES_FAIL 0x2A2u      // Generic failure (cut features such as networking uniformly return this)
 
 // Guest address → host object side table
+void *hle_vk_import(const char *name);   // hle.c: the device driver's entry point for a vk* name, NULL without one
 void *objmap_get(const void *guest);
 void objmap_put(const void *guest, void *host);
 void *objmap_del(const void *guest);

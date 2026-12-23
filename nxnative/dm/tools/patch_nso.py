@@ -42,7 +42,10 @@ FAR, FRONT = NEAR_PATCH_OFF > 0x7000000, 0x2000000
 # order, so the last site's stub ends up about as far from it as the text is long. The first pass tries the gap that keeps every site in reach; when the patch area does not fit there
 # (Monster Hunter Rise: 3.6 MB), the rewriter runs again with exactly the size it needs (DM_PATCH_FRONT, set only by that rerun) and B() checks every branch
 BIG_TEXT = FAR and segs[0][2] + FRONT > 0x8000000 - 0x10000
-if BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x8000000 - 0x10000 - segs[0][2]) & ~0xFFFF
+# A text longer than the reach itself (Minecraft 1.26.45 main: 257 MB) keeps sites no patch area reaches with one B, wherever it sits: those jumps go through islands, single B words in the
+# alignment padding between functions ("Islands" below). The patch area's place only decides how many need one, so it gets a fixed gap
+HUGE_TEXT = FAR and segs[0][2] > 0x8000000 - 0x20000
+if BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x1000000 if HUGE_TEXT else (0x8000000 - 0x10000 - segs[0][2]) & ~0xFFFF)
 IMG = bytearray(segs[2][1] + segs[2][2] + (0 if FAR else bss))
 for i, (fo, mo, sz) in enumerate(segs):
     raw = d[fo:fo + csz[i]]
@@ -236,7 +239,9 @@ def site_br(ins, base, count):
     ops = []; hi, lo = dl >> 12, dl & 0xFFF
     while hi: h = min(hi, 0xFFF); ops.append(op(16, 16, h, 1)); hi -= h
     if lo: ops.append(op(16, 16, lo, 0))
-    assert len(ops) <= 12
+    if len(ops) > 12:   # a table more than 192 MB from the patch area (Minecraft main): the distance in x17, restored once more
+        assert dl < 1 << 32
+        ops = [0xD2800000 | (dl & 0xFFFF) << 5 | 17, 0xF2A00000 | (dl >> 16) << 5 | 17, (0x8B000000 if delta >= 0 else 0xCB000000) | 17 << 16 | 16 << 5 | 16, LDUR(17, 31, -24)]   # movz; movk lsl #16; add / sub x16, x16, x17
     for o in ops: emit(o)
     emit(BR(16))
     while here() < padbase: emit(NOP)
@@ -474,11 +479,12 @@ _, penc, cenc, tenc = IMG[ehs:ehs + 4]
 o = ehs + 4
 _, s = rd(o, penc); o += s
 nfde, s = rd(o, cenc); o += s
-starts = set()
+starts = set(); fdes = []
 for _ in range(nfde):
     a, s = rd(o, tenc); o += s
-    _, s = rd(o, tenc); o += s
+    f, s = rd(o, tenc); o += s
     starts.add(a)
+    if HUGE_TEXT: fdes.append((a, f))
 starts = sorted(x for x in starts if x < TEXT_END)
 
 # ---- Linear scan to find all rewrite points (not relying on register read/write reports) ----
@@ -487,6 +493,57 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nso_code
 DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md)
 CODE_RANGES = list(zip([0] + [e for _, e in DATA_BLOCKS], [s for s, _ in DATA_BLOCKS] + [TEXT_END]))
+
+# ---- Islands (HUGE_TEXT only) ----
+# A jump between a site and its stub that no single B reaches goes over B words in the text's own padding. Padding is a gap of one to three words between the end of one function's unwind
+# entry and the start of the next one's, at a 16-byte boundary, that holds nothing but zeros (udf) or nops: no path runs through it and nothing reads it (Minecraft main: about 22,000 words in every 16 MB)
+def padding_words():
+    R = []
+    for a, f in fdes:
+        # an FDE: length u32, CIE pointer u32, first address (sdata4 from itself, the encoding the compilers use), length u32; another encoding does not give back the table's address
+        if a >= TEXT_END: continue
+        pb, size = struct.unpack_from('<iI', IMG, f + 8)
+        assert f + 8 + pb == a, f'islands: the unwind entry {f:#x} is not pc-relative sdata4'
+        R.append((a, a + size))
+    R.sort(); out, end = [], 0
+    for a, b in R:
+        if 0 < a - end <= 12 and a % 16 == 0 and end % 4 == 0 and not any(s < a and end < e for s, e in DATA_BLOCKS):
+            if all(w in (0, 0xD503201F) for w in struct.unpack_from(f'<{(a - end) // 4}I', IMG, end)): out += range(end, a, 4)
+        end = max(end, b)
+    return out
+class Islands:
+    """Free padding words, each taken once. take_up(a): the lowest free one at or above a; take_down(a): the highest at or below a (None when there is none)"""
+    def __init__(self, words):
+        self.w, n = words, len(words); self.up, self.dn = list(range(n + 1)), list(range(n + 1))   # dn is shifted by one: dn[i + 1] for word i, 0 = none
+        self.by_target, self.used = {}, 0
+    @staticmethod
+    def root(t, i):
+        r = i
+        while t[r] != r: r = t[r]
+        while t[i] != r: t[i], i = r, t[i]
+        return r
+    def take(self, i): self.up[i] = i + 1; self.dn[i + 1] = i; self.used += 1; return self.w[i]
+    def take_up(self, a, most):
+        i = self.root(self.up, bisect.bisect_left(self.w, a))
+        return self.take(i) if i < len(self.w) and self.w[i] <= most else None
+    def take_down(self, a, least):
+        i = self.root(self.dn, bisect.bisect_right(self.w, a))
+        return self.take(i - 1) if i and self.w[i - 1] >= least else None
+import bisect
+REACH = (1 << 27) - 4
+islands = Islands(padding_words()) if HUGE_TEXT else None
+def B(frm, to):
+    direct = nso_asm.B
+    if not islands or -REACH <= to - frm <= REACH: return direct(frm, to)
+    for w in islands.by_target.get(to, ()):   # one to the same place in reach
+        if abs(w - frm) <= REACH: return direct(frm, w)
+    lo, hi = max(frm, to) - REACH, min(frm, to) + REACH   # where one island does it: the lowest free one, which leaves the higher ones to the sites farther up
+    w = islands.take_up(lo, hi) if lo <= hi else None
+    if w is None: w = islands.take_down(frm + REACH, frm + 4) if to > frm else islands.take_up(frm - REACH, frm - 4)   # several: as far as it goes, then on from there
+    assert w is not None, f'no free padding word for an island between {frm:#x} and {to:#x}'
+    struct.pack_into('<I', IMG, w, B(w, to))
+    islands.by_target.setdefault(to, []).append(w)   # only now: on its own way on, w must not find itself
+    return direct(frm, w)
 md_lite = Cs(CS_ARCH_ARM64, CS_MODE_ARM)   # no details: the x18 scan reads only the operand text
 R18 = re.compile(r'\b[xw]18\b')
 def x18_words(lo, hi):
@@ -1403,4 +1460,5 @@ with open(P('obs.tsv'), 'w') as f:
     f.write(f'# BUILD_ID\t{BUILD_ID}\n')
     for off, oid, ow, why in obs: f.write(f'{off:#x}\t{oid}\t{ow}\t{why}\n')
 print(NAME, stats, 'cuts', len(cuts), 'obs', len(obs), 'patch', len(patch), 'PATCH_OFF', hex(PATCH_OFF), 'slot_refs', len(fix), 'gates', len(gates))
+if islands: print(NAME, f'islands: {islands.used} of {len(islands.w)} padding words')
 if DATA_BLOCKS: print(NAME, 'data blocks left alone:', ', '.join(f'{s:#x}..{e:#x}' for s, e in DATA_BLOCKS))

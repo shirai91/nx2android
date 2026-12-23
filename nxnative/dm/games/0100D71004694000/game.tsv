@@ -1,0 +1,34 @@
+# Minecraft (Bedrock Edition; RenderDragon on bgfx, Cohtml menus, FMOD), SDK 20.5.14, update v10485760 = 1.26.45 (the game shows v26.45).
+# Renders with Vulkan: main imports no graphics API and looks vkGetInstanceProcAddr up through nn::ro::LookupSymbol; subsdk0 (NVIDIA's Vulkan driver) is not loaded.
+# main has 257 MB of code, more than a branch reaches: the rewriter goes over islands in the padding between functions (dm/tools/patch_nso.py "Islands").
+
+# ---- Identity ----
+title_id	0100D71004694000
+program_id	0100D71004694000
+
+# ---- App ----
+name	Minecraft
+ipa	Minecraft.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v10485760	1.26.45	main=b44bfa847bc73690beed7a35bad260ea	sdk=14113deb20490afc27a1ed12d6930d8b
+package	v10485760
+shader_versions	v10485760
+
+# ---- Files ----
+modules	main sdk
+romfs_marker	resource_packs/vanilla/__brarchive/font/smooth.brarchive
+zip_store	.bin:.dat:.fsb:.hdr:.ldb:.nro:.ogg:.otf:.png:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself
+# (seen on the AYN Thor: address regions up to +3.34 GB of the alias region)
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_note	Minecraft has no NVN shaders (the SPIR-V in renderer/materials goes to the Vulkan driver)
