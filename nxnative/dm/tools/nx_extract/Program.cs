@@ -332,10 +332,16 @@ static class P {
     // Copy out file by file; files identical to the same path in the compare dir become APFS clones instead
     static void Copy(IFileSystem fs, string dst, string cmpDir) {
         long n = 0, cloned = 0, bytes = 0, written = 0; byte[] buf = new byte[4 << 20], cb = new byte[4 << 20];
+        var createdDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (DirectoryEntryEx e in fs.EnumerateEntries("*", SearchOptions.RecurseSubdirectories)) {
             string rel = e.FullPath.TrimStart('/'), op = Path.Combine(dst, rel);
-            if (e.Type == DirectoryEntryType.Directory) { Directory.CreateDirectory(op); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(op)); n++; bytes += e.Size;
+            if (e.Type == DirectoryEntryType.Directory) {
+                if (createdDirs.Add(op)) Directory.CreateDirectory(op);
+                continue;
+            }
+            string parent = Path.GetDirectoryName(op);
+            if (createdDirs.Add(parent)) Directory.CreateDirectory(parent);
+            n++; bytes += e.Size;
             using var f = new UniqueRef<IFile>();
             fs.OpenFile(ref f.Ref, e.FullPath.ToU8Span(), OpenMode.Read).ThrowIfFailure();
             string cp = cmpDir == null ? null : Path.Combine(cmpDir, rel);

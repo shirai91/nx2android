@@ -12,7 +12,7 @@
 #   settings.txt   the pause menu's first-launch defaults (the profile's setting rows, then the port's: --touch); the installer never replaces the player's own
 #   nx2a-data.json what the pack is: the game, the package, the version, the device features the profile requires (android.tsv requires), which the installer checks
 # Big trees are hard links into the extraction when the volume allows, so the pack takes no extra space; the pack is rebuilt whole when anything in it changes.
-import json, os, shutil, time
+import concurrent.futures as cf, json, os, shutil, time
 from pathlib import Path
 
 from porter.upstream import settings_registry
@@ -30,12 +30,31 @@ def link_or_copy(src, dst):
     except OSError: shutil.copy2(src, dst)
 
 
-def link_tree(src, dst):   # (files, bytes)
+def link_tree(src, dst):   # (files, bytes); bounded parallel links/copies, without materializing the tree
+    workers = max(2, min(12, os.cpu_count() or 4))
+    limit = workers * 2
     n = b = 0
-    for root, _, files in os.walk(src):
-        for f in files:
-            s = Path(root) / f
-            link_or_copy(s, dst / s.relative_to(src)); n += 1; b += s.stat().st_size
+
+    def one(s):
+        size = s.stat().st_size
+        link_or_copy(s, dst / s.relative_to(src))
+        return size
+
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = set()
+        for root, _, files in os.walk(src):
+            for name in files:
+                pending.add(pool.submit(one, Path(root) / name))
+                if len(pending) >= limit:
+                    done, pending = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+                    for future in done:
+                        b += future.result()
+                        n += 1
+        while pending:
+            done, pending = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+            for future in done:
+                b += future.result()
+                n += 1
     return n, b
 
 
