@@ -1,0 +1,13 @@
+# HARVESTELLA on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine on NVN, SDK 13; update v131072 (display 1.0.2). Modules main, subsdk0, sdk.
+# Memory: Unreal reserves a 62 GB address region, so a 64 GB alias region, kept writable whole (alias_writable) so the
+# kernel does not run out of mappings (game.tsv).
+# Brought up 2026-12-15 on AYN Thor, AYN Odin 2 Mini (Snapdragon 8 Gen 2, Adreno 740) and AYN Odin 3 (Snapdragon 8 Elite,
+# Adreno 830) with Turnip StevenMX V39 (patched): title, a new save and the first area play at 30 and 60 fps, with dips
+# in some scenes. About 3 to 4 hours played. Known issue: the map sometimes draws its markers but not the land outlines.
+status	playable
+tested	v131072 (1.0.2) AYN Thor and Odin 2 Mini (Adreno 740), AYN Odin 3 (Adreno 830); Turnip StevenMX V39 (patched)
+package	org.nx2a.harvestella
+orientation	landscape
+readme_image	docs/images/harvestella.jpg
+readme_tag	v0.5.1
