@@ -2001,6 +2001,14 @@ static int fps_step_cap(void) {
     return t <= 0 ? 0 : __atomic_load_n((uint32_t *)(dm_fps_state + 4), __ATOMIC_RELAXED) || t <= 30 ? 30 : 60;
 }
 static int fstep_on(void) { return fps_step_cap() != 0; }   // the host decides the steps in whole vsyncs
+// The pause menu's Frame rate row (DM_FPS_CHOICE) changes DM_FPS_TARGET while the game runs: the state page takes it at the next present, so the steps follow it at once. loader.c wrote the
+// target the game started with; a game whose own limit was chosen (0) stays with it, since its first frames were not stepped by the host
+static void fps_state_choice(void) {
+    const char *c = getenv("DM_FPS_CHOICE"); if (!c || c[0] != '1' || !fstep_on()) return;
+    int t = dm_pacing_target(NULL); if (!t) return;
+    float f = (float)t; uint32_t b; memcpy(&b, &f, sizeof b);
+    if (__atomic_load_n((uint32_t *)dm_fps_state, __ATOMIC_RELAXED) != b) __atomic_store_n((uint32_t *)dm_fps_state, b, __ATOMIC_RELAXED);
+}
 static nvn_fstep g_fs;   // present thread only
 static nvn_fgpu g_fg;   // the GPU time at kmin and at the current hold (nvn_fstep_gpu_slowed)
 static _Atomic int g_fs_k;   // the hold presentation follows (0 = not decided yet)
@@ -2215,6 +2223,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         g_frame++; return;
     }
     dm_fps_lock_tick();
+    if (dm_fps_state) fps_state_choice();
     if (dm_fps_state) { static int was; int c = fps_step_cap(); if (c != was) { LOG("[nvn] frame step cap %d → %d fps at present %llu%s", was, c, (unsigned long long)o->presents, c == 30 && was == 60 ? " (prerendered movie)" : ""); was = c; } }
     if (dm_fps_state) dyn_scale_tick(o->presents);
     else engine_dyn_tick(o->presents);
