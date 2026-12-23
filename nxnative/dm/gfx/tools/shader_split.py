@@ -1425,6 +1425,7 @@ def ard_shaders(path, rel, ents, out):
                     if b'\x91\x68\x86\x19' in z: out.extend(glslc_shaders(z, lab, need=False))
 
 UE_LEGACY = 'UE legacy pak'
+UE_IOSTORE = 'UE inline IoStore'
 def ue_legacy_jobs(files, parts=64):
     """Legacy Unreal paks (version 4, DRAGON QUEST XI S: pakchunk0-Switch.pak and pakchunk1-Switch.pak, 13.8 GB, and the update's *_0_P.pak): the engine mounts them all as one view, and a patch pak
     (name ending in _P.pak) wins over the others for the same path. Version 8 reads shader archives (Unreal 4.22, Minecraft Dungeons) and the shaders a game keeps inline instead
@@ -1456,9 +1457,25 @@ def ue_legacy_jobs(files, parts=64):
         cur[(p, r)].append(name); size += raw
         if size >= step: jobs += [(p_, r_, (UE_LEGACY, tuple(ns))) for (p_, r_), ns in cur.items()]; cur, size = collections.defaultdict(list), 0
     jobs += [(p_, r_, (UE_LEGACY, tuple(ns))) for (p_, r_), ns in cur.items()]
-    return jobs, {p for _, _, p in paks}
+    # Unreal 4.26's IoStore beside an inline pak (Ender Lilies): the material shaders are in the ExportBundleData chunks of its TOC (Zlib), in jobs of about equal raw size
+    done = set(); rels = {p: r for p, r in files}
+    for folder in sorted({os.path.dirname(p) for _, _, p in paks if p in inline}):
+        for tp in uepak.io_inline_tocs(folder):
+            t = uepak.Toc(tp); rel = rels.get(tp) or os.path.basename(tp); chunks = t.of_type_any(uepak.IO_EXPORT_BUNDLE)
+            step, cur, size = max(1, sum(t.ranges[i][1] for i in chunks) // parts), [], 0
+            for i in chunks:
+                cur.append(i); size += t.ranges[i][1]
+                if size >= step: jobs.append((tp, rel, (UE_IOSTORE, tuple(cur)))); cur, size = [], 0
+            if cur: jobs.append((tp, rel, (UE_IOSTORE, tuple(cur))))
+            done.add(tp)
+    return jobs, {p for _, _, p in paks} | done
 
 _PAKS = {}
+def ue_iostore_shaders(path, rel, chunks, out):
+    """Chunks of an Unreal 4.26 IoStore container (ue_legacy_jobs): the cooked packages, scanned for the inline shader records"""
+    t = uepak.Toc(path)
+    for i in chunks: ue_inline_shaders(t.read(i), f'/{rel}#{t.ids[i].hex()}', out)
+
 def ue_legacy_shaders(path, rel, names, out):
     """Files of a legacy Unreal pak (ue_legacy_jobs), each decoded block by block with the game's own decoder (DRAGON QUEST XI S: LZ5; zlib blocks, OCTOPATH TRAVELER's, by uepak itself) and scanned for the shader records the engine keeps inline"""
     pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path, uepak.file_key(path)))   # file_key: a pak with encrypted files and an open index (Security Breach)
@@ -2307,7 +2324,7 @@ def scan_file(args):
         try: blocks = ue3.shader_blocks(path)
         except ValueError as e: red(f'/{rel}: {str(e).removeprefix(f"{path}: ")}')
         if blocks is not None: red(f'/{rel}: UE3 shader cache has not been decoded')
-    if not (len(args) > 2 and args[2][0] == UE_LEGACY) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_set) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
+    if not (len(args) > 2 and args[2][0] in (UE_LEGACY, UE_IOSTORE)) and ue_modern_pack(path):   # (an inline version 11 pak's jobs go the legacy way: uepak.inline_set) an Unreal modern pak or an IoStore container: its shaders are in the shader code archives (ue_shaders), not in the file — reading it whole finds nothing and fills the device's memory
         print(f'skipped {rel}: {os.path.getsize(path):,} bytes, an Unreal modern pak or an IoStore container (the shaders are in the shader code archives)', flush=True)
         return rel, {}, set(), {}
     found = []; trees = {}
@@ -2348,6 +2365,9 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2 and args[2][0] == MONO_ARD:   # files of a Monolith archive (ard_jobs)
         ard_shaders(path, rel, args[2][1], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and args[2][0] == UE_IOSTORE:   # chunks of an Unreal 4.26 IoStore container (ue_legacy_jobs)
+        ue_iostore_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
         ue_legacy_shaders(path, rel, args[2][1], found)
