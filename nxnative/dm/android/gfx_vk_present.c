@@ -132,6 +132,7 @@ static void pace_reset(void); static void ov_fb_drop(void);
 // (blit and overlay) into an image in the window's orientation (g_rot.img), and one draw (shaders/rot.*) copies it turned into the swapchain image.
 // DM_VK_PRETRANSFORM=0 (at the next swapchain) leaves the turn to the compositor; it needs dynamic rendering, else the compositor turns it as before
 static VkSurfaceTransformFlagBitsKHR g_pre = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;   // the swapchain's preTransform
+static VkPresentModeKHR g_pm = VK_PRESENT_MODE_FIFO_KHR;   // the active swapchain's present mode
 static VkExtent2D g_next;   // the swapchain images' extent: the window's (g_sext), or the panel's orientation when pre-rotated
 static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkDescriptorSetLayout dsl; VkPipelineLayout layout; VkDescriptorPool pool; VkDescriptorSet set;
                 VkSampler samp; VkPipeline pipe; VkFormat pfmt; } g_rot;
@@ -222,9 +223,18 @@ static int swap_make(void) {
     if (g_sfmt != g_want) VKRED_ONCE(95, "the surface offers no format %d for the window texture: its picture is %s", g_want, g_want == VK_FORMAT_R8G8B8A8_SRGB ? "darker" : "lighter");
     g_sext = (VkExtent2D){(uint32_t)ANativeWindow_getWidth(w), (uint32_t)ANativeWindow_getHeight(w)};   // the window as it is now; Android's compositor rotates (identity transform)
     if (!g_sext.width || !g_sext.height) g_sext = caps.currentExtent;
-    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount;
-    { const char *e = getenv("DM_VK_SWAP_IMAGES"); int si_n = e && *e ? atoi(e) : 0; if (si_n > 0) n = (uint32_t)si_n < caps.minImageCount ? caps.minImageCount : (uint32_t)si_n; }
-    if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
+    enum { SWAP_MAX_IMAGES = 8 };
+    uint32_t def_n = caps.minImageCount < 3 ? 3 : caps.minImageCount;
+    if (caps.maxImageCount && def_n > caps.maxImageCount) def_n = caps.maxImageCount;
+    if (def_n > SWAP_MAX_IMAGES) def_n = SWAP_MAX_IMAGES;
+    uint32_t n = def_n;
+    { const char *e = getenv("DM_VK_SWAP_IMAGES"); int si_n = e && *e ? atoi(e) : 0;
+      if (si_n > 0) {
+          n = (uint32_t)si_n < caps.minImageCount ? caps.minImageCount : (uint32_t)si_n;
+          if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
+          if (n > SWAP_MAX_IMAGES) n = SWAP_MAX_IMAGES;
+      }
+    }
     VkPresentModeKHR pm = VK_PRESENT_MODE_FIFO_KHR;
     { VkPresentModeKHR pms[16]; uint32_t npm = 16; char avail[96] = "";
       if (vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &npm, pms) >= 0) {
@@ -240,6 +250,7 @@ static int swap_make(void) {
       }
       static int pm_said; if (!pm_said++) VKLOG("present mode %d (available: %s; minImageCount %u max %u, chosen %u)", (int)pm, avail, caps.minImageCount, caps.maxImageCount, n);
     }
+    g_pm = pm;
     int want = 1; { const char *e = getenv("DM_VK_PRETRANSFORM"); if (e && *e) want = atoi(e) != 0; }
     VkSurfaceTransformFlagBitsKHR turn = (VkSurfaceTransformFlagBitsKHR)(caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR));
     g_pre = want && turn && (caps.supportedTransforms & turn) && V.has_dynrender && rot_setup() ? turn : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -249,7 +260,21 @@ static int swap_make(void) {
         (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, pm, 1, VK_NULL_HANDLE};
     VkResult r = vkCreateSwapchainKHR(V.dev, &ci, NULL, &g_swap);
     if (r) { VKLOG("[RED] swapchain creation failed: %d", r); swap_destroy(); return 0; }
-    g_nsimg = 8; vkGetSwapchainImagesKHR(V.dev, g_swap, &g_nsimg, g_simg);
+    uint32_t real_n = 0;
+    vkGetSwapchainImagesKHR(V.dev, g_swap, &real_n, NULL);
+    if (real_n > SWAP_MAX_IMAGES && n != def_n) {
+        VKLOG("swapchain returned %u images (limit %u); retrying with default count %u", real_n, (unsigned)SWAP_MAX_IMAGES, def_n);
+        vkDestroySwapchainKHR(V.dev, g_swap, NULL); g_swap = VK_NULL_HANDLE;
+        ci.minImageCount = def_n;
+        r = vkCreateSwapchainKHR(V.dev, &ci, NULL, &g_swap);
+        if (r) { VKLOG("[RED] swapchain creation failed: %d", r); swap_destroy(); return 0; }
+        real_n = 0; vkGetSwapchainImagesKHR(V.dev, g_swap, &real_n, NULL);
+    }
+    if (real_n > SWAP_MAX_IMAGES) {
+        VKLOG("[RED] swapchain returned %u images (limit %u)", real_n, (unsigned)SWAP_MAX_IMAGES);
+        swap_destroy(); return 0;
+    }
+    g_nsimg = real_n; vkGetSwapchainImagesKHR(V.dev, g_swap, &g_nsimg, g_simg);
     for (uint32_t i = 0; i < g_nsimg; i++) { VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, g_simg[i], VK_IMAGE_VIEW_TYPE_2D, g_sfmt, {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         VKCHK(vkCreateImageView(V.dev, &vi, NULL, &g_sview[i])); }
     if (!g_ppool) {
@@ -1183,8 +1208,8 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
     call_ns[g_pace_id % 64] = mono_ns(); call_id[g_pace_id % 64] = g_pace_id;   // this frame's present ID (the caller takes it first)
     if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time, %llu pulled a vsync earlier, %llu left out (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, (unsigned long long)g_cad.pulls,
-                                   (unsigned long long)g_cad.drops, g_pace_on ? "" : "; off (DM_VK_PACE=0)");
-    if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_cad.target = 0; g_cad.drop = 0; return 0; }
+                                   (unsigned long long)g_cad.drops, !g_pace_on ? "; off (DM_VK_PACE=0)" : g_pm != VK_PRESENT_MODE_FIFO_KHR ? "; no desired time (non-FIFO)" : "");
+    if (!g_pace_on || g_pm != VK_PRESENT_MODE_FIFO_KHR || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_cad.target = 0; g_cad.drop = 0; return 0; }
     // The earliest vsync this frame can make: its GPU work (submitted just before), the blit, then the latch a vsync before it is shown. When the cadence's next vsync is
     // earlier, the cadence restarts half a vsync further out than that, so the next frames have room for the jitter: restarting at the earliest itself made 31 long frames
     // in 4,200 (5 shown late), and going on until the target was under a vsync away made 54 in 3,600 go out late
