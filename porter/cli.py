@@ -85,12 +85,12 @@ def _parser():
     sv = sub.add_parser('saves', help="a game's save between the device and this PC: list, export, import (a console's save too)")
     svs = sv.add_subparsers(dest='saves_cmd', required=True)
     sa = svs.add_parser('apps', help='the ported games installed on the device')
-    sl = svs.add_parser('list', help="the save folders in the app's files folder (saves/), newest first")
-    se = svs.add_parser('export', help="the game's save to a folder here: a fresh export (the app is stopped, started to export, and ends), or --name one already there")
-    se.add_argument('dest', nargs='?', default='.', help='the folder to put it in (default: here)'); se.add_argument('--name', default='', help='a save folder on the device instead of a fresh export')
-    si = svs.add_parser('import', help="a save folder or .zip as the game's save (a console's, as its save tools copy it, or an export); the save it replaces is exported first on the device")
-    si.add_argument('src', help='the save folder (its files at the top, as the game keeps them) or a .zip of it; <folder>.device beside it is the device save')
-    si.add_argument('--name', default='', help="its folder name on the device (default: the folder's or the .zip's)")
+    sl = svs.add_parser('list', help="the saves in the app's files folder (saves/: porter's exports, the backups made before an import), newest first")
+    se = svs.add_parser('export', help="the game's save as a .zip into a folder here: a fresh export (the app is stopped, started to export, and ends), or --name one already there")
+    se.add_argument('dest', nargs='?', default='.', help='the folder to put it in (default: here)'); se.add_argument('--name', default='', help='a save on the device (porter saves list) instead of a fresh export')
+    si = svs.add_parser('import', help="a .zip or a save folder as the game's save (an export, an emulator's, or a console's as its save tools copy it); the save it replaces is exported first on the device")
+    si.add_argument('src', help='the .zip, or the save folder (its files at the top, as the game keeps them); <folder>.device beside it is the device save')
+    si.add_argument('--name', default='', help="its name on the device (default: the folder's or the .zip's)")
     for x in (sa, sl, se, si):
         x.add_argument('--device', default='', help='adb serial (default: the configured device, else the only one)'); x.add_argument('--json', action='store_true')
         if x is not sa: x.add_argument('--package', default='', help='the app (default: the only ported game installed)')
@@ -270,8 +270,8 @@ def cmd_saves(a):
     elif a.saves_cmd == 'apps': print('\n'.join(out) or 'no ported game is installed')
     elif a.saves_cmd == 'list':
         import time
-        for r in out: print(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["time"]))}  {r["name"]:32} {r["files"]:5} files {r["bytes"] / 2**20:9.2f} MB' + ('  (+ device save)' if r['device'] else ''))
-        if not out: print(f'no save folders on the device ({saves.saves_folder(pkg)})')
+        for r in out: print(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["time"]))}  {r["name"]:56} {r["bytes"] / 2**20:9.2f} MB' + ('  (+ device save)' if r['device'] else ''))
+        if not out: print(f'no saves on the device ({saves.saves_folder(pkg)})')
     return 0
 
 

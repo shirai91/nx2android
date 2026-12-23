@@ -98,6 +98,11 @@ for sh in GL_SRC:
     body = ', '.join(f'{w:#010x}' for w in _st.unpack(f'<{n}I', words))
     hdr.write_text(f'// generated from dm/android/shaders/{sh.name} by build.py (glslc)\nstatic const uint32_t {sh.stem}_{sh.suffix[1:]}_spv[] = {{{body}}};\n')
 
+# the file picker's class (dm/android/save_picker.dex, devtools/make_save_picker.py), embedded for save_picker_android.c
+_dex = (DM / 'android/save_picker.dex').read_bytes(); _dexh = gen / a.game / 'save_picker_dex.h'
+_text = '// generated from dm/android/save_picker.dex by build.py\nstatic const unsigned char save_picker_dex[] = {' + ','.join(map(str, _dex)) + '};\n'
+if not _dexh.exists() or _dexh.read_text(encoding='utf-8') != _text: _dexh.write_text(_text, encoding='utf-8', newline='\n')
+
 def srcs(*globs): return [p for g in globs for p in sorted(DM.glob(g))]
 HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c',)]   # VideoToolbox: dm/android/movie_avc.c instead
 GFX = srcs('gfx/*.c', 'gfx/nvn/*.c', 'gfx/tex/*.c')

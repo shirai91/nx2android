@@ -262,13 +262,13 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY,
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_DELETE, OVM_SYNC,
        OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
        OVM_RESUME, OVM_EXIT, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
             // OVM_EXIT: the bottom row's Exit game half — the row keeps OVM_RESUME as its item, the draw and menu_touch split it at one midline
             // OVM_ROW_*: the counter's rows on or off; OVM_POS .. OVM_SIZE: its corner, colour, outline and size, one value on with each press (fpso_step below);
-            // OVM_EDIT: the layout editor; OVM_MODE: handheld (performance) or docked (resolution); OVM_EXPORT, OVM_IMPORT: the save manager (saves_android.c);
+            // OVM_EDIT: the layout editor; OVM_MODE: handheld (performance) or docked (resolution); OVM_EXPORT, OVM_IMPORT, OVM_DELETE: the save manager (saves_android.c); OVM_SYNC: its sync folder (save_sync_android.c);
             // OVM_SR: Super resolution (the present pass upscales the game's picture into a larger window); OVM_SHARP: its Sharpness slider (0 to 100 percent by 25);
             // OVM_PAD: a controller's face buttons by their position or by their label (front_android.c pad_labels);
             // OVM_TOUCH: every touch is the game's own touch screen and the gamepad is not drawn (front_android.c g_set_touch, settings.txt touch=);
@@ -281,7 +281,7 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
 #define OVM_PER_TAB 14   // (a tab's logical row capacity, at most 30: the highlighted row + 1 fits dm_menu_state's 5 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {
     {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1, -1},
-    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, -1, -1, -1, -1, -1, -1},
+    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_DELETE, OVM_SYNC, OVM_EXTERNAL_SIZE, -1, -1, -1, -1},
     {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_LAN_ON, OVM_LAN_PS, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
@@ -354,8 +354,8 @@ static inline int ov_menu_item(int tab, int row) {
 static inline int ov_menu_state_hi(int st) { return ((st >> 4 & 15) | (st >> 13 & 1) << 4) - 1; }   // the highlighted row in dm_menu_state, -1 none
 #define OVT_ST 0x10000   // the mode bits of dm_menu_state, one each: OVT_ST the text entry, OVE_ST the layout editor, OVS_ST the save picker (tests/test_menu_bits.py)
 int dm_menu_state(void);
-enum { OVX_IDLE, OVX_BUSY, OVX_DONE, OVX_NOSAVE, OVX_FAILED };   // Export save: the button; copying; the export's name; the game has not saved yet; failed
-int dm_save_note(char *out, int cap);   // front_android.c: the outcome (OVX_*) and the last export's name, or why it failed
+enum { OVX_IDLE, OVX_BUSY, OVX_DONE, OVX_NOSAVE, OVX_FAILED };   // Export save: the button; under way; the outcome's note; the game has not saved yet; failed
+int dm_save_note(char *out, int cap);   // front_android.c: the outcome (OVX_*) and the last export's note, or why it failed
 static inline float ov_menu_scale(void) { float s = dm_overlay_scale(), fit = 0.92f / (OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD); return s < fit ? s : fit; }
 static inline void ov_menu_rect(float W, float H, float r[4]) {   // x, y, width, height in window pixels
     float s = ov_menu_scale(), pw = OV_MENU_W * H * s, ph = (OVM_VIEW_ROWS * OV_MENU_ROW + 2 * OV_MENU_PAD) * H * s;
@@ -451,9 +451,9 @@ static inline int ov_ed_button_at(float x, float y, const float p[4], int first,
     return -1;
 }
 
-// ---- the save picker (front_android.c, from the menu's Import save): the pause menu's panel and rows, with what front_android.c puts in each row: the saves in
-// saves/ newest first, OVM_VIEW_ROWS - 2 to a page (left and right page), then the confirmation, then the note that the game closes. dm_menu_state: bit 18, bits 4..7
-// the highlighted row + 1, bits 20..27 the picker's edit count (a page, a confirmation) ----
+// ---- the save panel (front_android.c, from the menu's Import save and Delete save): the pause menu's panel and rows, with what front_android.c puts in each row: the file chosen in
+// Android's file picker and the confirmation, or why it is no save; the backups in saves/ newest first, OVM_VIEW_ROWS - 2 to a page (left and right page); then the
+// note that the game closes. dm_menu_state: bit 18, bits 4..7 the highlighted row + 1, bits 20..27 the panel's edit count (a page, a confirmation) ----
 #define OVS_ST 0x40000
 enum { OVS_EMPTY, OVS_TITLE, OVS_ITEM, OVS_NOTE, OVS_BUTTON, OVS_BACK };   // a row: nothing; the title (left) and the page (right); a save (its name, its size);
 typedef struct { int style; char left[80], right[40]; } ov_srow;            // a line of text; a button (the import); Back or Cancel, centred as Resume is

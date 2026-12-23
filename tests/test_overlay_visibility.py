@@ -83,6 +83,8 @@ static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}
 static void sp_open(void) {}
+static void sp_delete(void) {}
+static void sp_sync(void) {}
 static void save_export(void) {}
 static void *g_audio_menu_method, *g_external_size_menu_method;
 static void menu_java(void *method, const char *name) { (void)method; (void)name; }

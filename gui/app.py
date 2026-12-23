@@ -3,8 +3,8 @@
 #   Setup  the tools a port needs (porter doctor), downloading the missing ones (porter tools --download), and the saved settings (porter.config): prod.keys, the NDK,
 #          dotnet, adb, the output folder, the firmware folder (porter port --firmware), the device
 #   Games  the game profiles (porter profiles --all)
-#   Saves  a ported game's save between the device and the PC (porter saves): the save folders on the device, a fresh export to a folder here, an import of a
-#          folder or .zip (a console's save, or an export)
+#   Saves  a ported game's save between the device and the PC (porter saves): the saves in the app's files folder, a fresh export to a folder here, an import of a
+#          .zip or a folder (an export, an emulator's or a console's save)
 import html, os, subprocess, sys, time
 from pathlib import Path
 
@@ -486,19 +486,19 @@ class SavesTab(QWidget):
         self.busy = None
         v = QVBoxLayout(self)
         lab = QLabel('A ported game\'s save between the device and this PC. The app keeps its exports in its files folder on the device (<code>Android/data/&lt;package&gt;/files/saves</code>), '
-                     'one folder each, the save\'s files as they are: the layout a console\'s save tools copy, so a console\'s save folder imports as it is. '
-                     'The game\'s pause menu has Export save and Import save too. Exporting or importing here stops the app on the device; an import exports the save it replaces there first.')
+                     'one .zip each, the save\'s files under the game\'s title ID: the layout Switch emulators export and import. A console\'s save folder imports too. '
+                     'The game\'s pause menu has Export save and Import save too, through Android\'s file picker. Exporting or importing here stops the app on the device; an import exports the save it replaces there first.')
         lab.setWordWrap(True); lab.setTextFormat(Qt.RichText); v.addWidget(lab)
         row = QHBoxLayout(); self.app = QComboBox(); self.app.currentIndexChanged.connect(self.refresh)
         r = QPushButton('Refresh'); r.clicked.connect(self.load_apps)
         row.addWidget(QLabel('Game on the device:')); row.addWidget(self.app, 1); row.addWidget(r); v.addLayout(row)
-        self.table = QTableWidget(0, 4); self.table.setHorizontalHeaderLabels(['Save folder', 'Made', 'Files', 'Size'])
+        self.table = QTableWidget(0, 3); self.table.setHorizontalHeaderLabels(['Save', 'Made', 'Size'])
         self.table.verticalHeader().setVisible(False); self.table.setEditTriggers(QTableWidget.NoEditTriggers); self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection); self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         v.addWidget(self.table, 1)
         b = QHBoxLayout()
         self.b_export = QPushButton('Export the save to the PC…'); self.b_export.clicked.connect(self.export_new)
-        self.b_copy = QPushButton('Copy the chosen folder to the PC…'); self.b_copy.clicked.connect(self.export_chosen)
+        self.b_copy = QPushButton('Copy the chosen save to the PC…'); self.b_copy.clicked.connect(self.export_chosen)
         self.b_import = QPushButton('Import a save folder…'); self.b_import.clicked.connect(lambda: self.import_(False))
         self.b_zip = QPushButton('Import a .zip…'); self.b_zip.clicked.connect(lambda: self.import_(True))
         for w in (self.b_export, self.b_copy, self.b_import, self.b_zip): b.addWidget(w)
@@ -532,11 +532,11 @@ class SavesTab(QWidget):
             if not isinstance(rows, list): self.status.setText(f'[RED] {(rows or {}).get("error", "porter saves list failed")}'); return
             self.table.setRowCount(len(rows))
             for i, r in enumerate(rows):
-                cells = (r['name'] + ('  (+ device save)' if r['device'] else ''), time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time'])), str(r['files']), size(r['bytes']))
+                cells = (r['name'] + ('  (+ device save)' if r['device'] else ''), time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time'])), size(r['bytes']))
                 for j, c in enumerate(cells):
                     it = QTableWidgetItem(c); it.setData(Qt.UserRole, r['name']); self.table.setItem(i, j, it)
-            if not rows: self.status.setText('No save folders on the device yet: export one (here, or from the game\'s pause menu).')
-        self.set_busy('reading the save folders…', show); call_json(self, ['saves', 'list', '--package', self.pkg(), '--json'], got)
+            if not rows: self.status.setText('No saves in the app\'s folder yet: export one.')
+        self.set_busy('reading the saves…', show); call_json(self, ['saves', 'list', '--package', self.pkg(), '--json'], got)
 
     def done(self, what):
         def got(res, code):
@@ -555,7 +555,7 @@ class SavesTab(QWidget):
 
     def export_chosen(self):
         it = self.table.item(self.table.currentRow(), 0) if self.table.currentRow() >= 0 else None
-        if not it: self.status.setText('Choose a save folder in the list first.'); return
+        if not it: self.status.setText('Choose a save in the list first.'); return
         d = QFileDialog.getExistingDirectory(self, 'Folder to put the save in')
         if not d: return
         self.set_busy(f'copying {it.data(Qt.UserRole)}…')
@@ -565,7 +565,7 @@ class SavesTab(QWidget):
         src = QFileDialog.getOpenFileName(self, 'The save as a .zip', '', 'Zip archives (*.zip)')[0] if zipped else QFileDialog.getExistingDirectory(self, 'The save folder (its files at the top)')
         if not src: return
         if QMessageBox.question(self, 'Import the save', f'{Path(src).name} becomes {self.pkg()}\'s save on the device. The app is stopped; the save it replaces is exported '
-                                'on the device first (a folder ending -before-import). Go on?') != QMessageBox.Yes: return
+                                'on the device first (a .zip ending -before-import). Go on?') != QMessageBox.Yes: return
         self.set_busy(f'importing {Path(src).name}…')
         call_json(self, ['saves', 'import', src, '--package', self.pkg(), '--json'], self.done('the import'))
 
