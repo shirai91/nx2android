@@ -3,7 +3,7 @@
 # the rewrite for DM_TARGET=android, the Vulkan shader bundle, the host built with the player's NDK, the APK, the data pack and the install.
 # Work files go where upstream's NSP script puts them, <game folder>/<title ID>_build/ (extract/, aoc/, shader/, logs/ are shared with an iOS build of the same folder),
 # with the Android ones in its android/ folder.
-import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, traceback
+import filecmp, hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -146,6 +146,18 @@ TOUCH_SETTINGS = {'overlay': '0'}
 
 MIIMODEL_TITLE = 0x0100000000000802
 FONT_TITLES = (0x0100000000000811, 0x0100000000000810, 0x0100000000000814, 0x0100000000000813, 0x0100000000000812)   # FontStandard, FontNintendoExtension, FontChineseSimplified, FontChineseTraditional, FontKorean (hle_sdk16.c font_get)
+def move_missing(src, dst):   # every file under src that dst lacks, moved to the same path (src is deleted afterwards); → how many. BuildError for a path both have with different content
+    n = 0
+    for p in sorted(src.rglob('*')):
+        if not p.is_file(): continue
+        q = dst / p.relative_to(src)
+        if q.exists():
+            if not filecmp.cmp(p, q, shallow=False): raise BuildError(f'{p.relative_to(src)}: the RomFS of two programs hold it with different content (game.tsv romfs_programs)')
+            continue
+        q.parent.mkdir(parents=True, exist_ok=True); os.replace(p, q); n += 1
+    return n
+
+
 def sysdata_no_firmware(name, ids):   # the one [RED] line for a profile whose system data is not given (--firmware): what the host draws in its place
     text = f'{name} reads system data from the console\'s firmware ({", ".join(f"{t:016x}" for t in ids)}); without --firmware <your firmware dump\'s system content folder> the host\'s stand-in is used'
     if MIIMODEL_TITLE in ids: text += ' and those parts draw nothing (MiiModel: the Mii heads)'
@@ -500,7 +512,8 @@ class Port:
         need = sum(dumps.size(p) * (2 if dumps.compressed(p) else 1) for p in {p for b, u in picks.values() for p in (b, u) if p}) / 2**30 + 6
         if nsp.free_gb(self.work) < need and not all((ex / v).exists() for v in self.versions): raise BuildError(f'less than {need:.0f} GB free on the volume of {self.work}')
         # NSZ / XCZ: only what a stage will read is decompressed, all in one stage before nx_extract runs (a version nsp.extract reuses reads nothing)
-        fresh = lambda v: (ex / v / 'ExeFS/main').exists() and (ex / v / 'RomFS' / g.get('romfs_marker')).exists()   # nsp.extract's reuse test
+        # nsp.extract's reuse test, and the other programs' RomFS files are in (program_romfs reads the same dumps)
+        fresh = lambda v: (ex / v / 'ExeFS/main').exists() and (ex / v / 'RomFS' / g.get('romfs_marker')).exists() and self.program_romfs_done(ex / v)
         zdlc = [p for _, _, p in self.fam['dlc'] if dumps.compressed(p)]
         # extract_aoc keys its reuse on the names, sizes and times of the NSPs it reads, decompressed ones here: with NSZ / XCZ DLC, porter keys it on those files instead
         dkey = nsp.fingerprint(sorted((t, p.name, p.stat().st_size, p.stat().st_mtime_ns) for t, _, p in self.fam['dlc']),
@@ -514,6 +527,7 @@ class Port:
         nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g) for ver in self.versions}
+        for ver in self.versions: self.program_romfs(nx, ex, ver, picks[ver])
         for d in self.dirs.values(): nsp.require_64bit(d / 'ExeFS', f'{g.get("name", g.id)} ({g.id})')
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
         if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
@@ -599,6 +613,25 @@ class Port:
     def drop_unpacked(self):
         if getattr(self, 'work', None): nsp.rmtree(self.work / 'tmp/dumps')
         self.unpacked = {}
+
+    def program_romfs_done(self, d):   # game.tsv romfs_programs' files are in the extracted version d (or the profile names none)
+        ids, done = self.g.get('romfs_programs', '').split(), d / 'romfs_programs'
+        return not ids or done.is_file() and done.read_text().split() == ids
+
+    def program_romfs(self, nx, ex, ver, pick):
+        """The RomFS files of the application's other programs that this one mounts by index (nn::fs::MountRom with a program index; game.tsv romfs_programs: BLUE REFLECTION Ray reads
+        Second Light's data as rom2:), moved into this version's RomFS: the host mounts that one for every index. A path both have with different content cannot be served: the port fails"""
+        ids, d = self.g.get('romfs_programs', '').split(), self.dirs[ver]
+        if self.program_romfs_done(d): return
+        base, upd = pick
+        if upd == base: raise BuildError(f'{base.name}: the RomFS of another program (game.tsv romfs_programs) is read from separate base and update dumps only, not a merged dump')
+        for i in ids:
+            tmp = ex / f'{ver}.program{i}'; nsp.rmtree(tmp)
+            PROG.stage(f'extract the RomFS of program {i}')
+            nsp.run([nx, self.o.keys, base, upd or '-', tmp, '--program', i] + (['--allow-damaged'] if nsp.ALLOW_DAMAGED else []), self.logs / f'extract_{ver}_program{i}.log', env=self.env)
+            n = move_missing(tmp / 'RomFS', d / 'RomFS'); nsp.rmtree(tmp)
+            PROG.end(f'{n:,} files added')
+        (d / 'romfs_programs').write_text(' '.join(ids) + '\n')
 
     def extract_sysdata(self, nx):
         """The profile's system data titles (android.tsv sysdata), each a RomFS from the player's firmware dump (--firmware) into <work>/sysdata/<title ID>, which the
