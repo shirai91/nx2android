@@ -6,6 +6,7 @@
 #include "hle.h"
 #include "arm32.h"
 #include <errno.h>
+#include <mach/mach.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
 #include <sys/resource.h>
@@ -364,10 +365,10 @@ void arm32_svc_dispatch(uint32_t num, arm32_ctx_t *ctx) {
         uint32_t poff = 0, loff = 0, val = (g[1] && g[2] == 4) ? *(const uint32_t *)arm32_ptr(g[1]) : 0;
         const char *pm = arm32_pc_desc(ctx->r[15], &poff), *lm = arm32_pc_desc(ctx->r[14], &loff);
         LOG("arm32 Break at %s+%#x lr=%s+%#x r0=%#x r1=%#x(*=%#x) r2=%#x fp=%#x sp=%#x", pm, poff, lm, loff, g[0], g[1], val, g[2], g[11], g[13]);
-        // Walk ARM32 stack up to next 64 KiB boundary (never cross stack top guard page)
+        // The stack above sp, 1 KiB at most: its top may be any page (GRANDIA's ends 0x280 bytes above), so a second page is read only when it can be
         char bt[512] = {0}; int pos = 0;
-        uint32_t sp = g[13], sp_lim = (sp + 0x10000u) & ~0xffffu;
-        if (sp_lim - sp > 0x400) sp_lim = sp + 0x400;
+        uint32_t sp = g[13], page = (sp | 0xfffu) + 1, sp_lim = sp + 0x400;
+        if (sp_lim > page) { uint32_t w; vm_size_t got = 0; if (vm_read_overwrite(mach_task_self(), (vm_address_t)arm32_ptr(page), 4, (vm_address_t)&w, &got) != KERN_SUCCESS || got != 4) sp_lim = page; }
         for (uint32_t a = sp; a + 4 <= sp_lim && pos < 440; a += 4) {
             if (a < ARM32_MOD_START || a >= ARM32_HEAP_START + ARM32_HEAP_SIZE) break;
             uint32_t w = *(const uint32_t *)arm32_ptr(a);
