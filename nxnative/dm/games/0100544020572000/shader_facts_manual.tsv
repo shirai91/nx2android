@@ -1,0 +1,5 @@
+# Hand-written translation facts, merged over the generated rows of shader_facts.tsv by dm/gfx/tools/shader_split.py: key <TAB> facts JSON (same format)
+# Atelier Yumia: d383f5ed4a9f79d9 reads slots 0-2 with a 1D integer fetch whose type the machine code does not give, so android_fetch1d buffer made them texel buffers;
+# the game binds 2D textures there (target 1; formats 0x7d, 0x80), which a texel buffer reads as zeros (red lines on the AYN Thor, 2026-12-18; gone with this row).
+# b9cddf2137cc9b62 is left to the default: the game binds texture buffers to its slots in some draws and 2D array textures in others, so no one type is right for it.
+d383f5ed4a9f79d9	{"tex":{"0":"2d","1":"2d","2":"2d"}}

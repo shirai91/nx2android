@@ -1,0 +1,33 @@
+# Atelier Yumia: The Alchemist of Memories & the Envisioned Land on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Gust / Koei Tecmo's engine on NVN, SDK 18.3.2, update 1.7.0 (v917504) with its DLC; 27,518 shaders, all translated. game.tsv started as porter's provisional profile.
+# AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15), system driver, 2026-12-18, a short session (about 25 minutes) driven by DM_CTL, ported with -l de (a fresh install
+# starts in German; the first test build's English save had kept English): the first-launch options, the prologue's movie, the first field, the tutorial battle, the autosave, a restart (the intro movie, the title, Weiter
+# loads the save), the pause menu. 30 fps in 3D as on Switch (frame p50 33.4 ms, GPU p50 about 16 ms), footprint 1.2-1.7 GB, no crash.
+# Found on the way: nninitStartup's 60 GB address region (game.tsv mem_alias), the skinning shaders' untyped 1D fetches (game.tsv android_fetch1d / android_tbuf_2d_row).
+# Left: red lines for shader b9cddf2137cc9b62, whose slots get texture buffers in some draws and 2D array textures in others (d383f5ed4a9f79d9's are answered in
+# shader_facts_manual.tsv), a few CPU reads of buffer textures the GPU
+# wrote in the same submission, and one refused 8x8 cube view; no visible effect seen. The button icons in the game's text and menu hints
+# were blank until game.tsv's tex_flush_upload / tex_dirty_upload rows (the game writes them into a CPU-uncached pool by the CPU); checked on the Odin 3 in the options
+# screen's hints and the save notice, with Mesa's Turnip (Gen8 V39) too: 30 fps, frame p50 33.4 ms
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13, the owner's underclock: CPU at most 1.79 / 1.84 GHz, GPU at most 680 MHz), Turnip Gen8 V39, handheld, 2026-12-18,
+# the first-launch options and the opening cutscene, about an hour of measurements: 30 fps held (frame p50 33.4 ms), GPU busy p50 18-20 ms, replay 6.5-7.5 ms, CPU 1.4 cores,
+# 1-5 of 1,800 frames dropped.
+# Its 3D targets are 1440x810, but it draws into a part of them: the renderer's scale (main+0x24b7540 sets it, object +0xc14) is the engine's own step (main+0x29b1540:
+# 1.0 to 0.667 in 21 steps, one lower while frames run over 35.7 ms, main+0x10f78a0) times 0.8 in handheld. Handheld is 1152x648 at most, and 1037x583 (0.9 x 0.8) in the prologue
+# and the battle tutorial. Measured live in that tutorial (944 draws, GPU at 401 MHz, the lowest step of the owner's profile): 1037x583 17.55 ms of GPU a frame, 55% busy;
+# 1296x729 21.2 ms, 66%. So a fixed 1280x720 would cost GPU time, not save it. DM_DYN_SCALE cannot steer it (the game reads no NVN GPU timestamps).
+# A 1024x2048 shadow pass without draws takes 0.24 ms: a smaller shadow map would save little; its cost is its draws (126-315 a pass).
+# Tried without a gain: DM_YIELD_BACKOFF=1000:200 (BGJobWorker yields 20,000 a second: CPU 143 -> 139%), DM_VK_DEFER_CLEAR=1 (GPU 17.95 -> 17.91 ms), DM_NO_ADPF=1 (the same
+# clocks: the device's profile holds the big cores at 1.65 / 1.84 GHz on the launcher too).
+# Hitches: 280-580 ms at the title -> new game loads (the game's own loading: GPU 2 ms, no new pipelines; the recorded pipelines are built again at start in 0.1 s),
+# 40-55 ms in the cutscene, beside frames with 25-31 ms of GPU (the shadow map's and the main pass's draws); cause not settled
+status	playable
+tested	v917504 (1.7.0) AYN Odin 3 (Adreno 830, Android 15); system driver; AYN Thor (Adreno 740, Android 13), Turnip Gen8 V39
+package	org.nx2a.atelieryumia
+orientation	landscape
+readme_image	docs/images/atelier-yumia-western.jpg
+readme_tag	v0.5.1
+# The game updates its audio renderer twice per renderer event (as Fire Emblem: Three Houses, same house engine), so the host rendered about 55 catch-up frames a second, which ran its
+# looping voice buffers past their refill: 336 of the 422 blocks with sound in a recording were copies of the block 4 frames earlier, heard as stretched, electric sound with 0 underruns.
+# With catch-up frames only at start-up: none in 76 s of sound (DM_AUDREN_DUMP, AYN Thor, 2026-12-18), and the owner hears it right
+env	DM_AUDREN_CATCHUP_FRAMES=200
