@@ -6,6 +6,7 @@
 #include "hle.h"
 #include "arm32.h"
 #include <errno.h>
+#include <mach/mach.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
 #include <sys/resource.h>
@@ -90,6 +91,8 @@ uint32_t arm32_dup_str(const char *s) {
 
 arm32_ctx_t *arm32_thread_ctx(void) { return &g_arm32_ctx; }
 
+static struct { mach_port_t port; arm32_ctx_t *ctx; } g_ctxs[1024];   // the newest 1024 threads with a guest context, for the dumps
+static _Atomic uint32_t g_nctxs;
 void arm32_thread_init(uint32_t stack_top32) {
     arm32_ctx_t *c = &g_arm32_ctx;
     memset(c, 0, sizeof *c);
@@ -124,6 +127,7 @@ void arm32_thread_init(uint32_t stack_top32) {
     c->mod_dir = g_arm32_mod_dir;
     c->guest_base = g_guest32_base;
     g_arm32_ctx_init = 1;
+    uint32_t k = atomic_fetch_add(&g_nctxs, 1) % 1024; g_ctxs[k].ctx = c; g_ctxs[k].port = pthread_mach_thread_np(pthread_self());
 }
 
 uint32_t arm32_call_ctx(arm32_ctx_t *ctx, uint32_t fn_addr32) {
@@ -192,6 +196,35 @@ void *arm32_resolve_slow(arm32_ctx_t *ctx) {
 }
 
 #include "arm32_rare.h"
+// A thread's dump for a 32-bit game (crash.c, hle_thread.c thr_bt): the guest's registers, its frame chain (r11: {caller's r11, return address}) and the code addresses on its stack, as
+// module+offset. In translated code the guest's r0-r14 are the host's w0-w14; elsewhere (a host function the guest called) they are the thread's saved ones
+static int arm32_in_text(uint32_t a) { const arm32_mod_desc_t *d = g_arm32_mod_dir[a >> 16]; return d && a - d->guest_base < d->text_size; }
+static int arm32_stack_word(uint32_t a, uint32_t *w) { vm_size_t got = 0; return a >= 0x1000 && !(a & 3) && vm_read_overwrite(mach_task_self(), (vm_address_t)(g_guest32_base + a), 4, (vm_address_t)w, &got) == KERN_SUCCESS && got == 4; }
+void arm32_thread_dump(mach_port_t port, uint64_t pc, const uint64_t *x) {
+    const arm32_ctx_t *c = NULL;
+    for (uint32_t i = atomic_load(&g_nctxs), k = 0; i-- && k < 1024; k++) if (g_ctxs[i % 1024].port == port) { c = g_ctxs[i % 1024].ctx; break; }
+    if (!c) return;
+    uint32_t r[15], w, off; int live = 0;
+    for (int i = 0; i < g_nmod; i++) { const arm32_mod_desc_t *d = &g_mod[i].arm32_desc; if (!g_mod[i].is_arm32 || !d->tr_base || pc < (uint64_t)d->tr_base) continue;
+        // the last instruction whose translation starts at or before pc
+        uint32_t t = (uint32_t)(pc - (uint64_t)d->tr_base), best = 0, at = 0; int hit = 0;
+        if (pc - (uint64_t)d->tr_base >= 1u << 30) continue;
+        for (uint32_t k = 0; k < d->text_size / 4; k++) if (d->tr_off[k] <= t && d->tr_off[k] >= best) { best = d->tr_off[k]; at = k * 4; hit = 1; }
+        if (hit && t - best < 0x400) { live = 1; fprintf(stderr, "[dm] guest pc %s+%#x\n", d->name, at); break; } }
+    for (int i = 0; i < 15; i++) r[i] = live ? (uint32_t)x[i] : c->r[i];
+    fprintf(stderr, "[dm] guest%s", live ? "" : " (in a host function)");
+    for (int i = 0; i < 15; i++) { fprintf(stderr, " r%d=%#x", i, r[i]); if (arm32_in_text(r[i])) { const char *m = arm32_pc_desc(r[i], &off); fprintf(stderr, "(%s+%#x)", m, off); } }
+    fprintf(stderr, "\n[dm] guest frames:");
+    for (uint32_t fp = r[11], next, n = 0; n < 40 && arm32_stack_word(fp, &next) && arm32_stack_word(fp + 4, &w) && arm32_in_text(w); n++) {
+        const char *m = arm32_pc_desc(w, &off); fprintf(stderr, " %s+%#x", m, off);
+        if (next <= fp) break;
+        fp = next;
+    }
+    fprintf(stderr, "\n[dm] guest stack:");
+    for (uint32_t i = 0, n = 0; i < 1024 && n < 40 && arm32_stack_word(r[13] + 4 * i, &w); i++) if (arm32_in_text(w)) { const char *m = arm32_pc_desc(w, &off); fprintf(stderr, " [+%#x]%s+%#x", 4 * i, m, off); n++; }
+    fputc('\n', stderr);
+}
+
 uint32_t arm32_fallback_insn(uint32_t pc, uint32_t raw_word, arm32_ctx_t *ctx) {
     if ((raw_word & 0x0FFF0FFFu) == 0x0EE10A10u) {   // VMSR FPSCR, Rt. The host's own mode stays as it is: round to nearest, denormals kept, NaNs passed on, no short vectors
         uint32_t v = ctx->r[raw_word >> 12 & 15], mode = v & 0x07F70000u; static _Atomic uint32_t told;
