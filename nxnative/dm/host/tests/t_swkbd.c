@@ -50,11 +50,11 @@ int main(void) {
     CHECK(!strcmp(g_init, "Hero"), "initial text decoded as '%s', expected Hero", g_init);
     CHECK(g_max == 16, "limit %d expected 16", g_max);
 
-    printf("2 cancel → 0x29F, buffer untouched\n");
+    printf("2 cancel → 0x29F, buffer empty (the SDK copies the text area whatever the close result)\n");
     mkarg(1, 16, hero, 4); g_ret = 0;
     r = swkbd_show(&str, arg, stub);
     CHECK(r == 0x29F, "Result %#x expected 0x29F", r);
-    CHECK(sbuf[0] == 0xAA && sbuf[sizeof sbuf - 1] == 0xAA, "cancel changed the buffer");
+    CHECK(sbuf[0] == 0 && sbuf[sizeof sbuf - 1] == 0, "cancel left the buffer as it was");
 
     printf("3 no window (input returns -1) → treated as cancel 0x29F\n");
     mkarg(1, 16, hero, 4); g_ret = -1;
