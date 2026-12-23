@@ -35,6 +35,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip (Mesa 26.0.0-devel) | 1.0.2 (v65536) | `v0.4.0` | playable |
+| AYN Odin 3 (Snapdragon 8 Elite, Android 15) | Adreno 830 | Turnip (PurpleVK 26.3.0-devel) | 1.0.2 (v65536) | `v0.5.1` | plays: the title at 30 and 60 fps, the casino prologue at 60 fps (`--fps60`) |
 
 What was tested:
 
