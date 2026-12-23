@@ -30,6 +30,12 @@ HLE_FORCE("_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEii", "create layer 
     if (w > 0 && h > 0 && w < 0x10000 && h < 0x10000) g_layer_wh = (uint32_t)w | (uint32_t)h << 16;
     return RES_OK;
 }
+// The overload with LayerCreationSettings (Defold's Switch build, Perky Little Things, SDK 10: main+0x748fc, settings made by LayerCreationSettings(1920, 1080)); the SDK's
+// version calls through the vi service object the host never made (SIGSEGV at nn::vi::CreateLayer+0x94, sdk+0x3c1d94 in that build). The settings start with the width and
+// the height as two ints (the SDK's own getters read them there), so it is the sized overload above
+HLE_FORCE("_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEPKNS0_21LayerCreationSettingsE", "create layer from creation settings; the host returns a static object", Result, h_vi_CreateLayerSettings, void **out, void *disp, const int32_t *settings) {
+    return settings ? h_vi_CreateLayerWH(out, disp, settings[0], settings[1]) : h_vi_CreateLayer(out, disp);
+}
 HLE_FORCE("_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE", "native window handle, passed to the NVN window builder; the host returns a static object", Result, h_vi_GetNative, void **out, void *layer) {
     (void)layer; *out = &g_native; return RES_OK;
 }
