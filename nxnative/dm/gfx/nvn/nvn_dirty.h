@@ -9,6 +9,7 @@ void nvn_dirty_remove_range(const void *mem);                     // Pool destru
 int nvn_dirty_tracked(const void *addr, size_t len);
 void nvn_dirty_protect(const void *addr, size_t len);              // Set the covered pages read-only
 void nvn_dirty_release(const void *addr, size_t len);              // Make the covered pages writable again and stamp them as written (a span no longer watched)
+size_t nvn_dirty_page(void);                                       // The host page size the tracking works in (0 before the first range)
 uint64_t nvn_dirty_released(void);                                 // Cumulative: pages unprotected by nvn_dirty_release
 int nvn_dirty_runs(void);                                          // Runs of protected pages now (each a mapping of the process)
 int nvn_dirty_defrag(int (*remap)(void *mem, size_t len));         // Map the most fragmented ranges again in one piece (remap: read-only, 0 = done, 1 = nothing mapped, -1 = failed after mapping a part); number of ranges done
