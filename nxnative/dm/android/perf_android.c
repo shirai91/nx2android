@@ -342,6 +342,11 @@ static uint64_t period_adapt(uint64_t period) {
         g_step = fps_cap_step();   // the ceiling's present-thread wait is pacing, not work for ADPF load hints
         return g_step && (uint64_t)STEPS[g_step] > period ? (uint64_t)STEPS[g_step] : period;
     }
+    // The cap changed while the game runs (the pause menu's Frame rate): the new rate holds at once and the governor starts again from it, as at launch (g_last_change 0). Left to its steps the
+    // way from 30 to 60 took the usual waits, and with g_game_paces set it never came
+    { static int cap = -1; int c = fps_cap_step();
+      if (cap >= 0 && c != cap && fps_pin() < 0) { g_step = c; g_last_change = g_last_up = 0; g_up_hold = 2000000000; g_try_hold = g_try_frames = g_tried = 0; g_nwork = g_nshown = g_ok_frames = 0; }
+      cap = c; }
     if (g_step < fps_cap_step() && fps_pin() < 0) g_step = fps_cap_step();
     int64_t want = STEPS[g_step];
     return (uint64_t)want > period ? (uint64_t)want : period;   // never faster than the game asks
