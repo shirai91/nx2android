@@ -1,13 +1,17 @@
 """The external controller consumes the native overlay's real atlas manifest."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_java import needs_jdk  # noqa: E402
 
 
 class ExternalOverlayThemeTest(unittest.TestCase):
+    @needs_jdk
     def test_both_layouts_and_invalid_manifest(self):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)

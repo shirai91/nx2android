@@ -155,6 +155,22 @@ class AndroidProfiles(unittest.TestCase):
         finally:
             shutil.rmtree(t, ignore_errors=True)
 
+    def test_apk_label_outside_the_bmp(self):   # an app name with an emoji: string pool lengths are UTF-16 units, and Android refuses the manifest when one is off
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_apk_'))
+        try:
+            so = t / 'libdmhost.so'; so.write_bytes(b'\x7fELF' + b'\0' * 60); label = 'Zelda \U0001F5E1 2'
+            import subprocess, zipfile
+            subprocess.run([sys.executable, str(REPO / 'nxnative/dm/android/apk/mkapk.py'), str(so), str(t / 'a.apk'), str(t / 'k.json'), '--lib', 'dmhost', '--label', label], check=True, capture_output=True)
+            with zipfile.ZipFile(t / 'a.apk') as z: xml = z.read('AndroidManifest.xml')
+            count, _, _, start, _ = struct.unpack_from('<5I', xml, 16); names = []
+            for at in struct.unpack_from(f'<{count}I', xml, 36):
+                at += 8 + start; n, = struct.unpack_from('<H', xml, at)
+                self.assertEqual(xml[at + 2 + 2 * n:at + 4 + 2 * n], b'\0\0')   # where Android looks for the terminator
+                names.append(xml[at + 2:at + 2 + 2 * n].decode('utf-16-le'))
+            self.assertIn(label, names)
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+
     def test_apk_adaptive_icon(self):   # mkapk.py --icon-fg/--icon-bg: an anydpi-v26 adaptive icon beside the plain one, its layers as drawables 1 and 2
         t = Path(tempfile.mkdtemp(prefix='nx2a_test_apk_'))
         try:
@@ -174,6 +190,23 @@ class AndroidProfiles(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
         finally:
             shutil.rmtree(t, ignore_errors=True)
+
+    def test_port_icon(self):   # --icon: the given picture instead of the game's, its middle square, to the edge of what the launcher's mask shows
+        try: from PIL import Image
+        except ImportError: self.skipTest('Pillow')
+        from types import SimpleNamespace as NS
+        from porter import pipeline
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_icon_'))
+        try:
+            Image.new('RGB', (256, 256), (0, 0, 255)).save(t / 'icon.jpg')
+            wide = Image.new('RGB', (300, 100), (255, 0, 0)); wide.paste((0, 255, 0), (100, 0, 200, 100)); wide.save(t / 'own.png')
+            for own, want in ((None, (0, 0, 254)), (t / 'own.png', (0, 255, 0))):
+                args = pipeline.Port.icon(NS(o=NS(icon=own), game=t, base=t, aw=t))
+                self.assertEqual(args[::2], ['--icon', '--icon-fg', '--icon-bg'])
+                with Image.open(args[1]) as im: self.assertEqual((im.size, im.getpixel((0, 128)), im.getpixel((255, 128))), ((256, 256), want, want))
+                with Image.open(args[3]) as im: self.assertEqual((im.size, im.getpixel((72, 216)), im.getpixel((359, 216))[:3]), ((432, 432), want + (255,), want))
+                with Image.open(args[5]) as im: self.assertEqual(im.getpixel((0, 216)), want)
+        finally: shutil.rmtree(t, ignore_errors=True)
 
 
 class DataPack(unittest.TestCase):
@@ -359,6 +392,17 @@ class Misc(unittest.TestCase):
         for bad in (-1, pipeline.STACK_HEADROOM_MAX + 1):
             with self.assertRaises(pipeline.BuildError): pipeline.stack_headroom_gb(bad)
 
+    def test_unity_stack_region(self):   # a provisional Unity profile: Horizon's 2 GB stack region, the alias and heap regions unchanged; another engine's, or one that has it already, as it is
+        d = profile_dir([('status', 'experimental')])
+        try:
+            t = d / 'game.tsv'; base = t.read_text(encoding='utf-8')
+            t.write_text(base + 'mem_reserve\t0x140000000\nmem_alias\t0x118000000\nmem_stack\t0x10000000\n', encoding='utf-8'); before = t.read_text(encoding='utf-8')
+            self.assertIsNone(pipeline.unity_stack(t, {'NVN', 'Unreal'})); self.assertIsNone(pipeline.unity_stack(t, set())); self.assertEqual(t.read_text(encoding='utf-8'), before)
+            self.assertEqual(pipeline.unity_stack(t, {'NVN', 'Unity IL2CPP'}), (0x10000000, 0x80000000))
+            g = game.load(d.name); self.assertEqual((g.int('mem_reserve'), g.int('mem_alias'), g.int('mem_stack')), (0x1b0000000, 0x118000000, 0x80000000))
+            done = t.read_text(encoding='utf-8'); self.assertIsNone(pipeline.unity_stack(t, {'Unity'})); self.assertEqual(t.read_text(encoding='utf-8'), done)
+        finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
+
     def test_mt_replay_option(self):   # --mt-replay: off unless given; the port's env rows then end with DM_VK_MT_REPLAY=1 (gfx_vk_dq.c)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--mt-replay']).mt_replay); self.assertFalse(cli._parser().parse_args(['port', 'x']).mt_replay)
@@ -371,6 +415,25 @@ class Misc(unittest.TestCase):
         o = pipeline.Options.from_args(a, vercode_offset=7)
         self.assertEqual((o.folder, o.keys, o.firmware, o.vulkan_driver, o.jobs, o.alias_headroom, o.vercode_offset), (Path('game'), Path('k.keys'), Path('fw'), 'system', 3, 4, 7))
         self.assertEqual({f.name for f in dataclasses.fields(pipeline.Options)} - set(vars(a)), set(), 'an Options field with no porter port argument of its name')
+
+    def test_local_multiplayer_has_no_option(self):   # local play is opt-in per profile (DM_LAN=1, hle_ldn.c): no porter option, no GUI checkbox
+        from porter import cli
+        with self.assertRaises(SystemExit): cli._parser().parse_args(['port', 'x', '--local-multiplayer'])
+        self.assertFalse(hasattr(pipeline.Options(Path('.')), 'local_multiplayer'))
+        gui = (Path(pipeline.__file__).parents[1] / 'gui/app.py').read_text(encoding='utf-8')
+        self.assertNotIn('local-multiplayer', gui)
+        ldn = (Path(pipeline.__file__).parents[1] / 'nxnative/dm/host/hle_ldn.c').read_text(encoding='utf-8')
+        self.assertIn('on = e && *e == \'1\'', ldn)   # on only with DM_LAN=1, as main
+        self.assertIn('static _Atomic int g_lan_held = 1;', ldn)   # held (Local Play off) at each launch
+
+    def test_local_play_follows_dm_lan(self):   # Port.local_play: the profile's last DM_LAN row, else settings.tsv's default; mkapk.py gets --wake-lock only then
+        from types import SimpleNamespace
+        from porter.upstream import settings_registry
+        port = pipeline.Port.__new__(pipeline.Port)
+        default = settings_registry.load()['DM_LAN'].default == '1'
+        for env, want in (([], default), (['DM_LAN=1'], True), (['DM_LAN=0'], False), (['DM_LAN=0', 'DM_LAN=1'], True), (['DM_LANG=ja'], default)):
+            port.ap = SimpleNamespace(env=env)
+            self.assertIs(port.local_play(), want, env)
 
     def test_no_menu_button_option(self):   # --no-menu-button (issue #397): off unless given; the port then writes DM_MENU_BUTTON=0 to env.txt (front_android.c g_menu_btn)
         from porter import cli
@@ -672,6 +735,16 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
                      'ALL_FPS: [\n'):
             with self.assertRaises(fpslocker.Refused): fpslocker.convert(text, b'', self.BID)
 
+    def test_a_bad_value_is_refused(self):   # a fetched config must never end the port with a Python error: the port goes on without it
+        from porter import fpslocker
+        row = 'ALL_FPS:\n  -\n    type: {}\n    address: [MAIN, 0x10]\n    value_type: {}\n    value: {}\n'
+        for text in (row.format('evaluate_write', 'float', '"1 / (FPS_TARGET - 60)"'), row.format('evaluate_write', 'double', '"log(-1)"'),
+                     row.format('evaluate_write', 'float', '"floor(1, 2)"'), row.format('evaluate_write', 'float', '"10.0 ^ 400"'),
+                     row.format('write', 'int32', '.inf'), row.format('write', 'int32', '.nan'), row.format('write', 'float', '1.0e+300'),
+                     row.format('write', '[int32]', '1'), 'ALL_FPS: 5\n',
+                     'MASTER_WRITE:\n  -\n    type: bytes\n    main_offset: -4\n    value_type: uint8\n    value: 1\n'):
+            with self.subTest(text=text), self.assertRaises(fpslocker.Refused): fpslocker.convert(text, bytes(64), self.BID)
+
     def test_master_write_bytes_are_cuts(self):   # the original bytes come from main's image, so the rewriter can assert them
         image = bytes(range(256)) * 4
         _, cuts = self.rows(self.UNITY + 'MASTER_WRITE:\n  -\n    type: bytes\n    main_offset: 0x10\n    value_type: uint8\n    value: [0x1F, 0x20, 0x03]\n', image)
@@ -702,6 +775,17 @@ class Saves(unittest.TestCase):   # porter/saves.py: the save folders on the dev
         self.assertEqual([r['name'] for r in rows], ['console', '20261030-100000', '20261029-090000'])
         self.assertEqual((rows[1]['files'], rows[1]['bytes'], rows[1]['device']), (2, 15, True))
         self.assertEqual((rows[0]['files'], rows[0]['bytes'], rows[0]['device']), (1, 3, False))
+
+    def test_a_lost_device_is_one_json_error(self):   # the GUI parses stdout whole: never a traceback and an empty document
+        import contextlib, io
+        from porter import cli
+        from porter.adb import AdbError
+        for argv in (['saves', 'apps', '--json'], ['saves', 'list', '--json'], ['driver', '--system', '--json'], ['host', '--json']):
+            out = io.StringIO()
+            with self.subTest(argv=argv), mock.patch('porter.toolchain.find_adb', return_value='adb'), mock.patch('porter.saves.connect', side_effect=AdbError('device offline')), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(argv), 1)
+            self.assertEqual(json.loads(out.getvalue()), {'error': 'device offline'})
 
     def test_pick_app(self):
         from porter import saves
@@ -738,7 +822,8 @@ class UnrealShaders(unittest.TestCase):
             p = SimpleNamespace(game=d, g=mock.Mock(get=lambda k, d=None: d), dirs={'v1': d}, versions=['v1'], tools={}, app_name='test')
             kinds = {k: (False, '') for k in ('oodle_packs', 'glslc_capture', 'ue_legacy')}
             kinds.update(graphics=('nvn', ''), ue_decode=(True, 'Unreal shader archive'))
-            with mock.patch.object(pipeline.profile_guess, 'build_sources', return_value=kinds), mock.patch.object(pipeline, 'Adb') as adb:
+            with mock.patch.object(pipeline.profile_guess, 'build_sources', return_value=kinds), mock.patch.object(pipeline, 'Adb') as adb, \
+                    mock.patch.object(pipeline.nsp, 'apple_silicon', return_value=False):   # (a Mac host would need no device)
                 pipeline.Port.check_graphics(p)
                 adb.assert_not_called()
                 (d / 'RomFS/game.pak').write_bytes(b'changed archive')

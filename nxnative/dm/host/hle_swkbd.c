@@ -90,10 +90,13 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     g_swkbd_numeric_max = -1;   // the numeric box mark applies to this one time only (set by dm_textinput.c before bringing up the keyboard)
     LOG("swkbd: title '%s' initial '%s' limit %d → %s%s%s", title, init, maxlen,
         r > 0 ? "OK '" : r == 0 ? "cancel" : "no window, treated as cancel", r > 0 ? text : "", r > 0 ? "'" : "");
-    if (r <= 0) return SWKBD_RESULT_CANCELED;
+    uint8_t *buf; uint64_t cap; memcpy(&buf, (uint8_t *)out, 8); memcpy(&cap, (uint8_t *)out + 8, 8);
+    // The text is written on a cancel too: the SDK copies the applet's text area into String whatever the close result (ReadCloseResultAndString, before ShowKeyboard looks at the result).
+    // Dokyusei: Bangin' Summer reads its fresh allocation after a cancel as well: left alone it held heap leftovers, which became the name and, as invalid UTF-8, aborted the next
+    // SetGuideTextUtf8
+    if (r <= 0) { if (buf && cap) memset(buf, 0, cap); return SWKBD_RESULT_CANCELED; }
     if (g_swkbd_name_panel && g_swkbd_unfilter && g_swkbd_unfilter()) LOG("swkbd: naming panel -- turned off the game's ASCII input filter on the returned string (Chinese names allowed, see hle_charname.c)");
 
-    uint8_t *buf; uint64_t cap; memcpy(&buf, (uint8_t *)out, 8); memcpy(&cap, (uint8_t *)out + 8, 8);
     if (!buf || !cap) return RES_OK;                         // same as the SDK: if String has no buffer, the text is not read
     memset(buf, 0, cap);
     uint16_t u16[1003]; size_t n = swkbd_u8_to_u16(text, maxlen > 0 ? (size_t)maxlen : 1002, u16, 1003);   // truncate to the character limit (counted in UTF-16 units)

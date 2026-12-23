@@ -1,0 +1,47 @@
+# Atelier Yumia: The Alchemist of Memories & the Envisioned Land (Gust / Koei Tecmo, SDK 18.3.2, update 1.7.0). Started from porter's provisional profile (dm/games/profile_guess.py) and
+# checked by hand on 2026-12-18 against the survey: the modules (main, subsdk1 = NintendoSDK_movie, sdk; subsdk0 = nn::pcm not loaded), the 16 MB system resource from the NPDM,
+# the RomFS (7.15 GB, MASTER/ text and Motor/ReleasePackage data). Brought up on Android (android.tsv)
+
+# ---- Identity ----
+title_id	0100544020572000
+program_id	0100544020572000
+
+# ---- App ----
+name	Atelier Yumia: The Alchemist of Memories & the Envisioned Land
+ipa	AtelierYumiaTheAlchemistOfMemoriesTheEnvisionedL.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v917504	1.7.0	main=b7431b2671e05764a90ef00f44aa245c	subsdk1=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v917504
+shader_versions	v917504
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (nn::pcm)
+modules	main subsdk1 sdk
+romfs_marker	Motor/ReleasePackage/KIDS_PLATFORM_NX/release/0x80a0777c.fdata
+zip_store	.fdata:.file:.kbm:.pak:.rdb:.webm:.metallib
+
+# ---- Memory ----
+# nninitStartup reserves a 60 GB address region (AllocateAddressRegion 0xf00000000, 0x1803 in a 4.38 GB alias region): a 64 GB alias region, as the Unreal profiles; the Odin 3 maps only what it uses
+# (1.6-1.7 GB footprint in the prologue)
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/MASTER/=master /Motor/=motor
+shader_note	Atelier Yumia: The Alchemist of Memories & the Envisioned Land shaders
+
+# ---- Android ----
+# Its skinning shaders read texture buffers with 1D fetches the answer table gives no type for (the host's red line named 9 shaders on the way to the opening): read them as texture buffers, a 2D texture bound there as its row 0, as Ryza 2 DX
+android_fetch1d	buffer
+android_tbuf_2d_row	on
+# Its button icons (a 512x256 RGBA8 texture, NVN flags IMAGE, in a CPU-uncached pool) are written by the CPU straight into the pool after nvnTextureInitialize, in the GPU's
+# block-linear layout, with no flush and no WriteTexels: as a GPU-only image of zeros every <KEY_ASSIGN_...> icon in the text and the menu hints drew blank (memdump of the storage:
+# 179,988 nonzero bytes; texdump of the image: all zero). Uploaded from guest memory once written, as FINAL FANTASY TACTICS's UI textures
+tex_flush_upload	on
+tex_dirty_upload	on

@@ -16,6 +16,7 @@ _p.add_argument('--dex', help='optional classes.dex for a custom NativeActivity'
 _p.add_argument('--activity', default='android.app.NativeActivity', help='NativeActivity class name')
 _p.add_argument('--release', action='store_true', help='not debuggable')
 _p.add_argument('--game-mode-performance', action='store_true', help='declare Performance Game Mode (requires the native NVN pacing policy)')
+_p.add_argument('--wake-lock', action='store_true', help='ask for WAKE_LOCK: the Wi-Fi lock of local play over the LAN (porter passes it when the port has DM_LAN on)')
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
 PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label
@@ -48,12 +49,13 @@ GAME_MODE_CONFIG = ('game-mode-config', [(True, 'supportsPerformanceGameMode', T
 MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.version_code), (True, 'versionName', ARGS.version_name)], [
     ('uses-sdk', [(True, 'minSdkVersion', MIN_SDK), (True, 'targetSdkVersion', TARGET_SDK)], []),
     ('uses-permission', [(True, 'name', 'android.permission.VIBRATE')], []),   # rumble and the touch gamepad's taps (a normal permission: granted at install)
-    # Local play over the LAN (env.txt's DM_LAN=1, hle_ldn.c / hle_socket.c): sockets, the Wi-Fi address, and a multicast lock without which the Wi-Fi driver drops the broadcasts
-    # other players scan with. All normal permissions (granted at install); a game with DM_LAN off opens no socket
+    # Local play over the LAN (a game whose env.txt has DM_LAN=1, hle_ldn.c / hle_socket.c): sockets, the Wi-Fi address, and a multicast lock without which the Wi-Fi driver drops the broadcasts
+    # other players scan with. All normal permissions (granted at install); no socket opens until the player turns Local Play on in the pause menu
     ('uses-permission', [(True, 'name', 'android.permission.INTERNET')], []),
     ('uses-permission', [(True, 'name', 'android.permission.ACCESS_NETWORK_STATE')], []),
     ('uses-permission', [(True, 'name', 'android.permission.ACCESS_WIFI_STATE')], []),
     ('uses-permission', [(True, 'name', 'android.permission.CHANGE_WIFI_MULTICAST_STATE')], []),
+] + ([('uses-permission', [(True, 'name', 'android.permission.WAKE_LOCK')], [])] if ARGS.wake_lock else []) + [   # the Wi-Fi lock that turns power save off during local play (lan_android.c): only in a port with DM_LAN on (--wake-lock)
     # A RomFS read from a folder outside the app's files folder (porter install --romfs-at: a game dump another app also reads, a folder on the SD card; env.txt's DM_ROMFS):
     # All files access from Android 11 (an appop, off until porter's `appops set` or the player's switch in Settings turns it on), and on Android 10, which has no
     # All files access, READ_EXTERNAL_STORAGE in the legacy storage view (requestLegacyExternalStorage below; `pm grant`). Neither is asked for at run time, so a port
@@ -108,7 +110,7 @@ def axml(root):
     # UTF-16 string pool
     offs, data = [], b''
     for x in strings:
-        offs.append(len(data)); u = x.encode('utf-16-le'); data += struct.pack('<H', len(x)) + u + b'\0\0'
+        offs.append(len(data)); u = x.encode('utf-16-le'); data += struct.pack('<H', len(u) // 2) + u + b'\0\0'   # UTF-16 units: an emoji in the app's name is two
     data += b'\0' * (-len(data) % 4)
     hdr = struct.pack('<IIIII', len(strings), 0, 0, 28 + 4 * len(strings), 0)
     pool = chunk(0x0001, 28, hdr + b''.join(struct.pack('<I', o) for o in offs) + data)

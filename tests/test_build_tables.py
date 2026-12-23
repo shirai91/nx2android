@@ -38,6 +38,15 @@ class BuildTables(unittest.TestCase):
                 (Path(t) / 'fps_locks.tsv').write_text(bad + '\n', encoding='utf-8')
                 with self.assertRaises(SystemExit, msg=bad): game.build_table(g, 'fps_locks.tsv')
 
+    def test_optional_instance_column(self):   # hle_fpslock.c inst: one more pointer, a singleton's instance
+        row = 'a' * 32 + '\tw\t0x10\t0x28\tFPS_I32\t1\t0xb8'
+        with tempfile.TemporaryDirectory() as t:
+            g = mock.Mock(); g.dir = Path(t); f = Path(t) / 'fps_locks.tsv'
+            f.write_text(row + '\t1\n', encoding='utf-8')
+            self.assertIn('FPS_I32, 0x1, 0xb8, 0x1 }', game.build_table_defines(g, lambda s: f'"{s}"')[0])
+            f.write_text(row + '\t2\n', encoding='utf-8')
+            with self.assertRaises(SystemExit): game.build_table(g, 'fps_locks.tsv')
+
     def test_porter_host_accepts_a_host_built_before_the_move(self):
         header = host.profile_header(FFR).replace(b'\r\n', b'\n')
         before = host.without_moved(header)

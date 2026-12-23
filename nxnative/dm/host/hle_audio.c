@@ -25,6 +25,8 @@ typedef struct {
     struct { gbuf *b; void *ptr; uint64_t size; } q[QMAX]; _Atomic uint32_t q_head, q_tail;   // Pending: written by the game side, read by the output side (see h_au_Append)
     gbuf *rel[RELMAX]; _Atomic uint32_t rel_head, rel_tail; // Released: written by the output side, read by the game side
     uint64_t pos;                      // Bytes already played of the current block
+    uint8_t *ahead; uint64_t ahead_cap, ahead_n, ahead_r;   // DM_AUDIO_AHEAD_MS: samples taken from the queue before the device needs them (ring: size, fill, read position; touched only by the consumer)
+    _Atomic uint64_t played;           // Bytes of the game's blocks played since the open (the silence of an underrun is not counted)
     AudioUnit au;
     _Atomic int backend;               // BK_*: lifecycle writes hold g_aos_lock; device callbacks and the silent sink read it without that lock
     pthread_t null_th; _Atomic int null_run;
@@ -104,6 +106,7 @@ static void pull(aout *a, uint8_t *dst, uint64_t n) {
         if (bp) memcpy(dst, bp + a->pos, k); else memset(dst, 0, k);
         if (!a->heard && bp) for (uint64_t i = 0; i < k; i++) if (dst[i]) { a->heard = 1; break; }
         dst += k; n -= k; a->pos += k;
+        atomic_fetch_add_explicit(&a->played, k, memory_order_relaxed);
         if (a->pos >= bs) {
             uint32_t rw = atomic_load_explicit(&a->rel_tail, memory_order_relaxed);
             uint32_t rr = atomic_load_explicit(&a->rel_head, memory_order_acquire);
@@ -126,6 +129,35 @@ static void pull(aout *a, uint8_t *dst, uint64_t n) {
     }
 }
 
+// DM_AUDIO_AHEAD_MS=N (1 to 40, a profile's env; off without it): the device plays N ms behind the queue, so the game gets its blocks back N ms sooner and its thread may wake that much later
+// before the sound breaks off. FINAL FANTASY RESONANCE's CRIWARE output holds three blocks of 5 ms and refills them every 10 to 15 ms; on an AYN Thor its thread came 0.6 to 5.7 ms late about
+// once a minute (every block released, none appended for 12 to 19 ms), each time a gap of 5 ms. The samples held here count as played
+static uint64_t ahead_bytes(int ch) {
+    const char *e = getenv("DM_AUDIO_AHEAD_MS"); int ms = e ? atoi(e) : 0;
+    return ms <= 0 ? 0 : (uint64_t)(ms > 40 ? 40 : ms) * (RATE / 1000) * 2u * (unsigned)ch;
+}
+static uint64_t queued_bytes(const aout *a) {   // consumer side: what pull() can give without an underrun
+    if (atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) return 0;
+    uint32_t h = atomic_load_explicit(&a->q_head, memory_order_relaxed), t = atomic_load_explicit(&a->q_tail, memory_order_acquire);
+    uint64_t n = 0; for (uint32_t i = h; i != t; i++) n += a->q[i & (QMAX - 1)].size;
+    return n > a->pos ? n - a->pos : 0;
+}
+static void pull_ahead(aout *a, uint8_t *dst, uint64_t n) {
+    if (!a->ahead) { pull(a, dst, n); return; }
+    while (n && a->ahead_n) {
+        uint64_t k = a->ahead_cap - a->ahead_r; if (k > a->ahead_n) k = a->ahead_n; if (k > n) k = n;
+        memcpy(dst, a->ahead + a->ahead_r, k);
+        dst += k; n -= k; a->ahead_n -= k; a->ahead_r = (a->ahead_r + k) % a->ahead_cap;
+    }
+    if (n) pull(a, dst, n);   // nothing held: straight from the queue, an underrun when that is empty too
+    for (uint64_t q; a->ahead_n < a->ahead_cap && (q = queued_bytes(a)) != 0;) {
+        uint64_t w = (a->ahead_r + a->ahead_n) % a->ahead_cap, k = a->ahead_cap - a->ahead_n;
+        if (k > a->ahead_cap - w) k = a->ahead_cap - w;
+        if (k > q) k = q;
+        pull(a, a->ahead + w, k); a->ahead_n += k;
+    }
+}
+
 // A six-channel output (front-left front-right center LFE back-left back-right) goes to the device as stereo, downmixed here with the audio renderer's default Q15 coefficients (hle_audren.c):
 // Core Audio's own 6 → 2 mapping keeps only the front pair, so voices on the center (Luigi's Mansion 3) and the back channels were silent. The queue still takes all six guest channels,
 // in blocks through a stack buffer (no allocation in the real-time callback)
@@ -136,13 +168,13 @@ static int device_channels(const aout *a) { return a->ch == 6 ? 2 : a->ch; }
 static int pull_begin(aout *a) { return !atomic_exchange_explicit(&a->pulling, 1, memory_order_acquire); }
 static void pull_end(aout *a) { atomic_store_explicit(&a->pulling, 0, memory_order_release); }
 static void pull_device(aout *a, uint8_t *dst, uint64_t bytes) {
-    if (a->ch != 6) { pull(a, dst, bytes); return; }
+    if (a->ch != 6) { pull_ahead(a, dst, bytes); return; }
     enum { BLOCK = 128, CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
     int16_t scratch[BLOCK * 6], *out = (int16_t *)dst;
     uint64_t frames = bytes / (2 * sizeof *out);
     while (frames) {
         uint64_t n = frames < BLOCK ? frames : BLOCK;
-        pull(a, (uint8_t *)scratch, n * 6 * sizeof *scratch);
+        pull_ahead(a, (uint8_t *)scratch, n * 6 * sizeof *scratch);
         for (uint64_t i = 0; i < n; i++) {
             const int16_t *p = scratch + 6 * i;
             int64_t c = (int64_t)p[2] * CC + (int64_t)p[3] * CL;
@@ -253,6 +285,7 @@ static void au_go(aout *a, uint64_t now) {
 #ifdef __ANDROID__
 void dm_aaudio_set_device(int32_t id);
 int dm_aaudio_route_stale(AudioUnit u);
+int dm_aaudio_hold_ended(AudioUnit u);
 void dm_audio_route_device(int32_t id) {
     pthread_mutex_lock(&g_aos_lock);
     dm_aaudio_set_device(id);
@@ -270,33 +303,60 @@ void dm_audio_route_device(int32_t id) {
 // The time is read under g_aos_lock: au_go stamps wd_t under it too, and a watchdog time read before the lock was older than the stamp of an AudioUnit the return from the background had just
 // started (DRAGON QUEST VII Reimagined on an iPhone: "has not called back for 18446744073662 ms", a restart of a running AudioUnit)
 enum { WD_TICK_MS = 50, WD_STALL_MS = 200 };
+static void au_stall(aout *a, uint64_t t) {
+    LOG("[RED] audio #%d: the device has not called back for %.0f ms while playing: the silent sink stands in, retrying the AudioUnit", a->id, (t - a->wd_t) / 1e6);
+    AudioOutputUnitStop(a->au); a->backend = BK_NONE; null_start(a);
+    a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
+}
+#ifdef __ANDROID__
+// Android plays all of an app's streams through one shared endpoint, which lives until the last of them is closed. When that endpoint is what got stuck, an output restarted alone joins it
+// again through the others' streams: Rune Factory: Guardians of Azuma on an AYN Odin 3, asleep for 21 hours, restarted its three outputs 66 times in 50 s onto the endpoint of the day before
+// and stayed silent until the app was closed. So after a stall every output that does not play (stalled, or stopped and only held) gives its stream up, and the stalled ones are retried
+// together, after the last is closed. An output that was called back since the last tick keeps its stream: its endpoint works
+static void au_drop_silent(uint64_t t) {
+    int ms = 0;
+    for (int i = 0; i < AOMAX; i++) { aout *a = g_aos[i]; if (a && a->au && a->backend == BK_AU && a->wd_t != t) au_stall(a, t); }
+    for (int i = 0; i < AOMAX; i++) {
+        aout *a = g_aos[i]; if (!a || !a->au || a->backend == BK_AU) continue;
+        AudioUnitUninitialize(a->au);   // may take a second: a stuck stream's callback thread sits in a write
+        if (a->stalled && a->retry_ms > ms) ms = a->retry_ms;
+    }
+    uint64_t at = now_ns() + (uint64_t)ms * 1000000;
+    for (int i = 0; i < AOMAX; i++) if (g_aos[i] && g_aos[i]->stalled) g_aos[i]->retry_at = at;
+}
+#endif
 static void *au_watchdog(void *p) {
     (void)p; uint64_t last = now_ns();
     for (;;) {
         usleep(WD_TICK_MS * 1000);
         pthread_mutex_lock(&g_aos_lock);
-        uint64_t t = now_ns(), gap = t - last; last = t;
+        uint64_t t = now_ns(), gap = t - last; last = t; int stall = 0;
         for (int i = 0; i < AOMAX; i++) {
             aout *a = g_aos[i]; if (!a || !a->au) continue;
 #ifdef __ANDROID__
             if (!g_suspended && a->backend == BK_AU && dm_aaudio_route_stale(a->au)) {
                 AudioOutputUnitStop(a->au); a->backend = BK_NONE; au_go(a, t);
             }
+            // Paused or stopped for so long that the stream has ended: close it, or it keeps the device's endpoint through the whole sleep (see au_drop_silent)
+            if (a->backend != BK_AU && dm_aaudio_hold_ended(a->au)) AudioUnitUninitialize(a->au);
 #endif
             uint64_t n = atomic_load_explicit(&a->cb_n, memory_order_relaxed);
             if (a->backend != BK_AU || g_suspended || gap > 4ull * WD_TICK_MS * 1000000 || n != a->wd_n) {
                 if (a->backend == BK_AU && n != a->wd_n) a->retry_ms = 0;   // callbacks seen: a later stall starts the back-off from 1 s again
                 a->wd_n = n; a->wd_t = t;
             } else if (t - a->wd_t > WD_STALL_MS * 1000000ull) {
-                LOG("[RED] audio #%d: the device has not called back for %.0f ms while playing: the silent sink stands in, retrying the AudioUnit", a->id, (t - a->wd_t) / 1e6);
-                AudioOutputUnitStop(a->au); a->backend = BK_NONE; null_start(a);
-                a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
+                au_stall(a, t); stall = 1;
             }
             if (a->stalled && a->backend == BK_NULL && !g_suspended && t >= a->retry_at) {
                 null_stop(a); au_go(a, t);
                 if (a->backend == BK_AU) LOG("audio #%d: AudioUnit restarted", a->id);
             }
         }
+#ifdef __ANDROID__
+        if (stall) au_drop_silent(t);
+#else
+        (void)stall;
+#endif
         pthread_mutex_unlock(&g_aos_lock);
     }
     return NULL;
@@ -323,6 +383,7 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
     atomic_init(&a->null_run, 0); atomic_init(&a->notify_run, 1);
     atomic_init(&a->notify_pending, 0); atomic_init(&a->notify_armed, 0);
     a->notify_sem = dispatch_semaphore_create(0); a->id = atomic_fetch_add(&nopen, 1);
+    a->ahead_cap = ahead_bytes(ch); if (a->ahead_cap && !(a->ahead = malloc(a->ahead_cap))) die("AudioOut: out of memory");
     pthread_create(&a->notify_th, NULL, event_notify, a);
     if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
     objmap_put(g, a);
@@ -380,7 +441,7 @@ static void au_stop_at(void *g, void *lr) {   // lr NULL: the stop inside Close,
         uint32_t released = atomic_load_explicit(&a->rel_tail, memory_order_relaxed);
         for (uint32_t i = head; i != tail; i++)
             a->rel[released++ & (RELMAX - 1)] = a->q[i & (QMAX - 1)].b;
-        a->pos = 0;
+        a->pos = a->ahead_n = a->ahead_r = 0;
         atomic_store_explicit(&a->q_head, tail, memory_order_release);
         atomic_store_explicit(&a->rel_tail, released, memory_order_release);
         pthread_mutex_unlock(&a->m);
@@ -405,7 +466,7 @@ static void au_close(void *g, void *lr) {
     while (atomic_load_explicit(&a->pulling, memory_order_acquire)) sched_yield();   // a late device callback still in pull() (pull_begin)
     dispatch_release(a->notify_sem);
     if (a->rel_sem) dispatch_release(a->rel_sem);
-    pthread_mutex_destroy(&a->m); free(a);
+    pthread_mutex_destroy(&a->m); free(a->ahead); free(a);
 }
 HLE_FORCE("_ZN2nn5audio13CloseAudioOutEPNS0_8AudioOutE", "close the audio output", void, h_au_Close, void *g) { au_close(g, __builtin_return_address(0)); }
 HLE_FORCE("_ZN2nn5audio16GetAudioOutStateEPKNS0_8AudioOutE", "playback state", int, h_au_State, const void *g) { return atomic_load_explicit(&ao(g)->state, memory_order_acquire); }
@@ -413,6 +474,12 @@ HLE_FORCE("_ZN2nn5audio16GetAudioOutStateEPKNS0_8AudioOutE", "playback state", i
 HLE_FORCE("_ZN2nn5audio22GetAudioOutBufferCountEPKNS0_8AudioOutE", "buffers appended and not yet played to the end (the one playing included)", unsigned, h_au_BufCount, const void *g) {
     aout *a = ao(g);
     return atomic_load_explicit(&a->q_tail, memory_order_acquire) - atomic_load_explicit(&a->q_head, memory_order_acquire);
+}
+// Atelier Sophie DX (SDK 10): KTGL's movie player (main+0x715df0) runs its clock from the count's growth over the sample rate once a movie's last audio packet is in, so it counts samples
+// per channel; the SDK's version read the audout session the host never made (a null read at sdk+0x56c44, at the end of every movie). 0 while stopped
+HLE_FORCE("_ZN2nn5audio28GetAudioOutPlayedSampleCountEPKNS0_8AudioOutE", "samples (per channel) of the appended buffers played so far; 0 while stopped", int64_t, h_au_Played, const void *g) {
+    aout *a = ao(g);
+    return atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED ? (int64_t)(atomic_load_explicit(&a->played, memory_order_relaxed) / (2u * (unsigned)a->ch)) : 0;
 }
 HLE_FORCE("_ZN2nn5audio21GetAudioOutSampleRateEPKNS0_8AudioOutE", "sample rate", int, h_au_Rate, const void *g) { (void)ao(g); return RATE; }
 HLE_FORCE("_ZN2nn5audio23GetAudioOutChannelCountEPKNS0_8AudioOutE", "channel count", int, h_au_Ch, const void *g) { return ao(g)->ch; }

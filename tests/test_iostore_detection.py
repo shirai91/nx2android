@@ -79,10 +79,11 @@ class IoStoreDetection(unittest.TestCase):
         container(self.romfs / 'Synthetic')
         port = SimpleNamespace(game=self.root, g=SimpleNamespace(words=lambda _: ['main'], get=lambda k, d=None: d), app_name='Synthetic',
                                tools={}, o=SimpleNamespace(device=None), cfg={}, dirs={'v': self.root}, versions=['v'])
-        with self.assertRaisesRegex(BuildError, 'needs adb'):
+        device = patch('porter.pipeline.nsp.apple_silicon', return_value=False)   # a Mac that can build the Mac host needs no device (tests/test_oodle_route.py)
+        with device, self.assertRaisesRegex(BuildError, 'needs adb'):
             Port.check_graphics(port)
         port.tools['adb'] = 'synthetic-adb'
-        with patch('porter.pipeline.Adb') as adb:
+        with device, patch('porter.pipeline.Adb') as adb:
             Port.check_graphics(port)
             adb.return_value.pick.assert_called_once()
         self.assertIn('1 IoStore', port.ue_why)

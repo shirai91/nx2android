@@ -285,7 +285,9 @@ static int64_t g_work_start;
 // one-vsync and two-vsync frames. DM_ADAPTIVE_FPS=0 keeps the game's own period.
 static const int64_t STEPS[] = {16666667, 25000000, 33333333};   // 60, 40, 30 fps
 static int g_step = 0; static _Atomic int g_adapt = 1; static int64_t g_work_hist[64]; static int g_nwork;
-static int64_t g_last_change, g_last_up, g_up_hold = 2000000000; static int g_ok_frames; static uint64_t g_game_period;   // the period the game asks for, before the adaptive step
+static int64_t g_last_change, g_last_up, g_up_hold = 2000000000; static int g_ok_frames;
+static int64_t g_try_hold; static int g_try_frames, g_tried;   // a step up tried on frames that only fit the longer period (adapt_frame): its wait (0: DM_ADAPT_RETRY's), the frames that fit so far, the last step up was one
+static uint64_t g_game_period;   // the period the game asks for, before the adaptive step
 static int g_nshown;
 static _Atomic int g_android_game_mode, g_game_mode_performance;
 static _Atomic int g_game_paces;   // the game runs its own 60/30 controller: the governor went back to the top step and takes no more steps (adapt_frame)
@@ -305,7 +307,7 @@ static void game_mode_sync(void) {   // presenting thread only: publish cached p
     int want = atomic_load(&g_android_game_mode) == 2 && !explicit_override && g_fps_pin < 0;
     if (want != atomic_load(&g_game_mode_performance)) {
         g_step = 0; g_nwork = g_nshown = g_ok_frames = 0;
-        g_last_change = g_last_up = 0; g_up_hold = 2000000000;
+        g_last_change = g_last_up = 0; g_up_hold = 2000000000; g_try_hold = g_try_frames = g_tried = 0;
         atomic_store(&g_game_mode_performance, want);
         LOG("[perf] Android Game Mode: %s", want ? "performance (game's own period)" : "default pacing policy");
     }
@@ -426,7 +428,7 @@ static void adapt_frame(int64_t work, int64_t now) {
       // Every switch clears the windows and restarts the 4 s settle, also one made at the top step (handheld -> docked at 60): otherwise the render-target
       // spike 0.9 s after it stepped the rate down to 40. Only the step itself changes when it is below the top.
       if (on) { int op = dm_opmode(); if (last >= 0 && op != last) { if (g_step != fps_cap_step()) g_step = fps_cap_step();
-          g_last_change = now; g_last_up = 0; g_up_hold = 2000000000; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
+          g_last_change = now; g_last_up = 0; g_up_hold = 2000000000; g_try_hold = g_try_frames = g_tried = 0; g_nwork = 0; g_nshown = 0; g_ok_frames = 0;
           LOG("[perf] adaptive frame rate: %.0f fps (operation mode %d → %d: DM_ADAPT_OPMODE_RESET)", 1e9 / STEPS[g_step], last, op); } last = op; } }
     // Judged on the 90th percentile of the last 64 frames' work, from 4 s after a change: the GPU and CPU clocks take a few seconds to rise for a shorter
     // period, and with the 95th percentile against 95% of the period NEO's crowd fell back from 40 to 30 fps within 2 s every time, though pinned at
@@ -439,7 +441,12 @@ static void adapt_frame(int64_t work, int64_t now) {
         int late = shown_late(); if (late >= 0 && late < 7) g_held_back++;   // veto only the downshift: the chosen upshift percentile may still fit
         else {
             // back down soon after a step up: the next try waits twice as long (up to a minute), so the rate does not swing between two steps
-            if (g_last_up && now - g_last_up < 10000000000ll) { g_up_hold = g_up_hold * 2 > 60000000000ll ? 60000000000ll : g_up_hold * 2; }
+            // (a try has its own wait, up to 5 minutes; a rate that held a minute after it starts the wait again from the shortest)
+            int soon = g_last_up && now - g_last_up < 10000000000ll;
+            if (soon && g_tried) g_try_hold = g_try_hold * 2 > 300000000000ll ? 300000000000ll : g_try_hold * 2;
+            else if (soon) g_up_hold = g_up_hold * 2 > 60000000000ll ? 60000000000ll : g_up_hold * 2;
+            else if (now - g_last_up >= 60000000000ll) g_try_hold = 0;
+            g_try_frames = g_tried = 0;
             g_step++; g_last_change = now; g_nwork = 0; g_nshown = 0; g_ok_frames = 0; LOG("[perf] adaptive frame rate: %.0f fps (frames p90 %.1f ms, late on screen %d of 64)", 1e9 / STEPS[g_step], p90 / 1e6, late); return; }
     }
     // Back up when the frames would fit the shorter period even at the clocks they get now: those clocks drop with the slack of the longer one (Viractal's board
@@ -448,8 +455,19 @@ static void adapt_frame(int64_t work, int64_t now) {
     // Unicorn Overlord's opening held 60 fps with 1-2 of 64 frames late, but once a load stepped it down to 40 its p90 stayed at 21-25 ms and it never went back
     // up (p50 14-15 ms). With 50 it tries the shorter period again; a try that does not fit misses the display and steps back down, and the next waits twice as long
     static int up_pct = -1; if (up_pct < 0) { up_pct = dm_pacing_up_pct(); }   // dm_pacing.c
-    if (g_step > fps_cap_step() && (up_pct == 90 ? p90 : work_pct(up_pct)) < STEPS[g_step - 1]) { if (++g_ok_frames > 120 && now - g_last_change >= g_up_hold) { g_step--; g_last_change = g_last_up = now; g_nwork = 0; g_nshown = 0; g_ok_frames = 0; LOG("[perf] adaptive frame rate: %.0f fps (frames p90 %.1f ms)", 1e9 / STEPS[g_step], p90 / 1e6); } }
+    if (g_step > fps_cap_step() && (up_pct == 90 ? p90 : work_pct(up_pct)) < STEPS[g_step - 1]) { if (++g_ok_frames > 120 && now - g_last_change >= g_up_hold) { g_step--; g_last_change = g_last_up = now; g_nwork = 0; g_nshown = 0; g_ok_frames = g_try_frames = g_tried = 0; LOG("[perf] adaptive frame rate: %.0f fps (frames p90 %.1f ms)", 1e9 / STEPS[g_step], p90 / 1e6); } }
     else g_ok_frames = 0;
+    // The work at the longer period cannot always tell: a GPU governor lowers the clock until the work fills the frame, so it never looks short enough again and
+    // one slow load holds the game at 40 or 30 fps for good (#154: Super Mario Odyssey, half speed at 30 fps on an Adreno 750, 60 only in the phone's highest
+    // performance mode). So the shorter period is also tried when the frames only fit the one they have, DM_ADAPT_RETRY seconds after the last change (default
+    // 10, 0 = never). A try that misses the display steps back down (above) and the next waits twice as long
+    static int retry = -1; if (retry < 0) retry = dm_pacing_retry();   // dm_pacing.c
+    if (!retry || g_step <= fps_cap_step() || (int64_t)g_game_period >= STEPS[g_step]) { g_try_frames = 0; return; }   // (the last: the game itself asks for this rate, the step holds nothing)
+    if (!g_try_hold) g_try_hold = retry * 1000000000ll;
+    if (p90 > STEPS[g_step] * 105 / 100 || shown_late() > 3) { g_try_frames = 0; return; }   // (no display readings, -1: the work alone)
+    if (++g_try_frames <= 120 || now - g_last_change < g_try_hold) return;
+    g_step--; g_last_change = g_last_up = now; g_nwork = 0; g_nshown = 0; g_ok_frames = g_try_frames = 0; g_tried = 1;
+    LOG("[perf] adaptive frame rate: %.0f fps tried (frames p90 %.1f ms at the longer period; the next try waits %.0f s if it does not hold)", 1e9 / STEPS[g_step], p90 / 1e6, (g_try_hold > 150000000000ll ? 300000000000ll : g_try_hold * 2) / 1e9);
 }
 // hle_nvn.c, the first acquire after a present, right after its pacing wait. A frame's work is the time between two presents less that wait: what the
 // render thread waited for besides the pacing (the game's main thread, its own syncs) is the frame's work too, or the hint would never ask for
@@ -466,6 +484,8 @@ void dm_perf_frame(double period) {
     int64_t p = period > 0 && period < 1 ? (int64_t)(period * 1e9) : 16666667, t = perf_now();
     // the CPU hint's target is the game's own period, not the adaptive one: with the longer target the CPU clocks drop until the work fills it,
     // and the work then never shows the room to step back up (NEO stayed at 30 fps with frames of 31 to 48 ms)
+    // An OpenGL ES or Vulkan game never asks dm_present_period_adapt: the frame's own period is the graph's target there (at 30 fps every frame was red against 60)
+    if (!g_game_period) __atomic_store_n(&g_period_now, p, __ATOMIC_RELAXED);
     if (g_game_period && (int64_t)g_game_period < p) p = (int64_t)g_game_period;
     hint_init(p);
     { static unsigned n; if (++n % 60 == 0) gpu_turbo(); }

@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**173 / 212 ported**
+**182 / 221 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -21,6 +21,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] ASTRONEER · `0100E63013E60000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · playable
+- [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `0100544020572000`
 - [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `010054A020574000`
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
@@ -50,6 +51,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
 - [x] Dying Light: Platinum Edition · `01008C8012920000`
+- [x] ENDER LILIES: Quietus of the Knights · `0100CCF012E9A000` · update 1.1.5c; Unreal Engine 4.26 IoStore shaders; experimental (only the first hour was played)
 - [x] Fate/Samurai Remnant · `01003AE01AA76000` · experimental
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
@@ -64,10 +66,12 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] FM24 Touch · `01008B101B87A000`
 - [x] Football Manager 26 Touch · `0100D4A023450000`
 - [x] Freddy Fazbear's Pizzeria Simulator · `01009C000E442000`
+- [x] Grand Theft Auto: Vice City – The Definitive Edition · `0100182014022000`
 - [x] Graveyard Keeper · `0100B6800B5C8000`
 - [x] Graveyard Keeper 2 · `0100005027A18000`
 - [x] Hades II · `0100A00019DE0000`
 - [x] Hades · `0100535012974000` · profile here · iPhone only, through Netflix
+- [x] HARVESTELLA · `0100521017B2A000`
 - [x] Hatsune Miku Logic Paint S · `0100B4101459A000`
 - [x] Hatsune Miku: Project DIVA Mega Mix · `01001CC00FA1A000`
 - [x] Hollow Knight: Silksong · `010013C00E930000`
@@ -117,6 +121,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
 - [ ] Persona 4 Golden · `010062B01525C000` · upstream profile
 - [x] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Phoenix Wright: Ace Attorney Trilogy · `0100CB000A142000`
 - [x] Pic-a-Pix Deluxe · `01005F900416E000`
 - [x] Pic-a-Pix Pieces · `010065500C980000`
 - [x] Picross Juufuutei Raden's Guide for Pixel Museum · `01003D2020ABA000`
@@ -190,6 +195,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Super Smash Bros. Ultimate · `01006A800016E000` · profile here · offline
 - [ ] Taiko Risshiden V DX · `0100346017304000` · profile here · Japanese · played by touch
 - [x] Tales of Berseria Remastered · `01003FD01F22E000`
+- [x] Tales of Berseria Remastered (Western release) · `0100C2801F22C000`
 - [x] Tales of Eternia Remastered · `010006E0230AC000`
 - [x] Terminator 2D: NO FATE · `0100B51020B68000`
 - [x] The Binding of Isaac: Afterbirth+ · `010021C000B6A000`
@@ -210,13 +216,16 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Unicorn Overlord (Asia) · `010054B01AD92000`
 - [x] Unicorn Overlord · `010069401ADB8000` · boots; saving and a full battle not tested yet
 - [x] Untitled Goose Game · `010082400BCC6000`
+- [x] Urban Jungle · `0100304027592000`
 - [x] Village in the Shade · `0100254027E50000`
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
 - [x] Voxelgram · `0100082010A4E000`
 - [x] Webbed · `0100842014E72000`
+- [x] Wife Quest · `010082D014B98000`
 - [ ] Xenoblade Chronicles 2 · `0100E95004038000` · upstream profile
 - [x] Xenoblade Chronicles 3 · `010074F013262000` · work in progress: some effects and models don't draw yet
 - [x] Xenoblade Chronicles X: Definitive Edition · `0100453019AA8000`
 - [x] Xenoblade Chronicles: Definitive Edition · `0100FF500E34A000` · 30 fps; boots rarely crash (1 in ~35), tested to Colony 9 with the pause menu and saving, later maps not tested yet
 - [ ] Yoshi's Crafted World · `01006000040C2000` · upstream profile
+- [x] Ys VIII: Lacrimosa of DANA · `01007F200B0C0000`
 - [x] Yu-Gi-Oh! Legacy of the Duelist : Link Evolution · `010022400BE5A000` · experimental · fixed 30 fps (the game is frame-bound), about 9% GPU on the Adreno 740

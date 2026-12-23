@@ -47,7 +47,7 @@ static void *exercise(void *unused) {
         if(t<=1 || t==5) { const void *work=initial; memcpy(arg+0x4d0,&work,sizeof work); arg[0x3c4]=7; }
         uint32_t result=swkbd_show(&out,arg,android_text_input);
         REQUIRE(g_swkbd_min_chars==-1 && atomic_load(&g_ime_on)==0);
-        if(t==3 || t==4) REQUIRE(result==0x29f && buffer[0]==0x7b);
+        if(t==3 || t==4) REQUIRE(result==0x29f && !buffer[0] && !buffer[sizeof buffer-1]);
         else {
             REQUIRE(result==0);
             if(t==1) REQUIRE(!memcmp(buffer,initial,12) && !buffer[12] && !buffer[13]);

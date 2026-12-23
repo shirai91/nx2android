@@ -1,12 +1,24 @@
 // nn::account: the real device manages users via the acc:u0 service; the host has one fixed local user.
 // Online accounts (network service account / Nintendo Account authorization / tokens) are out of scope and uniformly return RES_FAIL; the async context's completion event fires immediately.
-// Environment switch: DM_NICK=nickname (default Player).
+// Environment switch: DM_NICK=nickname (default Player). The pause menu's User Name (Multiplayer tab), once the player types one, replaces it.
 #include "hle.h"
 
 typedef struct { uint64_t v[2]; } Uid;                 // nn::account::Uid, 16 bytes
 typedef struct { uint64_t v[3]; } UserHandle;          // nn::account::UserHandle, 24 bytes
 _Static_assert(sizeof(Uid) == 16, "Uid");
-static const Uid k_uid = {{0x78626c0000000001ull, 0x53574e4154495645ull}};   // Non-zero means valid
+static Uid g_uid = {{0x78626c0000000001ull, 0x53574e4154495645ull}};         // Non-zero means valid
+// DM_UID=<1..16 hex digits> replaces the low word, so two devices in a local-multiplayer session have distinct users: games such as Pokémon Sword and Shield may carry
+// the Uid in their advertise data. Read on first use, after the environment file is loaded
+static const Uid *acc_uid(void) {
+    static int done;
+    if (!done) {
+        done = 1; const char *e = getenv("DM_UID"); char *end;
+        unsigned long long v = e && *e ? strtoull(e, &end, 16) : 0;
+        if (v && !*end) { g_uid.v[0] = v; LOG("[account] DM_UID: user %016llx%016llx", (unsigned long long)g_uid.v[1], v); }
+    }
+    return &g_uid;
+}
+#define k_uid (*acc_uid())
 #define HANDLE_MAGIC 0x55534552484e444cull                                    // "USERHNDL"
 
 HLE_FORCE("_ZN2nn7account10InitializeEv", "connects to the acc:u0 account service; the host has one fixed local user", void, h_acc_Init, void) {}
@@ -47,10 +59,12 @@ HLE_FORCE("_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE", "gets the Ui
     out->v[0] = h->v[0]; out->v[1] = h->v[1]; return RES_OK;
 }
 // nn::account::Nickname = struct { char name[33]; }, UTF-8
-HLE_FORCE("_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", "user nickname; taken from DM_NICK", Result, h_acc_GetNick, char *nick, const Uid *uid) {
+void dm_lan_get_name(char out[33]); void dm_lan_name_cut(char *s);   // hle_ldn.c
+HLE_FORCE("_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", "user nickname; the pause menu's User Name, else DM_NICK", Result, h_acc_GetNick, char *nick, const Uid *uid) {
     (void)uid;
+    char typed[33]; dm_lan_get_name(typed);
     const char *e = getenv("DM_NICK");
-    memset(nick, 0, 33); strncpy(nick, e ? e : "Player", 32);
+    memset(nick, 0, 33); strncpy(nick, typed[0] ? typed : e ? e : "Player", 32); dm_lan_name_cut(nick);   // 10 characters at most, as a Switch nickname
     return RES_OK;
 }
 

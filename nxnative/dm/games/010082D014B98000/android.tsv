@@ -1,0 +1,14 @@
+# Wife Quest on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Unity 2019.4.33f1, SDK 13.3.2, NVN; the surveyed profile ran at once, no patch and no env row needed.
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.0.2, German, handheld, Turnip Gen8 V39-patched, 2026-12-18:
+# - the opening, the main menu, settings and extras, a new game, the first area and the second one up to its first enemies (running, jumping, attacks, dialogs, the area change), the pause menu.
+# - six starts in a row without a crash; "Continue" loads the save after a restart; Home and back in a level; controller keys.
+# - 60 fps on screen (single late frames), about 1.1 cpu cores, the GPU about 20% busy at 401 MHz, 2.4 ms a frame; 1.2 GB of memory.
+# - Sound goes through nn::audio AudioOut (record it with DM_AUDIO_DUMP, not DM_AUDREN_DUMP): 61 s with no repeated and no silent blocks, no clipping, 0 underruns.
+# - No [RED] lines.
+# Not played: the later areas, bosses, the magic mode (open after the normal one), docked mode, the touch gamepad; the system's Vulkan driver was not tried.
+status	playable
+tested	1.0.2 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.wifequest
+orientation	landscape
+readme_image	docs/images/wife-quest.jpg
+readme_tag	v0.5.1

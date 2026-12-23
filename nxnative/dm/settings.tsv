@@ -6,6 +6,7 @@
 # tests/test_settings.py checks that every getenv("DM_...") in the core has a row here and that profiles and porter set only rows they may.
 DM_ADAPTIVE_FPS	bool	1	profile	start	perf_android.c	the adaptive frame-rate governor (perf_android.c); 0 = off, the game runs at its own rate
 DM_ADAPT_OPMODE_RESET	bool	0	profile	start	perf_android.c	an operation mode change (handheld / docked) starts the governor again from the top step, as at launch
+DM_ADAPT_RETRY	int	10	profile	start	perf_android.c	seconds at a lower rate before the governor tries the higher one again on frames that only fit the lower (doubles after each failed try, up to 300); 0 = never
 DM_ADAPT_UP_PCT	int	90	profile	?	perf_android.c	the governor steps up a rate when frames fit in this percent of the faster rate's budget (1..99)
 DM_ADPF_BUSY	float	15	debug	start	perf_android.c	the share of a core (percent) that puts a thread in the ADPF session at the scan every 300 frames
 DM_ALIAS_WINDOWS	bool		debug	?	hle_svc.c	
@@ -14,6 +15,7 @@ DM_AMIIBO_DIR	str		debug	start	hle_sdk16.c	the folder of the virtual amiibo appl
 DM_AOC_DIR	str		porter	?	hle_fs.c hle_misc.c	the folder of the add-on content (DLC) the porter installed
 DM_AOC_OWNED	int		debug	?	hle_misc.c	
 DM_AUDIO	int		debug	start	hle_audio.c	silent sink (Android defaults to real output)
+DM_AUDIO_AHEAD_MS	int	0	profile	start	hle_audio.c	the device plays an AudioOut this many ms (1..40) behind the game's queue, so the game's audio thread may refill it that much later without a gap
 DM_AUDIO_DUMP	str		debug	?	hle_audio.c	
 DM_AUDIO_MUTE	bool		debug	?	hle_audio.c	diagnostic: the whole real-output path (AudioUnit callback pacing, background take-over) but with the output silenced (lifecycle tests on the Mac without noise)
 DM_AUDREN_CATCHUP_FRAMES	int		profile	start	hle_audren.c	catch-up frames (a frame rendered on the updating thread when nothing was rendered since the last update) only while fewer than this many frames have been rendered; unset: always. For games that update several times per renderer event and stream from looping voice buffers (Fire Emblem: Three Houses: 200)
@@ -73,10 +75,10 @@ DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (k
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
-DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): 1 = on
+DM_LAN	bool	0	profile	start	lan_android.c hle_ldn.c	local wireless play over the LAN (ldn): 1 = on, for a game whose profile sets it (the pause menu's Multiplayer tab; Local Play starts on unless the player turned it off: settings.txt lan=0); 0 = off, as a game without local play
 DM_LANG	str	en-US	porter	?	hle_oe.c main.m front_android.c	the system language the game sees (en-US, ja, fr, ...); system follows the Android locale at app launch
 DM_LANG_SUPPORTED	str		porter	start	front_android.c	space-separated language codes from the title's control data for DM_LANG=system
-DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with `DM_LAN=1`: every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines
+DM_LAN_TRACE	str		debug	start	hle_ldn.c hle_socket.c	with local play on (`DM_LAN`, the pause menu's Local Play): every `nn::socket` call (addresses, flags, result, errno) and every `nn::ldn` / `nn::nifm` query with its result, as `[lan]` lines; without it, one `[lan]` line of socket counts every 5 s, only while a room is hosted or joined
 DM_LAT_PROBE	int	0	debug	live	gfx_vk_present.c	1 = measures input to screen on the frames themselves: a controller press (a key down, a stick or the hat leaving its centre) starts a probe, and one `[perf] input to screen` line gives the 30 frames after it with each one's present call and on-screen time after the event and how much of the picture changed (copies of each frame at 192x108 while on); 2 also writes those copies as `latprobe_*.ppm` in DM_ROOT
 DM_LAT_PROBE_BOX	str		debug	live	gfx_vk_present.c	`x,y,w,h` in the game's frame: `DM_LAT_PROBE` copies only that part (a character or a cursor, so a small change is not lost at 192x108)
 DM_LINK_VTICK	str		debug,ios	?	nvn_mtl.m	
@@ -201,6 +203,7 @@ DM_OODLE_JOB	str		debug	?	hle_oodle.c
 DM_OODLE_JOB_BNSH	bool		debug	?	hle_oodle.c	
 DM_OODLE_SERVE	str		debug	?	hle_oodle.c	
 DM_OPMODE	int		app	start	hle_oe.c	the operation mode at launch: 0 handheld, 1 docked. Default: the profile (op_mode); the pause menu overrides it
+DM_OPMODE_LOCK	bool		profile	start	front_android.c	the operation mode stays as env.txt and the profile give it (DM_OPMODE, op_mode): settings.txt docked= is not taken over it and the pause menu has no Mode row; for a game that works in one mode only
 DM_OVERLAY_SPLIT	bool	0	debug	start	overlay_layout.h	1 = on a window narrower than 3:2 the picture across the top and the on-screen gamepad in the band under it. When the display's density is known, a window wider than tall uses the band only where its face buttons stay at least 8 mm wide at that density (a window taller than wide takes it anyway: the gamepad over the picture would meet in the middle). An external display showing the picture disables the band.
 DM_PAD_LABEL	bool		debug	start	front_android.c	a physical controller's face buttons go to the game by their label (an Xbox controller's A is the game's A) instead of by their position (the Switch's: the bottom button is B, the right one A). The game's prompts name the button (A to confirm, B to go back), which an Xbox controller's labels match a
 DM_PAD_MERGE	bool		debug	?	front_android.c front_mac.m	
@@ -256,7 +259,7 @@ DM_SPIN	bool		debug	?	hle_thread.c
 DM_SPIN_POLL	str		debug	?	hle_thread.c	
 DM_STEADY_REALTIME	bool	0	profile	?	hle_time.c	1 = the steady clock follows real time also when the host fixes the time
 DM_SVC	str		debug	?	main.c	
-DM_SVC_SPIN	bool		debug	live	hle_thread.c	the SVC layer's lock G and guest waits sleep at once, as before (default: taking G spins a few microseconds before sleeping, and a guest thread that waits on a lock, condition variable, address or synchronization object spins on its wake flag first, `DM_SVC_SPIN_US`, before it parks; a thread whose 
+DM_SVC_SPIN	bool	1	profile	live	hle_thread.c	the SVC layer's lock G and guest waits sleep at once, as before (default: taking G spins a few microseconds before sleeping, and a guest thread that waits on a lock, condition variable, address or synchronization object spins on its wake flag first, `DM_SVC_SPIN_US`, before it parks; a thread whose 
 DM_SVC_SPIN_US	bool		debug	live	hle_thread.c	how long a guest wait spins before it parks (30)
 DM_SWKBD_SETTLE_MS	int		profile	start	hle_swkbd.c	the game runs this long (ms) after the software keyboard closes before it gets the result, as the applet's close takes on hardware (Romancing SaGa 2: Revenge of the Seven's name confirmation: 1000)
 DM_SYMCHECK	str		debug	?	loader.c	
@@ -275,6 +278,7 @@ DM_TEST_UP_LEAK	str		debug,ios	?	nvn_mtl.m	test switch DM_TEST_UP_LEAK=1: do not
 DM_TEST_UP_LOST	int		debug,ios	?	nvn_mtl.m	
 DM_THR	str		debug	?	main.c	
 DM_THRCPU	str		debug,ios	?	memstat.m	
+DM_TICK_NAP	int	0	profile	start	hle.c	a thread that waits by reading the system counter over and over sleeps this many µs (at most 1000) between its reads, after 200 µs of nothing else; 0 = it spins. LUNAR 2 waits out every frame so: a whole big core
 DM_TIME_OFFSET	str		debug	start	hle_time.c	the user clocks run that many seconds from the device's time (a test jumps to the next day or hour without changing the device's clock); the steady clock is unchanged
 DM_TOUCH	int		profile	start	front_android.c	1 = this game is touch-only: it starts with Touch input on (the gamepad hidden, every touch is the game own touch screen, only the menu button answers); a settings.txt that already has touch= or overlay= wins over it
 DM_TOUCH_DOCKED	str		profile	start	hle_touch.c	touch in docked mode: "screen" = the screen's points, "pixels" = the game's pixels; unset = no touch when docked
@@ -282,6 +286,7 @@ DM_TOUCH_HAPTICS	int		debug,ios	?	DmGamepad.m
 DM_TOUCH_LOG	str		debug	?	front_android.c hle_touch.c	DM_TOUCH_LOG=1 also logs each gesture entry (up to 500 lines)
 DM_TOUCH_STATES	int		profile	start	hle_hid.c	GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries hold it
 DM_UDC_SELFTEST	str		debug,ios	?	nvn_mtl.m	
+DM_UID	str		profile	start	hle_account.c front_android.c	the local user's Uid low word in hex (1-16 digits), or auto: a random value made once per install (uid.txt in internal storage); each device needs its own for local multiplayer, because Pokémon Sword and Shield put the Uid in the advertise data and skip a network that advertises their own user
 DM_UI_LANG	str		app	start	front_android.c	overlay UI language: unset follows the device locale (persist.sys.locale / ro.product.locale); any value starting with "z" ("zh", "zh-CN", "zh-TW") gives Chinese, anything else English. The Chinese strings are Simplified, so every zh* locale gets Simplified Chinese
 DM_UNBUFFERED	bool	1	debug	start	front_android.c	0 = motion events (sticks, the d-pad hat, touch moves) come batched to the view's frames as before; default asks for unbuffered dispatch (View.requestUnbufferedDispatch, Android 11+) for joystick and pointer sources
 DM_VK_AHEAD	int	0	profile	live	vk_android.c	how many of a Vulkan game's frames may wait for the present thread (1 to 3): each one is a vsync more between the game's present and the screen; 0 (default) or 3 = the game runs as far ahead as the screen buffers allow; Hades sets 1 (about 54 ms from its present to the screen, 87 ms at 0)
@@ -320,12 +325,13 @@ DM_VK_IMG_BLOCKS	bool		debug	start	gfx_vk_core.c	small images take a slot of a s
 DM_VK_INT_ATTR_FLOAT_FETCH	bool	0	profile	start	gfx_vk_exec.c	an integer-declared vertex input whose attribute format is not a 32-bit float or an integer format (UNORM, SNORM, half float) keeps that format, and the vertex shader gets a variant that reads the input as float and bitcasts it to the declared integer type, as Maxwell converts by the format and the guest shader bitcasts the register back; unset: such inputs are fetched as UINT / SINT of the same layout. Crash Team Racing Nitro-Fueled: 1 (its UI vertex shader reads the RGBA8 UNORM colour as an ivec4: fetched as SINT every UI text and icon was black, invisible)
 DM_VK_LIN_BACK	bool		debug	live	gfx_vk_exec.c	what the GPU draws into a linear render target (NVN `LINEAR_RENDER_TARGET`) stays in the Vulkan image, as before (default: copied back to the texture's pool memory after the pass, so the CPU can read it; Super Mario Odyssey's ground fog reads its wave surface this way)
 DM_VK_LIN_COPY_BACK	bool	0	profile	start	gfx_vk_exec_copies.inc	1 = a texture copy into a LINEAR texture in CPU-visible memory also copies the region back to its storage, so the CPU reads what the GPU copied (gfx_vk_exec_copies.inc t2t_lin_back; Pokémon Violet encodes its enrollment portrait to BC1 on the CPU from such a capture)
+DM_VK_LIN_HASH	bool	0	profile	start	gfx_vk_tex.c	1 = a CPU write to the pages of a GPU-written linear texture copies its storage over the GPU's content only when the texture's own bytes changed, so a write to a neighbour on a shared page leaves it (HARVESTELLA's map land); each such write hashes the whole texture, which a large one would feel. 0 = any write to its pages copies it
 DM_VK_LIST_AT	str		debug	live	gfx_vk_exec.c	DM_VK_LIST_AT=<present>[#n]: the pass list of every submission over n (2) presents from there; now[#n] starts at the current present (once a run)
 DM_VK_LOG	str		debug,ios	?	hle_vk.m	
 DM_VK_LOG_FS	hex		debug	live	gfx_vk_exec.c	one line per draw with that fragment shader (present, pass, depth state, viewport), and its samplers as the draw sees them (`DM_VK_SAMP_LOG` explains why one changed)
 DM_VK_LOG_SPARSE	bool		debug	?	gfx_vk_tex.c	which sparse textures are read, and how much of them was not mapped yet
 DM_VK_LOG_UPLOADS	bool		debug	start	gfx_vk_tex.c	which packaged textures are uploaded or re-uploaded
-DM_VK_LRZ_TOUCH	bool		profile	live	gfx_vk_exec.c	drop the LRZ touches: the one-texel depth read before passes that load a depth-stencil buffer (brings NEO's menu-wipe flicker back) the texel written back into the depth buffer a pass switches away from (brings XC3's cloud-layer drop-outs back), and the texel written back into a depth buffer a pass 
+DM_VK_LRZ_TOUCH	int		profile	live	gfx_vk_exec.c	the LRZ touches for Adreno: 0 = none, 1 = all, else a sum of bits: 2 = the one-texel depth read before passes that load a depth-stencil buffer (without it NEO's menu-wipe flicker is back); 4 = the texel written back into the depth buffer a pass switches away from (without it XC3's cloud-layer drop-outs are back; with it Ys VIII's cabin goes black on the system driver: 10 there); 8 = the texel written back into a depth buffer a pass goes on with after a command-buffer cut (Hades II); 16 = only read at such a cut; 32 = the far corner's texel (tests)
 DM_VK_MDI	int	1	profile	start	gfx_vk_exec.c	indirect multi-draws with a GPU count (nvnCommandBufferMultiDrawElementsIndirectCount): 1 = only the records below the count the game's GPU culling wrote are drawn (one vkCmdDraw*IndirectCount); 0 = every record is drawn, whatever the count (an A/B for missing GPU-culled geometry: Monster Hunter Rise's village ground is filled, but stale records put stray polygons over its fields); 2 / 3 = A/B, the count honoured only in copied pools / only outside them
 DM_VK_MDI_LOG	int		debug	start	gfx_vk_exec.c	two frames from that present: each multi-draw's count (GPU copy, CPU), its records below and past it, the dispatches, copies and clears
 DM_VK_MEMLOG	int		debug	start	gfx_vk_core.c	every s seconds a `[mem]` line: the process's memory (anonymous, file, shared, swapped), the system's (available, free, swap, pressure) and the pools (zero-copy, of it backed when first used, not used yet, copied, used). Sampling from outside stalls under memory pressure; this does not
