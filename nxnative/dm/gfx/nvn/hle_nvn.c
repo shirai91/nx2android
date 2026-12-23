@@ -296,7 +296,11 @@ NVN(nvnSamplerPoolGetSize, int, const NVNsamplerPool *sp) { return ((const dpool
 
 // ---------- Textures ----------
 static struct glpres { uint32_t name; int src[4], dst[4]; const tex_t *win; int mirror; } g_glpres;   // the GL frame waiting for its present (CopyTextureToTexture from a TEX_GL texture)
+#ifdef __APPLE__   // no such layer there, and Mach-O does not link an undefined weak function
+#define dm_gl_present_texture ((void (*)(uint32_t, const int *, const int *, int, int, int))0)
+#else
 __attribute__((weak)) void dm_gl_present_texture(uint32_t name, const int src[4], const int dst[4], int ww, int wh, int mirror);   // dm/android/gl_android.c
+#endif
 #define TB(b) ((tex_builder_t *)(b))
 NVN(nvnTextureBuilderSetDefaults, void, NVNtextureBuilder *b) {
     NVNdevice *dev = TB(b)->dev; memset(b, 0, sizeof(tex_builder_t)); TB(b)->dev = dev;

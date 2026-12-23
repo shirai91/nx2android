@@ -612,11 +612,12 @@ class Port:
         self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
         # The Mac host runs the game's own arm64 code natively and is built with the Xcode command-line tools, so it is taken only where both can run: an Intel Mac, or a Mac
         # without the tools (the app ships no toolchain and the Setup tab does not check for one), keeps the device route and its adb requirement, which works there today
-        self.oodle_mac = bool(self.oodle_why) and sys.platform == 'darwin' and nsp.apple_silicon() and bool(shutil.which('xcrun'))
+        mac_host = sys.platform == 'darwin' and nsp.apple_silicon() and bool(shutil.which('xcrun'))
+        self.oodle_mac = bool(self.oodle_why) and mac_host
         if self.oodle_why and sys.platform == 'darwin' and not self.oodle_mac:
             say('the Mac host cannot be built here (it needs a Mac with Apple silicon and the Xcode command-line tools): the shaders are decoded on the Android device, '
                 'so this port needs adb')
-        # Unreal paks (version 11) and IoStore containers: their shader code archives are decoded with the game's own Oodle on the device too (device_ue)
+        # Unreal paks (version 11) and IoStore containers: their shader code archives are decoded with the game's own Oodle too (device_ue)
         self.ue_why = src['ue_decode'][1] if src['ue_decode'][0] else ''
         # Legacy Unreal paks with LZ5 blocks (DRAGON QUEST XI S): the files decoded by the game's own LZ5 on the device (device_ue_legacy), for a profile that opts in (ue_legacy_decode device),
         # and for a provisional profile, which nobody had the chance to opt in: Grand Theft Auto: Vice City – The Definitive Edition's version 11 paks (Oodle, shaders inline) were refused
@@ -629,7 +630,13 @@ class Port:
                                       (self.dirs[v] / 'ue_shaders/stamp').read_text() == nsp.ue_stamp(self.dirs[v]) for v in self.versions)
         self.glslc_why = src['glslc_capture'][1] if src['glslc_capture'][0] else ''
         capture_needed = self.glslc_why and self.glslc_todo()[1]
-        why = ('' if self.oodle_mac else self.oodle_why) or ('' if ue_cached else self.ue_why) or ('' if uel_cached else self.uel_why) or (self.glslc_why if capture_needed else '')
+        # No device connected, and only the Unreal archives need one: a Mac with Apple silicon answers device_ue's jobs in its Mac host (mac_oodle_job). With a device the device
+        # does it, which is quicker: the Mac host needs the modules rewritten once more in its own layout (Rune Factory: Guardians of Azuma, 80 MB of code: 6 minutes)
+        self.ue_mac = False
+        if self.ue_why and not ue_cached and mac_host:
+            try: Adb(self.tools['adb'], self.o.device or self.cfg.get('device'), log=say).pick()
+            except (AdbError, KeyError): self.ue_mac = True
+        why = ('' if self.oodle_mac else self.oodle_why) or ('' if ue_cached or self.ue_mac else self.ue_why) or ('' if uel_cached else self.uel_why) or (self.glslc_why if capture_needed else '')
         if why:
             if not self.tools.get('adb'):   # adb is optional for a port that does not install (toolchain.require): this one needs it
                 raise BuildError(f"{self.app_name}'s shaders need preparation ({why}): the port runs the game's own code on the Android "
@@ -927,6 +934,7 @@ class Port:
     def device_oodle_job(self, job, out, bnsh=False):
         """One Oodle job file (hle_oodle.c: "DMOJ" records) decoded on the device into out ("DMOR"); the job file is removed. The host as an executable and the rewritten modules
         go to the device once a port (device_oodle_end removes them). bnsh: only the entries that hold a BNSH shader come back (DM_OODLE_JOB_BNSH)"""
+        if getattr(self, 'ue_mac', False) and not bnsh and Path(job).open('rb').read(4) == b'DMOJ': return self.mac_oodle_job(job, out)
         adb = getattr(self, 'oodle_adb', None)
         if not adb:
             adb = Adb(self.tools['adb'], self.o.device or self.cfg.get('device'), log=say); adb.pick()
@@ -946,7 +954,25 @@ class Port:
         adb.run('pull', f'{self.ODEV}/job.bin.out', str(out), timeout=1800)
         adb.shell(f'rm -f {self.ODEV}/job.bin {self.ODEV}/job.bin.out', check=False)
 
-    # ---- Unreal Engine shader code archives decoded with the game's own Oodle on the device (the Mac does it in decode_ue_shaders) ----
+    def mac_oodle_job(self, job, out):
+        """device_oodle_job's answer from the Mac host (uepak.OodleHost, one process a port, ended by device_oodle_end): the same "DMOR" file, so device_ue's rounds do not care
+        where the decoder ran. A stream the decoder refuses is written with no bytes, as the device does; a host that ended stops the port"""
+        import struct
+        if not getattr(self, 'oodle_host', None):
+            PROG.set(step="building the Mac host for the game's Oodle decoder")
+            e = self.mac_oodle(); self.oodle_host = uepak.OodleHost(e['DM_OODLE_HOST'], e['DM_OODLE_MODULES'], self.env)
+        with open(job, 'rb') as f, open(out, 'wb') as o:
+            n = struct.unpack('<4sI', f.read(8))[1]; o.write(b'DMOR' + struct.pack('<I', n))
+            for _ in range(n):
+                cl, rl = struct.unpack('<II', f.read(8)); comp = f.read(cl)
+                try: b = self.oodle_host(comp, rl)
+                except ValueError as e:
+                    if self.oodle_host.ended: raise BuildError(f"the game's Oodle decoder in the Mac host failed: {e}") from e
+                    b = b''
+                o.write(struct.pack('<I', len(b)) + b)
+        nsp.rmtree(job)
+
+    # ---- Unreal Engine shader code archives decoded with the game's own Oodle on the device or in the Mac host (the Mac does it in decode_ue_shaders) ----
     UE_ROUNDS = 4
     def device_ue(self):
         """Unreal Engine keeps its shaders in shader code archives that only the game's own Oodle decodes: in its paks (version 11; each shader Oodle-compressed, Octopath Traveler 0), or
@@ -955,7 +981,7 @@ class Port:
         not binary-safe on Windows, and a forward reset when both directions were busy). Here it runs in rounds instead: uepak.job runs with a decoder that answers from the
         streams decoded so far and notes the others (answering zeros, so a stream that depends on one noted is noted only in a later round, with its real bytes, and a read that
         fails on the zeros ends the round); the noted ones go to the device as one job (device_oodle_job), and the next round runs. A round that notes nothing has decoded everything;
-        its per-shader Oodle job (paks) goes to the device as well, and the decoded archives land in <version dir>/ue_shaders, where the split reads them, with the NSP script's stamp"""
+        its per-shader Oodle job (paks) goes to the device as well (a Mac with Apple silicon answers both in the Mac host: mac_oodle_job), and the decoded archives land in <version dir>/ue_shaders, where the split reads them, with the NSP script's stamp"""
         import hashlib
         import struct
         todo = {v: self.dirs[v] for v in self.versions if not ((self.dirs[v] / 'ue_shaders/stamp').exists() and (self.dirs[v] / 'ue_shaders/stamp').read_text() == nsp.ue_stamp(self.dirs[v]))}
@@ -979,7 +1005,7 @@ class Port:
                 with open(job, 'wb') as f:
                     f.write(b'DMOJ' + struct.pack('<I', len(want)))
                     for (_, raw), comp in want.items(): f.write(struct.pack('<II', len(comp), raw) + comp)
-                PROG.set(step=f"{v}: {len(want):,} Oodle streams with the game's decoder on the device (round {rnd + 1})")
+                PROG.set(step=f"{v}: {len(want):,} Oodle streams with the game's decoder (round {rnd + 1})")
                 self.device_oodle_job(job, out)
                 b = out.read_bytes(); nsp.rmtree(out)
                 if b[:4] != b'DMOR' or struct.unpack_from('<I', b, 4)[0] != len(want): raise BuildError("the game's Oodle decoder on the device answered for other streams than it was given")
@@ -988,12 +1014,12 @@ class Port:
                     ln = struct.unpack_from('<I', b, o)[0]; o += 4
                     if ln == k[1]: cache[k] = b[o:o + ln]; got += 1   # a stream decoded from zeros fails (0) and is asked for again with its real bytes
                     o += ln if ln != 0xffffffff else 0
-                say(f'{v}: round {rnd + 1}: {got:,} of {len(want):,} Oodle streams decoded on the device')
+                say(f'{v}: round {rnd + 1}: {got:,} of {len(want):,} Oodle streams decoded')
                 if not got: raise BuildError(f"{v}: the game's Oodle decoder on the device decoded none of {len(want):,} streams (see {self.logs / 'android_oodle_job.log'})")
             else: raise BuildError(f'{v}: the Unreal shader code archives still need Oodle streams after {self.UE_ROUNDS} rounds')
             if not listing: raise BuildError(f'the RomFS has Unreal paks, but none under {d / "RomFS"} holds a shader code archive: where the shaders are has to be found first')
             if n:   # Oodle-compressed shaders in the paks' archives (Octopath Traveler 0): uepak.job's own job file
-                PROG.set(step=f"{v}: {n:,} shaders with the game's decoder on the device")
+                PROG.set(step=f"{v}: {n:,} shaders with the game's decoder")
                 self.device_oodle_job(jd / 'oodle.job', jd / 'oodle.job.out')   # (finish reads job.json and the output only)
             out = d / 'ue_shaders.partial'; nsp.rmtree(out)
             uepak.finish(str(jd), str(out)); (out / 'stamp').write_text(nsp.ue_stamp(d))
@@ -1001,8 +1027,9 @@ class Port:
             say(f'{v}: ' + '; '.join(f'{x["name"]} {x["shaders"]:,} shaders' + (f' ({x["compression"]})' if x.get('compression') else '') for x in listing))
             total += n + sum(x['shaders'] for x in listing if x['compression'] == 'IoStore, decoded')
         nsp.rmtree(tmp)
-        PROG.end(f'{total:,} shaders decoded on the device')
+        PROG.end(f'{total:,} shaders decoded')
     def device_oodle_end(self):
+        if getattr(self, 'oodle_host', None): self.oodle_host.close(); self.oodle_host = None
         adb = getattr(self, 'oodle_adb', None)
         if not adb: return
         self.oodle_adb = None
