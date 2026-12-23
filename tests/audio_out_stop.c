@@ -97,6 +97,25 @@ static void capacity_counts_releases_until_reclaimed(void *key) {
     assert(h_au_Released(key) == NULL);
 }
 
+static void played_samples_count_per_channel(void *key) {
+    aout *a = ao(key);
+    assert(a->ch == 2 && h_au_Played(key) == 0);
+    int16_t samples[8] = {1, 2, 3, 4, 5, 6, 7, 8}, out[16];   // 4 frames of stereo
+    gbuf block = {samples, sizeof samples, sizeof samples};
+    assert(h_au_Append(key, &block));
+    assert(h_au_Played(key) == 0);   // appended is not played
+    atomic_store(&a->state, STATE_STARTED);
+    pull(a, (uint8_t *)out, 2 * 2 * sizeof *out);
+    assert(h_au_Played(key) == 2);   // a block under way counts as far as it was played
+    pull(a, (uint8_t *)out, sizeof out);
+    assert(h_au_Played(key) == 4);   // the silence of an underrun is no sample of the game's
+    h_au_Stop(key);
+    assert(h_au_Played(key) == 0);   // 0 while stopped
+    atomic_store(&a->state, STATE_STARTED);
+    assert(h_au_Played(key) == 4);
+    h_au_Stop(key);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     assert(setenv("DM_AUDIO", "0", 1) == 0);
@@ -109,6 +128,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "event")) stop_wakes_guest(&key, event, 1);
     else if (!strcmp(argv[1], "empty")) stop_wakes_guest(&key, event, 0);
     else if (!strcmp(argv[1], "capacity")) capacity_counts_releases_until_reclaimed(&key);
+    else if (!strcmp(argv[1], "played")) played_samples_count_per_channel(&key);
     else if (!strcmp(argv[1], "backend")) {
         // Let the real silent sink observe backend state during repeated lifecycle changes.
         for (int i = 0; i < 20; i++) {
