@@ -48,9 +48,25 @@ int main(void) {
     snprintf(rom, sizeof rom, "%s/rom", root); snprintf(overlay, sizeof overlay, "%s/overlay", root); snprintf(rdata, sizeof rdata, "%s/data", rom); snprintf(odata, sizeof odata, "%s/data", overlay);
     mkdir(rom, 0755); mkdir(overlay, 0755); mkdir(rdata, 0755); mkdir(odata, 0755);
     snprintf(fn, sizeof fn, "%s/same", rdata); put(fn, "base"); snprintf(fn, sizeof fn, "%s/same", odata); put(fn, "overlay"); snprintf(fn, sizeof fn, "%s/base", rdata); put(fn, "only-base"); snprintf(fn, sizeof fn, "%s/over", odata); put(fn, "only-overlay");
+    // a directory the installer split: files in .dm-split-NN, a subdirectory of the game's own beside them
+    char sdata[1200]; snprintf(sdata, sizeof sdata, "%s/big", rom); mkdir(sdata, 0755); snprintf(fn, sizeof fn, "%s/sub", sdata); mkdir(fn, 0755); snprintf(fn, sizeof fn, "%s/sub/in", sdata); put(fn, "in-sub"); snprintf(fn, sizeof fn, "%s/own", sdata); put(fn, "own");
+    enum { SPLIT = 300 }; for (int i = 0; i < SPLIT; i++) { snprintf(fn, sizeof fn, "%s/.dm-split-%02x", sdata, i % 7); mkdir(fn, 0755); snprintf(fn, sizeof fn, "%s/.dm-split-%02x/s%04d", sdata, i % 7, i); put(fn, "split"); }
+    snprintf(fn, sizeof fn, "%s/big", overlay); mkdir(fn, 0755); snprintf(fn, sizeof fn, "%s/big/s0007", overlay); put(fn, "modded");
     setenv("DM_ROMFS", rom, 1); setenv("DM_ROMFS_OVERLAY", overlay, 1); CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK, "mount RomFS with two layers (base + overlay)");
     CHECK(read_fs("rom:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "the overlay file wins"); CHECK(read_fs("rom:/data/base", got, sizeof got) && !strcmp(got, "only-base"), "falls back to the base when the overlay lacks the file");
     uint64_t rh; CHECK(h_fs_OpenFile(&rh, "rom:/data/same", MODE_WRITE) == RES_FAIL, "the two-layer mount refuses writes");
+    CHECK(mount("plain", rom, 1) == RES_OK, "mount the same RomFS without an overlay");
+    for (int o = 0; o < 2; o++) { const char *mn = o ? "rom" : "plain"; char gp[64]; uint64_t dh; int64_t cnt = 0, k = 0; int files = 0, dirs = 0, leak = 0, sizes = 0; int32_t ty = -1; static DirectoryEntry de[7];
+      snprintf(gp, sizeof gp, "%s:/big/s0299", mn); CHECK(read_fs(gp, got, sizeof got) && !strcmp(got, "split"), "%s: a split directory's file opens by the game's path", mn);
+      CHECK(h_fs_GetEntryType(&ty, gp) == RES_OK && ty == ENT_FILE, "%s: and is a file", mn);
+      snprintf(gp, sizeof gp, "%s:/big/s0007", mn); CHECK(read_fs(gp, got, sizeof got) && !strcmp(got, o ? "modded" : "split"), "%s: %s", mn, o ? "a mod's file wins over a split one" : "the game's own file without the mod");
+      snprintf(gp, sizeof gp, "%s:/big/sub/in", mn); CHECK(read_fs(gp, got, sizeof got) && !strcmp(got, "in-sub"), "%s: its own subdirectory is unchanged", mn);
+      snprintf(gp, sizeof gp, "%s:/big/s9999", mn); CHECK(h_fs_GetEntryType(&ty, gp) == RES_PATH_NOT_FOUND, "%s: a missing name is not found", mn);
+      snprintf(gp, sizeof gp, "%s:/big/.dm-split-00", mn); CHECK(h_fs_GetEntryType(&ty, gp) == RES_PATH_NOT_FOUND, "%s: the split directories are not the game's", mn);
+      snprintf(gp, sizeof gp, "%s:/big", mn); CHECK(h_fs_OpenDirectory(&dh, gp, DIRMODE_FILE | DIRMODE_DIR) == RES_OK && h_fs_DirCount(&cnt, dh) == RES_OK, "%s: list it", mn);
+      while (h_fs_ReadDirectory(&k, de, dh, 7) == RES_OK && k) for (int64_t i = 0; i < k; i++) { leak += strstr(de[i].name, "dm-split") || strchr(de[i].name, '/'); if (de[i].type == ENT_DIR) dirs++; else { files++; sizes += de[i].name[0] == 's' && de[i].size == 5; } }
+      h_fs_CloseDirectory(dh);
+      CHECK(cnt == SPLIT + 2 && files == SPLIT + 1 && dirs == 1 && !leak && sizes == SPLIT - o, "%s: every file once, the split directories hidden (%lld counted, %d files, %d directories)", mn, (long long)cnt, files, dirs); }
     g_nmnt = 0;
     snprintf(save, sizeof save, "%s/save", root); snprintf(work, sizeof work, "%s.work", save);
     mkdir(save, 0755); snprintf(p, sizeof p, "%s/a", save); put(p, "old");

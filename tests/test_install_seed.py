@@ -57,6 +57,13 @@ class Seed(unittest.TestCase):
             self.assertEqual(adb.remote_sizes(f'{B}/RomFS'), {'a.bin': 10, 'd/b.bin': 20})
             self.assertEqual(adb.remote_sizes(f'{B}/aoc'), {'1/c.bin': 5})
 
+    def test_split_folders(self):   # the other port's folder is split on the device: copied as it is for an app that reads that, not for an older one
+        with tempfile.TemporaryDirectory() as t:
+            man = pack(t, self.FILES); there = {f'RomFS/d/{datapack.SPLIT_DIR}03/b.bin' if k == 'RomFS/d/b.bin' else k: v for k, v in self.FILES.items()}
+            self.assertEqual(install.seed_from_sibling(self.device(man, there), man, B, {}, t), ['aoc'])
+            adb = self.device(man, there); self.assertEqual(install.seed_from_sibling(adb, dict(man, split=1), B, {}, t), ['RomFS', 'aoc'])
+            self.assertEqual(adb.remote_sizes(f'{B}/RomFS'), {'a.bin': 10, f'd/{datapack.SPLIT_DIR}03/b.bin': 20})
+
     def test_another_game_or_version_is_not_used(self):
         with tempfile.TemporaryDirectory() as t:
             man = pack(t, self.FILES)

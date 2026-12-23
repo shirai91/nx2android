@@ -226,6 +226,25 @@ static int guest_name(const char *parent, const char *physical, char *out, size_
     if (errno != ENOATTR) return 0;
     strlcpy(out, physical, n); return 1;
 }
+// Split directories of a read-only mount: the installer spreads the files of a big RomFS directory over subdirectories named .dm-split-NN (porter/install.py), and the host shows their
+// entries as the directory's own. A new name costs a search of the whole directory where the kernel looks names up without regard to case (f2fs on an Android 15 device, kernel 6.6):
+// 0.4 ms in a directory of 1,000 files, 9 ms at 8,000, 77 ms at 42,000, so Animal Crossing's Model directory (60,166 files) took more than an hour to install, against 3 minutes on kernel 5.15.
+#define SPLIT_DIR ".dm-split-"
+// The next entry of d without "." and "..", going through the split directories when ro; *sub: the one being read (NULL at the start; the caller closes what is left), in: its name, "" for d's own entries;
+// *fd: the directory that holds the entry
+static struct dirent *split_next(DIR *d, DIR **sub, int ro, char in[32], int *fd) {
+    for (;;) {
+        struct dirent *e = readdir(*sub ? *sub : d);
+        if (!e) { if (!*sub) return NULL; closedir(*sub); *sub = NULL; continue; }
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (*sub) { *fd = dirfd(*sub); return e; }
+        in[0] = 0; *fd = dirfd(d);
+        if (!ro || strncmp(e->d_name, SPLIT_DIR, sizeof SPLIT_DIR - 1)) return e;
+        int f = openat(dirfd(d), e->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (f >= 0 && (*sub = fdopendir(f))) strlcpy(in, e->d_name, 32);
+        else { LOG("[RED] fs: the split directory %s cannot be read (errno=%d): the game does not see its files", e->d_name, errno); if (f >= 0) close(f); }
+    }
+}
 // Name index of the directories of read-only mounts (RomFS, a save that fell back to read-only): guest name → physical name, sorted by guest name. The mount table is resident and a read-only mount does not change for the whole process,
 // so each directory's index is built once at its first lookup and stays valid. The entry-by-entry comparison below calls getxattr on every entry of the parent directory for each path component:
 // Engage's voice bank directories have 38,000 entries, and walking the whole RomFS at boot (9,680 directories) took about 17 s of black screen on the Mac and longer on the phone;
@@ -244,18 +263,19 @@ static const dir_index *dir_index_get(const char *dir) {
     // First gather the names into one pool (a physical name is stored separately only when it differs from the guest name), with offsets in off[]; they become pointers once the pool stops growing
     size_t n = 0, cap = 64, plen = 0, pcap = 4096; size_t (*off)[3] = malloc(cap * sizeof *off); char *pool = malloc(pcap);
     if (!off || !pool) die("directory index allocation failed");
-    struct dirent *e; char guest[0x301]; int ok = 1;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    struct dirent *e; char guest[0x301], in[32] = "", phys[0x340]; int ok = 1, efd; DIR *sub = NULL;
+    while ((e = split_next(d, &sub, 1, in, &efd))) {
         if (!guest_name(dir, e->d_name, guest, sizeof guest)) { ok = 0; break; }
-        size_t gl = strlen(guest) + 1, same = !strcmp(guest, e->d_name), pl = same ? 0 : strlen(e->d_name) + 1;
+        snprintf(phys, sizeof phys, "%s%s%s", in, in[0] ? "/" : "", e->d_name);   // a split directory's file: its physical name goes through that directory
+        size_t gl = strlen(guest) + 1, same = !strcmp(guest, phys), pl = same ? 0 : strlen(phys) + 1;
         if (n == cap && !(off = realloc(off, (cap *= 2) * sizeof *off))) die("directory index allocation failed");
         while (plen + gl + pl > pcap) if (!(pool = realloc(pool, pcap *= 2))) die("directory index allocation failed");
         off[n][0] = plen; memcpy(pool + plen, guest, gl); plen += gl;
-        off[n][1] = same ? off[n][0] : plen; if (!same) { memcpy(pool + plen, e->d_name, pl); plen += pl; }
+        off[n][1] = same ? off[n][0] : plen; if (!same) { memcpy(pool + plen, phys, pl); plen += pl; }
         off[n][2] = e->d_type;
         n++;
     }
+    if (sub) closedir(sub);
     closedir(d);
     if (!ok) { free(off); free(pool); return NULL; }
     dir_index *x = calloc(1, sizeof *x); if (!x || !(x->path = strdup(dir)) || !(x->e = malloc((n ? n : 1) * sizeof *x->e))) die("directory index allocation failed");
@@ -927,7 +947,7 @@ HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → 
 }
 
 // ---------- Directories ----------
-typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; } dirh_t;   // ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
+typedef struct { DIR *d; char path[1024]; DIR *sub; char in[32]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; } dirh_t;   // sub, in: the split directory being read (split_next); ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     char *roots = strdup(m->overlay);
     char (*names)[0x301] = calloc(2048, sizeof *names);
@@ -941,9 +961,8 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     for (int ri = nr - 1; ri >= 0; ri--) {
         if (!root_path(all[ri], rest, parent, 1024)) continue;
         DIR *x = opendir(parent); if (!x) continue;
-        struct dirent *e;
-        while ((e = readdir(x))) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        struct dirent *e; DIR *sub = NULL; char in[32] = ""; int efd;
+        while ((e = split_next(x, &sub, 1, in, &efd))) {
             if (!guest_name(parent, e->d_name, guest, 0x301)) continue;
             int dup = 0; for (int j = 0; j < nn; j++) if (!strcmp(names[j], guest)) { dup = 1; break; }
             if (!dup && nn < 2048) strlcpy(names[nn++], guest, sizeof names[0]);
@@ -979,9 +998,8 @@ HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandl
     if (!hh) { *count = 0; return RES_FAIL; }
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0; struct dirent *e;
     if (h->snap) { while (n < max && h->psnap < h->nsnap) { DirectoryEntry *src = &h->snap[h->psnap++]; if (!(h->mode & (src->type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE))) continue; ents[n++] = *src; } *count = n; return RES_OK; }
-    int dfd = dirfd(h->d);
-    while (n < max && (e = readdir(h->d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    int dfd;
+    while (n < max && (e = split_next(h->d, &h->sub, h->ro, h->in, &dfd))) {
         // a directory's type comes from d_type without stat; files need a size, taken with fstatat relative to the directory fd (following links, like the old stat)
         struct stat st; int isdir;
         if (e->d_type == DT_DIR) isdir = 1;
@@ -995,7 +1013,7 @@ HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandl
 }
 HLE_FORCE("_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE", "fsp-srv → closedir(3)", void, h_fs_CloseDirectory, uint64_t hh) {
     if (!hh) return;   // the game also closes after a failed open (handle 0): nothing to do in the original either
-    dirh_t *h = (dirh_t *)hh; closedir(h->d); if (h->od) closedir(h->od); free(h->snap); free(h);
+    dirh_t *h = (dirh_t *)hh; closedir(h->d); if (h->sub) closedir(h->sub); free(h->snap); free(h);
 }
 
 // ---------- Overloads from newer SDKs (SDK 16: MountRom without a cache, ReadFile without the bytes-read output / with read options, directory entry count) ----------
@@ -1018,13 +1036,12 @@ HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv
     static int once = -1; if (once < 0) { const char *e = getenv("DM_FS_RO_DIRCOUNT_ONCE"); once = e && atoi(e) > 0; }
     if (once && h->ro && h->count >= 0) { *out = h->count; return RES_OK; }
     DIR *d = opendir(h->path); if (!d) return err_res("opendir", h->path);
-    struct dirent *e; int rel = h->ro && ro_dirfd_on();   // DM_FS_RO_DIRFD: d_type, else fstatat relative to the directory
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    struct dirent *e; DIR *sub = NULL; char in[32] = ""; int efd, rel = h->ro && ro_dirfd_on();   // DM_FS_RO_DIRFD: d_type, else fstatat relative to the directory
+    while ((e = split_next(d, &sub, h->ro, in, &efd))) {
         int isdir;
         if (rel && (e->d_type == DT_DIR || e->d_type == DT_REG)) isdir = e->d_type == DT_DIR;
         else { struct stat st;
-            if (rel) { if (fstatat(dirfd(d), e->d_name, &st, 0)) continue; }
+            if (rel || in[0]) { if (fstatat(efd, e->d_name, &st, 0)) continue; }
             else { char c[1280]; snprintf(c, sizeof c, "%s/%s", h->path, e->d_name); if (stat(c, &st)) continue; }
             isdir = S_ISDIR(st.st_mode); }
         if (h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE)) n++;

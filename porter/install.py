@@ -109,7 +109,20 @@ def romfs_mismatch(folder, want, have, n=5, changed=()):
     return f'{folder} is not this pack\'s RomFS ({len(want):,} files): ' + '; '.join(parts) if parts else ''
 
 
-def push_mismatch(data, have, skip=(), exclude=(), n=5):
+KEEP_WHOLE = 1000   # a big folder already on the device unsplit stays so while no more than this many of its files are missing or of another size
+
+
+def split_folders(data, have):
+    """{RomFS folder: number of subfolders} of the pack's big folders that lie split on the device (datapack.split_counts); have: the files folder's listing. A new file in a
+    folder of tens of thousands costs a search of the whole folder on some kernels (hle_fs.c split_next), a folder already there from an earlier install costs nothing: it stays"""
+    counts = datapack.split_counts(data)
+    for folder in list(counts):
+        lack = sum(1 for p in (Path(data) / folder).iterdir() if p.is_file() and have.get(f'{folder}/{p.name}') != p.stat().st_size)
+        if lack <= KEEP_WHOLE: del counts[folder]
+    return counts
+
+
+def push_mismatch(data, have, skip=(), exclude=(), n=5, place=lambda rel: rel):
     """What keeps the files folder's listing (have) from holding the pack after a push (issue #74: env.txt arrived as "e", and the install still reported success), the first n
     of each kind; '' when it holds it. skip / exclude: as push_tree's. A file the player keeps (KEEP_ON_DEVICE) only has to be there, at any size. Only ASCII paths are compared:
     adb's output is decoded in the PC's locale, so another name can read differently here without being wrong on the device"""
@@ -117,6 +130,7 @@ def push_mismatch(data, have, skip=(), exclude=(), n=5):
     for p in sorted(p for top in data.iterdir() if top.name not in exclude for p in (top.rglob('*') if top.is_dir() else [top]) if p.is_file()):
         rel = p.relative_to(data).as_posix()
         if rel in skip or rel.startswith('.dmpart') or not rel.isascii(): continue
+        rel = place(rel)
         if rel not in have: missing.append(rel)
         elif rel not in datapack.KEEP_ON_DEVICE and have[rel] != p.stat().st_size: other.append(f'{rel}: {have[rel]:,} bytes, the pack has {p.stat().st_size:,}')
     first = lambda xs: ', '.join(xs[:n]) + (', …' if len(xs) > n else '')
@@ -151,15 +165,17 @@ def seed_from_sibling(adb, man, files, have, data):
         if part not in empty: continue
         k = man['parts'][part]
         there = adb.remote_sizes(f'{folder}/{part}')
+        if not man.get('split') and any(datapack.unsplit(r) != r for r in there): say(f'{folder}/{part} has split folders, which this pack\'s app does not read: pushing it'); continue
         if len(there) != k['files'] or sum(there.values()) != k['bytes']: say(f'{folder}/{part} is not the whole {part} its pack says (an earlier --romfs-at or a partial install): pushing it'); continue
         PROG.set(step=f'copying the {part} on the device from {folder.split("/")[-2]} ({k["bytes"] / 2**30:.1f} GB)')
         adb.shell(f'mkdir -p {shlex.quote(files)} && cp -r {shlex.quote(folder + "/" + part)} {shlex.quote(files + "/")}', timeout=3600)
-        now = adb.remote_sizes(f'{files}/{part}'); local = {p.relative_to(Path(data) / part).as_posix(): p.stat().st_size for p in (Path(data) / part).rglob('*') if p.is_file()}
+        now = adb.remote_sizes(f'{files}/{part}'); at = {datapack.unsplit(r): r for r in now}; now = {datapack.unsplit(r): s for r, s in now.items()}   # split as the other port's
+        local = {p.relative_to(Path(data) / part).as_posix(): p.stat().st_size for p in (Path(data) / part).rglob('*') if p.is_file()}
         bad = now != local
         if not bad:
             sample = romfs_sample(local)
-            got = adb.remote_md5(f'{files}/{part}', sample) if sample else {}
-            bad = any(got.get(r) != hashlib.md5((Path(data) / part / r).read_bytes()).hexdigest() for r in sample)
+            got = adb.remote_md5(f'{files}/{part}', [at[r] for r in sample]) if sample else {}
+            bad = any(got.get(at[r]) != hashlib.md5((Path(data) / part / r).read_bytes()).hexdigest() for r in sample)
         if bad:
             adb.shell(f'rm -rf {shlex.quote(files + "/" + part)}', timeout=1200); say(f'[RED] the {part} copied from {folder} differs from the pack: deleted, pushed instead'); continue
         say(f'copied the {part} from {folder} on the device ({k["files"]:,} files, {k["bytes"] / 2**30:.1f} GB): not pushed'); copied.append(part)
@@ -251,7 +267,9 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
             if push := sum(rom[r] for r in missing + other + changed):
                 if adb.same_volume('/sdcard', target): need += push
                 elif (tfree := adb.free_bytes(target)) is not None and push > tfree: raise BuildError(f'{target}\'s volume has {tfree / 2**30:.1f} GB free; the RomFS needs {push / 2**30:.1f} GB more')
-        else: need = man['bytes'] - sum(have.values())
+        else:   # an unsplit copy of a folder that gets split is replaced: it is removed only after the push
+            split = split_folders(data, have)
+            need = man['bytes'] - sum(s for r, s in have.items() if r.rpartition('/')[0] not in split)
         if free is not None and need > free: raise BuildError(f'the device has {free / 2**30:.1f} GB free; the game needs {need / 2**30:.1f} GB more')
         if target and not replace_signer and adb.installed(man['package']):   # an update: the grant (the app's uid's, which the update keeps) before the APK goes in
             PROG.set(step='granting the app All files access')
@@ -278,7 +296,9 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
         have = adb.remote_sizes(files)   # again: an install with --replace-signer uninstalls first, and Android deletes the files folder with the app
         if not target and seed_from_sibling(adb, man, files, have, data): have = adb.remote_sizes(files)   # another port of the game on the device gives its RomFS / DLC
         PROG.set(step='pushing the game data')
-        pushed = dict(skip=(datapack.MANIFEST,) + (('env.txt',) if target else ()), exclude=(datapack.ROMFS,) if target else ())
+        split = {} if target else split_folders(data, have); place = lambda rel: datapack.split_path(rel, split)
+        if split: say('split on the device into subfolders: ' + ', '.join(f'{f} ({n})' for f, n in split.items()))
+        pushed = dict(place=place, skip=(datapack.MANIFEST,) + (('env.txt',) if target else ()), exclude=(datapack.ROMFS,) if target else ())
         adb.push_tree(data, files, keep=datapack.KEEP_ON_DEVICE, **pushed,
                       verify=lambda rel: rel.split('/', 1)[0] not in ('RomFS', 'aoc'),   # the game's own files change only with their version
                       progress=lambda d, t, note: PROG.set(done=d, total=t, note=note), have=have)
@@ -298,7 +318,12 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
         elif was and romfs_at == APP:
             if sd_dir: PROG.set(step='removing the RomFS from the SD card'); adb.shell(f'rm -rf {shlex.quote(was)}', timeout=1200); say(f'the app reads its RomFS from its files folder again; {was} (the earlier --romfs-at sd copy) is removed')
             else: say(f'the app reads its RomFS from its files folder again; {was} is left as it is')
-        stale = [rel for rel in have if rel.split('/', 1)[0] in datapack.OWNED and not (target and rel.startswith(datapack.ROMFS + '/')) and not (data / rel).is_file()]   # the push only adds the pack's own files, which are never stale
+        for f in split:   # the unsplit files of an earlier install, in one go: the folder's own files all lie in its subfolders now
+            if any(r.rpartition('/')[0] == f for r in have):
+                PROG.set(step=f'removing the unsplit files of {f}')
+                adb.shell(f'find {shlex.quote(f"{files}/{f}")} -maxdepth 1 -type f -delete', timeout=1200)
+        ours = lambda rel: (data / datapack.unsplit(rel)).is_file() and place(datapack.unsplit(rel)) == rel
+        stale = [rel for rel in have if rel.split('/', 1)[0] in datapack.OWNED and rel.rpartition('/')[0] not in split and not (target and rel.startswith(datapack.ROMFS + '/')) and not ours(rel)]   # the push only adds the pack's own files, which are never stale
         if stale:   # an older version's files, which the game would still find
             PROG.set(step=f'removing {len(stale):,} stale files')
             for i in range(0, len(stale), 64): adb.shell(f'cd {shlex.quote(files)} && rm -f ' + ' '.join(shlex.quote(r) for r in stale[i:i + 64]))

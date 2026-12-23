@@ -2,6 +2,7 @@
 # answers (python -m unittest discover tests).
 import hashlib, json, os, shlex, shutil, struct, subprocess, sys, tempfile, threading, unittest, zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -43,11 +44,12 @@ class Device(Adb):
         if self.md5 is False: return {}
         return {r: self.md5.get(f'{rdir}/{r}') or hashlib.md5(b'x' * self.fs[f'{rdir}/{r}']).hexdigest() for r in rels if f'{rdir}/{r}' in self.fs}
     def prepare_app_files(self, package): return False
-    def push_tree(self, local, remote, skip=(), exclude=(), have=None, **kw):   # what the real one pushes: every file but skip's and exclude's folders
+    def push_tree(self, local, remote, skip=(), exclude=(), have=None, place=None, **kw):   # what the real one pushes: every file but skip's and exclude's folders
         local, n = Path(local), 0
         for p in sorted(local.rglob('*')):
             rel = p.relative_to(local).as_posix()
             if p.is_file() and rel not in skip and rel.split('/')[0] not in exclude:
+                rel = place(rel) if place else rel
                 self.fs[f'{remote}/{rel}'] = p.stat().st_size; n += 1
                 if self.md5: self.md5.pop(f'{remote}/{rel}', None)   # the pack's content now
                 if rel.endswith('.txt'): self.text[f'{remote}/{rel}'] = p.read_text(encoding='utf-8')
@@ -61,6 +63,7 @@ class Device(Adb):
         if script.startswith('appops set') and self.grants: self.access = 'allow'
         if script.startswith('pm grant') and self.grants: self.access = 'granted'
         if script.startswith('dumpsys package'): return '      android.permission.READ_EXTERNAL_STORAGE: granted=true\n' if self.access == 'granted' else ''
+        if script.startswith('find ') and script.endswith(' -maxdepth 1 -type f -delete'): d = shlex.split(script)[1]; self.fs = {k: v for k, v in self.fs.items() if k.rpartition('/')[0] != d}
         if script.startswith('rm -rf '): d = shlex.split(script)[2] + '/'; self.fs = {k: v for k, v in self.fs.items() if not k.startswith(d)}
         if script.startswith('cd ') and ' && rm -f ' in script: w = shlex.split(script); d = w[1]; [self.fs.pop(f'{d}/{r}', None) for r in w[5:]]
         return ''
@@ -140,6 +143,32 @@ class RomfsAt(unittest.TestCase):
                 self.fs[f'{remote}/RomFS/ãƒ‡.bin'] = self.fs.pop(f'{remote}/RomFS/データ.bin')
         dev = self.run_on(Kept())
         self.assertIn(f'{FILES}/{datapack.MANIFEST}', dev.fs)
+
+    def big(self, split=True, n=40):   # a pack with a folder that gets split (limits made small), its host reading split folders or not
+        for i in range(n): p = self.data / f'RomFS/Big/f{i:03d}'; p.parent.mkdir(exist_ok=True); p.write_bytes(b'x' * (i + 1))
+        man = json.loads((self.data / datapack.MANIFEST).read_text()); man['bytes'] += n * (n + 1) // 2
+        if split: man['split'] = 1
+        (self.data / datapack.MANIFEST).write_text(json.dumps(man))
+        for o, k, v in ((datapack, 'SPLIT_FROM', 20), (datapack, 'SPLIT_FILES', 5), (install, 'KEEP_WHOLE', 3)): q = mock.patch.object(o, k, v); q.start(); self.addCleanup(q.stop)
+
+    def in_big(self, dev): return {k[len(f'{FILES}/RomFS/Big/'):]: v for k, v in dev.fs.items() if k.startswith(f'{FILES}/RomFS/Big/')}
+
+    def test_split(self):   # a big folder goes into subfolders, every file once; the small ones stay; a second install pushes nothing anew and removes nothing
+        self.big(); dev = self.run_on(Device()); got = self.in_big(dev)
+        self.assertEqual({datapack.unsplit('Big/' + k): v for k, v in got.items()}, {f'Big/f{i:03d}': i + 1 for i in range(40)})
+        self.assertTrue(all(k.startswith(datapack.SPLIT_DIR) for k in got)); self.assertGreater(len({k.split('/')[0] for k in got}), 4)
+        self.assertIn(f'{FILES}/RomFS/Data/a.bin', dev.fs)
+        dev.ops.clear(); self.run_on(dev); self.assertEqual(self.in_big(dev), got); self.assertEqual(dev.step('shell', 'rm -f'), -1)
+
+    def test_split_over_whole(self):   # a complete unsplit copy stays as it is; one that lacks many files is replaced by the split one
+        self.big(); whole = {f'{FILES}/RomFS/Big/f{i:03d}': i + 1 for i in range(40)}
+        self.assertEqual(set(self.in_big(self.run_on(Device(whole)))), {f'f{i:03d}' for i in range(40)})
+        dev = self.run_on(Device(dict(list(whole.items())[:20])))
+        self.assertEqual(len(self.in_big(dev)), 40); self.assertTrue(all(k.startswith(datapack.SPLIT_DIR) for k in self.in_big(dev)))
+
+    def test_split_not_known(self):   # a pack whose host does not read split folders: whole, and split files left by a newer build go
+        self.big(split=False); dev = self.run_on(Device({f'{FILES}/RomFS/Big/{datapack.SPLIT_DIR}01/f001': 2}))
+        self.assertEqual(set(self.in_big(dev)), {f'f{i:03d}' for i in range(40)})
 
     def test_env_row(self):   # the installer's row, last, read back from the device's env.txt; a hand-written DM_ROMFS is not the installer's
         env = install.env_with_romfs('# porter\nDM_LANG=en-US\n', DUMP)
