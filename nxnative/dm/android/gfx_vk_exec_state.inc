@@ -12,9 +12,11 @@ static struct {
     int64_t row_stride, image_stride;
     // the open render pass
     int pass_open; uint32_t pass_w, pass_h; VkFormat cfmt[8], dfmt; VkImageAspectFlags daspect; uint32_t samples; int ncol;
+    int pool_tex_base, pool_samp_base;   // the bound texture and sampler pools (mem_handle)
+    p_tf_bind tf[4]; uint64_t tf_off[4]; int tf_on, tf_cur; uint32_t tf_verts;   // transform feedback: buffers, bytes written into each, capture on, 1 + the current control buffer's slot in g_tf_ctl (0: none), vertices captured since Begin
     VkPipeline bound_pipe; int rp_pass;   // rp_pass: the open pass began with vkCmdBeginRenderPass
 } S;
-static p_tf_bind g_tf[4]; static uint64_t g_tf_off[4]; static int g_tf_on, g_tf_in_pass; static uint32_t g_tf_verts;   // transform feedback: buffers, bytes written into each, capture on, a capture in the open pass (xfb_begin), vertices captured since Begin
+static int g_tf_in_pass;   // a transform feedback capture in the open pass (xfb_begin)
 static int g_depth_zero = 1, g_lower_left;
 void mtl_set_depth_zero(int on) { g_depth_zero = on; }
 void mtl_set_origin_lower_left(int on) { g_lower_left = on; }
