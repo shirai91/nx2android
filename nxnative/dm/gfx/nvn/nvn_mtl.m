@@ -3281,6 +3281,24 @@ void mtl_reg_tex(int tid, const tex_t *t, const view_t *v) {
                  v ? v->set_format : 0, v ? v->format : 0);
     }
 }
+void mtl_clear_tex_range(int base, int n) {
+    if (n <= 0) return;
+    int start = base < 0 ? 0 : base;
+    pthread_mutex_lock(&g_rmu);
+    int end = base + n < g_ntreg ? base + n : g_ntreg;
+    int changed = 0;
+    for (int id_ = start; id_ < end; id_++) {
+        treg_t *rr = &g_treg[id_];
+        if (rr->ok || rr->has_v || rr->view || rr->alt) changed = 1;
+        if (rr->view) { defer_obj_unref((__bridge id)rr->view); CFRelease(rr->view); rr->view = NULL; rr->view_id = rr->view_rid = 0; }
+        if (rr->alt) { defer_obj_unref((__bridge id)rr->alt); CFRelease(rr->alt); rr->alt = rr->alt_of = NULL; rr->alt_rid = 0; }
+        treg_drop_ar(rr);
+        rr->ok = 0; rr->has_v = 0;
+        if (id_ < (1 << 20)) atomic_store_explicit(&g_tser[id_], 0, memory_order_release);
+    }
+    if (changed) g_reg_gen++;
+    pthread_mutex_unlock(&g_rmu);
+}
 void mtl_reg_samp(int sid, const samp_par *sp) {
     int id_ = sid; if (id_ < 0) return;
     pthread_mutex_lock(&g_rmu);
@@ -3289,6 +3307,20 @@ void mtl_reg_samp(int sid, const samp_par *sp) {
     if (g_sview[id_]) { CFRelease(g_sview[id_]); g_sview[id_] = NULL; g_srid[id_] = 0; }
     g_reg_gen++;
     g_sreg[id_] = *sp; g_sreg_ok[id_] = 1;
+    pthread_mutex_unlock(&g_rmu);
+}
+void mtl_clear_samp_range(int base, int n) {
+    if (n <= 0) return;
+    int start = base < 0 ? 0 : base;
+    pthread_mutex_lock(&g_rmu);
+    int end = base + n < g_nsreg ? base + n : g_nsreg;
+    int changed = 0;
+    for (int id_ = start; id_ < end; id_++) {
+        if (g_sreg_ok[id_] || g_sview[id_] || g_srid[id_]) changed = 1;
+        if (g_sview[id_]) { CFRelease(g_sview[id_]); g_sview[id_] = NULL; g_srid[id_] = 0; }
+        g_sreg_ok[id_] = 0;
+    }
+    if (changed) g_reg_gen++;
     pthread_mutex_unlock(&g_rmu);
 }
 // Handles of deferred binds (BindTexturesDeferred) are read at execution: the record keeps the address of the handles (see hle_nvn.c); every reader of a bind record refreshes it first. Command memory is writable, so it is updated in place

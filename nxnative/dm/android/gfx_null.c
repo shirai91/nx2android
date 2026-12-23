@@ -114,7 +114,9 @@ void mtl_tex_init(const tex_t *t) { (void)t; }
 void mtl_tex_release(tex_t *t) { (void)t; }
 void mtl_tex_cpu_written(const tex_t *t) { (void)t; }
 void mtl_reg_tex(int tid, const tex_t *t, const view_t *v) { (void)tid; (void)t; (void)v; }
+void mtl_clear_tex_range(int base, int n) { (void)base; (void)n; }
 void mtl_reg_samp(int sid, const samp_par *sp) { (void)sid; (void)sp; }
+void mtl_clear_samp_range(int base, int n) { (void)base; (void)n; }
 void mtl_set_tex_pool_n(int n) { (void)n; }
 void mtl_prog_release(prog_t *p) { (void)p; }
 void mtl_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, uint8_t *dst, size_t row, size_t img) {
