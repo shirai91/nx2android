@@ -276,6 +276,7 @@ DM_TEST_UP_LEAK	str		debug,ios	?	nvn_mtl.m	test switch DM_TEST_UP_LEAK=1: do not
 DM_TEST_UP_LOST	int		debug,ios	?	nvn_mtl.m	
 DM_THR	str		debug	?	main.c	
 DM_THRCPU	str		debug,ios	?	memstat.m	
+DM_TICK_NAP	int	0	profile	start	hle.c	a thread that waits by reading the system counter over and over sleeps this many µs (at most 1000) between its reads, after 200 µs of nothing else; 0 = it spins. LUNAR 2 waits out every frame so: a whole big core
 DM_TIME_OFFSET	str		debug	start	hle_time.c	the user clocks run that many seconds from the device's time (a test jumps to the next day or hour without changing the device's clock); the steady clock is unchanged
 DM_TOUCH	int		profile	start	front_android.c	1 = this game is touch-only: it starts with Touch input on (the gamepad hidden, every touch is the game own touch screen, only the menu button answers); a settings.txt that already has touch= or overlay= wins over it
 DM_TOUCH_DOCKED	str		profile	start	hle_touch.c	touch in docked mode: "screen" = the screen's points, "pixels" = the game's pixels; unset = no touch when docked
