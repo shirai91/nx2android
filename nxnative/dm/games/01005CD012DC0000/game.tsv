@@ -1,0 +1,42 @@
+# Game profile of Perky Little Things (Switch, base game 1.0.0). Started from the survey's provisional profile (dm/games/profile_guess.py); brought up on Android.
+# Defold engine (files in game.arcd / game.arci / game.dmanifest / game.projectc), SDK 10.4.1. main imports Vulkan, not NVN.
+# Android: main's Vulkan calls go to the device's Vulkan driver (dm/android/vk_android.c), which takes the SPIR-V as it is; no shader translation
+
+# ---- Identity ----
+title_id	01005CD012DC0000
+program_id	01005CD012DC0000
+
+# ---- App ----
+name	Perky Little Things
+ipa	PerkyLittleThings.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=0c32e068c5ad1ebe1c2623690e43b4c6	sdk=59db609006dda2d984d666b4d0b99728
+package	v0
+shader_versions	v0
+
+# ---- Input ----
+# played by touch only, and only handheld: the touch panel is 1280x720 in both modes and Defold takes its values as window pixels, so docked (1920x1080) taps land at
+# two thirds of where they are made (android.tsv DM_OPMODE_LOCK keeps the app in this mode)
+op_mode	handheld
+pad_layout	touch
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_Vulkan), subsdk1 (NintendoSDK_OpenGL)
+modules	main sdk
+romfs_marker	game.arcd
+zip_store	.arcd:.dmanifest:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Perky Little Things shaders
