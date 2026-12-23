@@ -142,9 +142,12 @@ void dm_fps_lock_tick(void) {
         if (!nrow && !g_nimp) return;
         int t = dm_pacing_target(&src);   // dm_pacing.c
         if (!t) { for (int r = 0; r < nrow; r++) LOG("main: %s left as the game sets it (%s)", k_locks[rows[r]].what, src);
-                  if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src); return; }
+                  if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src);
+                  const char *c = getenv("DM_FPS_CHOICE"); if (!c || c[0] != '1') return; }   // with the pause menu's Frame rate row a target can still come (below)
         target = t; state = 0;
     }
+    { const char *s; int t = dm_pacing_target(&s); if (t) { target = t; src = s; } }   // the pause menu's Frame rate changes it while the game runs (DM_FPS_CHOICE)
+    if (!target) return;
     if (g_nimp) { imp_tick(base, target); return; }
     for (int r = 0; r < nrow; r++) {
         int k = rows[r]; uint64_t obj = (uint64_t)(uintptr_t)base;
