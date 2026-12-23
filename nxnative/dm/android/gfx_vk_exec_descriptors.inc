@@ -69,12 +69,11 @@ static uint32_t ubo_tex_raw(int st, const dmsv_bind *b) {
 // calls pass were rebased when recorded (hle_nvn.c bind_handles); handles the replay reads from the game's own memory (bindless: a uniform buffer word) are rebased here. DARK SOULS:
 // REMASTERED binds one of 12 sampler pools and reads its scene's texture handles from its uniform buffers: every texture took the sampler of the same ID in the first pool, and its
 // tiled walls and floors (texture coordinates of -3.5 and so on) were clamped into streaks
-static int g_pool_tex_base, g_pool_samp_base;
 int nvn_dpool_base(const void *pool, int tex);
 static uint64_t mem_handle(uint64_t h) {
     uint64_t tid = h & 0xfffff, sid = h >> 20 & 0xfff;
-    if (tid) tid += (uint64_t)g_pool_tex_base;
-    if (sid) sid += (uint64_t)g_pool_samp_base;
+    if (tid) tid += (uint64_t)S.pool_tex_base;
+    if (sid) sid += (uint64_t)S.pool_samp_base;
     return tid | sid << 20;
 }
 static uint32_t g_dispatch[3], g_draw_binst;
