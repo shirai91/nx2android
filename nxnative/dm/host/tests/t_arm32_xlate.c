@@ -606,6 +606,60 @@ int main(int argc, char **argv) {
         }
         printf("PASS Thumb conditional call in an IT block and mov pc\n");
     }
+    {
+        mixed = 0;   // ARM only: the Thumb records above are not this program's
+        // Halving, absolute-difference and widening arithmetic, shift and insert, VSHLL by the element's size: against the same sums done one element at a time
+        arm32_ctx_t ctx = {0};
+        ctx.r[13] = 0x10080000u;
+        uint8_t in[256], *a = in + 16 * 8, *b = in + 9 * 16;
+        for (int i = 0; i < 256; i++) in[i] = (uint8_t)(i * 151 + 77 + (i >> 3) * 29);
+        memcpy(ctx.v, in, sizeof in);
+        const uint32_t prog[] = {
+            0xf30007a2, // vabd.u8 d0, d16, d18
+            0xf38027a2, // vabdl.u8 q1, d16, d18
+            0xf38040a2, // vaddl.u8 q2, d16, d18
+            0xf30010a2, // vhadd.u8 d1, d16, d18
+            0xf31067e2, // vabd.u16 q3, q8, q9
+            0xf3cc4530, // vsli.8 d20, d16, #4
+            0xf3fa6321, // vshll.i32 q11, d17, #32
+            0xf24087e2, // vabd.s8 q12, q8, q9
+            0xf250a7f2, // vaba.s16 q13, q8, q9
+            0xf2c0c5a2, // vabal.s8 q14, d16, d18
+            0xf240e2e2, // vhsub.s8 q15, q8, q9
+            0xf31081e2, // vrhadd.u16 q4, q8, q9
+            0xf3f45430, // vsri.32 d21, d16, #12
+            0xf3b2a320, // vshll.i8 q5, d16, #8
+            0xf2c000a2, // vaddl.s8 q8, d16, d18
+            0xe12fff1e,
+        };
+        g_last_fb_word = 0;
+        run_arm32_prog(prog, sizeof prog / 4, &ctx, 0x00400000u);
+        assert(!g_last_fb_word);
+        #define AT(T, p, i) (((const T *)(const void *)(p))[i])
+        #define DIFF(x, y) ((x) > (y) ? (x) - (y) : (y) - (x))
+        for (int i = 0; i < 8; i++) {
+            assert(ctx.v[i] == DIFF(a[i], b[i]));
+            assert(AT(uint16_t, ctx.v + 16, i) == DIFF(a[i], b[i]));
+            assert(AT(uint16_t, ctx.v + 32, i) == a[i] + b[i]);
+            assert(ctx.v[8 + i] == (a[i] + b[i]) >> 1);
+            assert(AT(uint16_t, ctx.v + 48, i) == DIFF(AT(uint16_t, a, i), AT(uint16_t, b, i)));
+            assert(ctx.v[20 * 8 + i] == (uint8_t)(a[i] << 4 | (in[20 * 8 + i] & 15)));
+            assert(AT(uint16_t, ctx.v + 13 * 16, i) == (uint16_t)(AT(uint16_t, in + 13 * 16, i) + DIFF(AT(int16_t, a, i), AT(int16_t, b, i))));
+            assert(AT(uint16_t, ctx.v + 14 * 16, i) == (uint16_t)(AT(uint16_t, in + 14 * 16, i) + DIFF((int8_t)a[i], (int8_t)b[i])));
+            assert(AT(uint16_t, ctx.v + 4 * 16, i) == (AT(uint16_t, a, i) + AT(uint16_t, b, i) + 1) >> 1);
+            assert(AT(uint16_t, ctx.v + 5 * 16, i) == a[i] << 8);
+            assert(AT(int16_t, ctx.v + 8 * 16, i) == (int8_t)a[i] + (int8_t)b[i]);
+        }
+        for (int i = 0; i < 16; i++) {
+            assert(ctx.v[12 * 16 + i] == (uint8_t)DIFF((int8_t)a[i], (int8_t)b[i]));
+            assert(ctx.v[15 * 16 + i] == (uint8_t)(((int8_t)a[i] - (int8_t)b[i]) >> 1));
+        }
+        for (int i = 0; i < 2; i++) {
+            assert(AT(uint64_t, ctx.v + 11 * 16, i) == (uint64_t)AT(uint32_t, a + 8, i) << 32);
+            assert(AT(uint32_t, ctx.v + 21 * 8, i) == (AT(uint32_t, a, i) >> 12 | (AT(uint32_t, in + 21 * 8, i) & 0xfff00000u)));
+        }
+        printf("PASS halving, absolute difference, widening and shift-insert\n");
+    }
     printf("ALL ARM32 TRANSLATOR HARDWARE TESTS PASSED!\n");
     return 0;
 }

@@ -1142,6 +1142,13 @@ static int translate_uncond_simd(emit_t *e, uint32_t w) {
                     emit(e, base | qbit | ((uint32_t)U << 29) | (size << 22) | ((uint32_t)b << 16) | ((uint32_t)a << 5) | (uint32_t)d);
                     NEON_FINISH(d); return 1;
                 }
+                if ((bit4 == 0 && (opc <= 2)) || opc == 7) { // VHADD (0), VRHADD (1), VHSUB (2), VABD (7), VABA (7, bit4: adds to Vd)
+                    int a, b, d = Q ? qd : 18; NEON_PREP_NM(a, b);
+                    uint32_t base = opc == 0 ? 0x0E200400u : opc == 1 ? 0x0E201400u : opc == 2 ? 0x0E202400u : bit4 ? 0x0E207C00u : 0x0E207400u;
+                    if (opc == 7 && bit4 && !Q) emit_load_d(e, 18, vd);
+                    emit(e, base | qbit | ((uint32_t)U << 29) | (size << 22) | ((uint32_t)b << 16) | ((uint32_t)a << 5) | (uint32_t)d);
+                    NEON_FINISH(d); return 1;
+                }
                 if (opc == 11 && bit4 == 1 && U == 0 && Q == 0) { // VPADD.I8/16/32 (64-bit only)
                     emit_load_d(e, 16, vn); emit_load_d(e, 17, vm);
                     emit(e, 0x0E20BC00u | (size << 22) | (17u << 16) | (16u << 5) | 18u); // ADDP
@@ -1245,6 +1252,13 @@ static int translate_uncond_simd(emit_t *e, uint32_t w) {
                 emit(e, 0x0F005400u | sqbit | (immh << 19) | (immb << 16) | ((uint32_t)b << 5) | (uint32_t)d);
                 NEON_FINISH(d); return 1;
             }
+            // VSRI (op_s == 4) / VSLI (op_s == 5), U == 1: the bits the shift leaves free keep Vd's
+            if ((op_s == 4 || op_s == 5) && U == 1 && immh != 0) {
+                int b, d = Q ? qd : 18; NEON_PREP_M(b);
+                if (!Q) emit_load_d(e, d, vd);
+                emit(e, (op_s == 4 ? 0x2F004400u : 0x2F005400u) | sqbit | (immh << 19) | (immb << 16) | ((uint32_t)b << 5) | (uint32_t)d);
+                NEON_FINISH(d); return 1;
+            }
             // VSHRN (op_s == 8, U == 0, L == 0, Q == 0)
             if (op_s == 8 && U == 0 && L == 0 && Q == 0 && immh >= 1 && immh <= 7) {
                 emit(e, 0x0F008400u | (immh << 19) | (immb << 16) | ((uint32_t)qm << 5) | 18u); // SHRN
@@ -1268,9 +1282,9 @@ static int translate_uncond_simd(emit_t *e, uint32_t w) {
 
         // 3 registers of different lengths (bit23 == 1, bit4 == 0, U == 0/1, opc in 0..14): VMULL/VMLAL/VMLSL
         if (bit23 == 1 && bit4 == 0 && size <= 2) {
-            if (opc == 2 && Q == 0) { // VSUBL.S/U: widen both sources before subtracting
+            if ((opc == 0 || opc == 2 || opc == 5 || opc == 7) && Q == 0) { // VADDL (0), VSUBL (2), VABAL (5: adds to Qd), VABDL (7): both sources widened first
                 emit_load_d(e, 16, vn); emit_load_d(e, 17, vm);
-                emit(e, (U ? 0x2E202000u : 0x0E202000u) | (size << 22) | (17u << 16) | (16u << 5) | (uint32_t)qd);
+                emit(e, 0x0E200000u | (opc << 12) | ((uint32_t)U << 29) | (size << 22) | (17u << 16) | (16u << 5) | (uint32_t)qd);
                 return 1;
             }
             if (opc == 12 && Q == 0) { // VMULL.S/U (Qd = Dn * Dm)
@@ -1387,6 +1401,12 @@ static int translate_uncond_simd(emit_t *e, uint32_t w) {
                 static const uint32_t narrow[] = { 0x0E212800u, 0x2E212800u, 0x0E214800u, 0x2E214800u };
                 emit(e, narrow[(w >> 6) & 3u] | (a19_18 << 22) | ((uint32_t)qm << 5) | 18u);
                 emit_store_d(e, vd, 18); return 1;
+            }
+            // VSHLL by the element's own size (the shift the immediate form cannot hold)
+            if (b17_16 == 2 && a19_18 <= 2 && opc == 3 && !Q) {
+                emit_load_d(e, 17, vm);
+                emit(e, 0x2E213800u | (a19_18 << 22) | (17u << 5) | (uint32_t)qd); // SHLL
+                return 1;
             }
             // Compare against #0: b17_16 == 1, a19_18 <= 2, bits 11:7 in {0..4 (int), 8..12 (fp)}
             // A32: 1111 0011 1 D 11 size 01 vd 0 F op3 Q M 0 vm -> b17_16 == 1, a19_18 = size!
