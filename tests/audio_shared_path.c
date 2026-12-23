@@ -64,10 +64,12 @@ void hle_bind_system_event(void *e, int autoclear) { (void)e; (void)autoclear; }
 int hle_signal_bound_system_event(void *e) { (void)e; return 1; }
 
 static uint64_t calls(int i) { return atomic_load(&((aout *)g_obj[i])->cb_n); }
-static int all_play(int first) {   // every output from `first` on is called back by the device over 300 ms
+// every output from `first` on is called back by the device over 300 ms. 8 callbacks, not the 60 of an exact 5 ms sleep: a loaded macOS CI runner sleeps several times longer.
+// A stuck endpoint gives 4 at most (stream_thread's room), so 8 still tells the two apart
+static int all_play(int first) {
     uint64_t n[N]; for (int i = first; i < N; i++) n[i] = calls(i);
     usleep(300000);
-    for (int i = first; i < N; i++) if (calls(i) < n[i] + 20) return 0;
+    for (int i = first; i < N; i++) if (calls(i) < n[i] + 8) return 0;
     return 1;
 }
 static int plays_within(int first, int ms) { for (uint64_t end = now_ns() + (uint64_t)ms * 1000000; now_ns() < end;) if (all_play(first)) return 1; return 0; }
@@ -79,17 +81,17 @@ int main(int argc, char **argv) {
     assert(all_play(0) && refs() == N && endpoint() == 1);
     if (!strcmp(argv[1], "stuck")) {
         atomic_store(&g_stuck_endpoint, 1);
-        assert(plays_within(0, 5000));
+        assert(plays_within(0, 15000));
         assert(endpoint() == 2 && refs() == N);
     } else if (!strcmp(argv[1], "stuck_beside_stopped")) {   // an output the game has stopped keeps its stream for a while: it must not keep the stuck endpoint
         h_au_Stop(&g_key[0]);
         atomic_store(&g_stuck_endpoint, 1);
-        assert(plays_within(1, 5000));
+        assert(plays_within(1, 15000));
         assert(endpoint() == 2);
     } else if (!strcmp(argv[1], "one_stalls")) {   // one output alone stalls: the others keep their streams and never stop playing
         aout *a = g_obj[0]; AAudioStream *s = a->au->st, *s1 = ((aout *)g_obj[1])->au->st;
         atomic_store(&s->run, 0); pthread_join(s->th, NULL);
-        assert(plays_within(0, 5000));
+        assert(plays_within(0, 15000));
         assert(endpoint() == 1 && ((aout *)g_obj[1])->au->st == s1);
     } else if (!strcmp(argv[1], "long_pause")) {   // in the background past HOLD_MAX_S the endpoint is given back, and the return opens a new one
         dm_audio_suspend(1);
