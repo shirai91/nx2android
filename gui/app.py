@@ -72,7 +72,7 @@ def sd_warning():   # right of the Port tab's "Game data on the SD card" box
 class PortTab(QWidget):
     def __init__(self, win):
         super().__init__()
-        self.win, self.info, self.result, self.items, self.t0 = win, None, None, {}, 0
+        self.win, self.info, self.result, self.items, self.t0, self.asked = win, None, None, {}, 0, 0
         self.porter = Porter(self); self.porter.event.connect(self.on_event); self.porter.finished.connect(self.on_finished)
         v = QVBoxLayout(self)
 
@@ -210,11 +210,14 @@ class PortTab(QWidget):
     def inspect(self):
         d = self.folder.text().strip()
         self.info = None; self.port_btn.setEnabled(False)
+        self.asked += 1; n = self.asked   # only the last folder's answer counts: a big dump's comes after that of a folder chosen later
         if not d: return
         if not Path(d).is_dir() and not Path(d).is_file(): self.card.setText(f'<span style="color:#c62828">Not a folder or dump file: {d}</span>'); return
         self.card.setText('Reading the game folder…')
-        def failed(message, code): self.on_inspect({'error': 'Could not inspect the game folder:\n' + message}, code)
-        call_json(self, ['inspect', d, '--json'], self.on_inspect, failed=failed)
+        def got(info, code):
+            if n == self.asked: self.on_inspect(info, code)
+        def failed(message, code): got({'error': 'Could not inspect the game folder:\n' + message}, code)
+        call_json(self, ['inspect', d, '--json'], got, failed=failed)
 
     def on_inspect(self, info, code):
         err = info
@@ -287,15 +290,15 @@ class PortTab(QWidget):
         args = ['install', self.result['data'], '--apk', self.result['apk'], '--progress', 'json']
         if self.device.currentData(): args += ['--device', self.device.currentData()]
         if self.replace_signer.isChecked(): args.append('--replace-signer')
-        self.run(args + self.romfs_args())
+        self.run(args + self.romfs_args(), keep=True)
 
     def romfs_args(self):   # porter install --romfs-at / --romfs-push (porter/install.py)
         if self.romfs_sd.isChecked(): return ['--romfs-at', 'sd']
         return (['--romfs-at', self.romfs_at.text().strip()] if self.romfs_at.text().strip() else []) + (['--romfs-push'] if self.romfs_push.isChecked() else [])   # empty: as the device has it (an SD install's card folder too); "app" brings the RomFS back from the card
 
-    def run(self, args):
+    def run(self, args, keep=False):   # keep: an install of the last port, which stays the one the two buttons are for (porter install sends no result)
         self.stages.clear(); self.items = {}; self.log.clear(); self.prog.setValue(0); self.step.setText('starting…')
-        self.result = None; self.t0 = time.time(); self.cancelled = False
+        self.result = self.result if keep else None; self.t0 = time.time(); self.cancelled = False
         for b in (self.port_btn, self.open_btn, self.inst_btn): b.setEnabled(False)
         self.cancel_btn.setEnabled(True)
         self.append('$ porter ' + ' '.join(f'"{a}"' if ' ' in a else a for a in args))
@@ -347,10 +350,10 @@ class PortTab(QWidget):
     def on_finished(self, code):
         self.cancel_btn.setEnabled(False)
         self.update_port_button()
+        if self.result: self.open_btn.setEnabled(True); self.inst_btn.setEnabled(True)   # after a failed install too: to try it again
         took = hms(time.time() - self.t0)
         if code == 0:
             self.step.setText(f'done in {took}'); self.prog.setRange(0, 1000); self.prog.setValue(1000)
-            if self.result: self.open_btn.setEnabled(True); self.inst_btn.setEnabled(True)
         else:
             self.step.setText('cancelled' if self.cancelled or code == 130 else f'failed after {took} (the log says why)')
             self.prog.setRange(0, 1000); self.prog.setValue(0)
@@ -580,6 +583,10 @@ class Window(QMainWindow):
     def set_ready(self, ok):   # the first check: a missing requirement opens the Setup tab
         if self.first and not ok: self.tabs.setCurrentWidget(self.setup)
         self.first = False
+
+    def closeEvent(self, ev):   # a running port, install or download ends with the window: Qt would end porter alone, not the dotnet, clang and adb it started
+        for p in (self.port.porter, self.setup.fetch): p.stop()
+        super().closeEvent(ev)
 
 
 def main(argv):
