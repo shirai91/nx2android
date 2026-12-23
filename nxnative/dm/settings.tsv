@@ -72,6 +72,7 @@ DM_HLECOUNT	str		debug	start	hle_count.c	count every HLE call and write a TSV (c
 DM_IMMERSIVE	bool	1	debug	start	front_android.c	0 = the system bars stay as before (AWINDOW_FLAG_FULLSCREEN hides the status bar only); default hides both, immersive-sticky (an edge swipe shows them until they slide away)
 DM_IMPORTS	str		debug	?	main.c	
 DM_INPUT_LAT	bool	0	debug	live	front_android.c	logs per 240 controller events (keys and motion apart) the time from each event's kernel time stamp to the input thread (`[perf] input delivery`): batched motion events show up to a vsync
+DM_JIT_LOG	bool	0	debug	start	hle_jit.c	1 = every `nn::jit::GenerateCode` call is logged, not only the first 16 of a command and then each doubling
 DM_KBD	str		debug	?	hle_swkbd.c	
 DM_KBD_PLAYER	str		debug,ios	?	front_mac.m	
 DM_KEYS	str		debug	?	hle_hid.c	
