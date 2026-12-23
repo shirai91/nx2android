@@ -264,7 +264,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 // With a theme in the APK (overlay_theme.c), the gamepad is its sprites instead: an atlas per layout in a texture of its own (g_tt), uploaded once, every
 // control drawn from it on each present; the procedural layer is then only the menu's panel, the dimming and the counter.
 enum { SP_DISC = OV_N, SP_BLACK, SP_WHITE, SP_ACCENT, SP_GREEN, SP_AMBER, SP_RED, SP_GREY, SP_N };   // (black, white, accent: solid blocks, the dimming and the layout editor's frames; green, amber, red, grey: the frame-time graph's bars and target line)
-#define OV_FPS_CHARS "0123456789 FPS-CBATOURNIQM.DELGV"   // (the temperature rows: "SOC 52C", "BAT 38C"; the driver row: "TURNIP 27.0.0", "QCOM 512.676.53", "NVIDIA ...", "ID 1AB2 ...")
+#define OV_FPS_CHARS "0123456789 FPS-CBATOURNIQM.DELGVWH:mJ/s"   // (the frame time row: "FT 16.7/18.4ms"; the temperature rows: "SOC 52C", "BAT 38C"; the power, time and energy rows: "PWR 7.4W", "TIME 2:35", "PWR CHG", "FRAME 140mJ"; the driver row: "TURNIP 27.0.0", "QCOM 512.676.53", "NVIDIA ...", "ID 1AB2 ...")
 static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkSampler samp; VkDescriptorSetLayout dsl; VkPipelineLayout layout; VkDescriptorPool pool; VkDescriptorSet set;
                 VkPipeline pipe; VkFormat pfmt; uint32_t w, h, sh, pw, ph, gh, gs, gl, cpr, pad; int fk; VkBuffer up; VkDeviceMemory upm; uint8_t *px, *map; uint64_t panel; int uploaded, lay, cver; float sp[SP_N][4];
                 VkRenderPass rp; VkFramebuffer fb[8]; VkImageView fbview[8]; VkExtent2D fbext[8]; } g_ov;
@@ -307,6 +307,7 @@ static void fg_note(void) {
     atomic_store_explicit(&g_fg_head, h + 1, memory_order_release);
 }
 static _Atomic uint64_t g_fps_frames;   // the game's frames shown (mtl_present), which the counter counts
+uint64_t dm_frames_shown(void) { return atomic_load(&g_fps_frames); }   // (front_android.c: the power log's energy per frame)
 static int ov_round(const ov_ctl *c) { return c->w == c->h; }
 static uint32_t ov_layout_sprites(uint32_t w, uint32_t h) {   // places the sprites, returns the strip's height
     // in rows under the gamepad: a sprite that does not fit in w starts a new row (large controls, or the layout editor's, on a narrow raster would otherwise put the
@@ -462,6 +463,10 @@ static const char *ovm_label(int it) {
     case OVM_ROW_BAT: return TR("BAT row", "电量行");
     case OVM_ROW_DRV: return TR("Driver row", "驱动行");
     case OVM_ROW_GRAPH: return TR("Graph row", "帧时图");
+    case OVM_ROW_PWR: return TR("Power row", "功耗行");
+    case OVM_ROW_TIME: return TR("Time left row", "续航行");
+    case OVM_ROW_EPF: return TR("Energy per frame row", "每帧能耗行");
+    case OVM_ROW_FT: return TR("Frame time row", "帧时间行");
     case OVM_POS: return TR("Position", "位置");
     case OVM_COLOUR: return TR("Colour", "颜色");
     case OVM_OUTLINE: return TR("Outline", "描边");
@@ -622,7 +627,7 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_rrect(target, x0 + cur * segw, cy - hh / 2, x0 + (cur + 1) * segw, cy + hh / 2, hh / 2, C_ACCENT);
             for (int k = 0; k < n; k++) cv_text(target, x0 + k * segw + (segw - cv_text_w(ovm_seg(it, k), is)) / 2, cy, ovm_seg(it, k), is, k == cur ? C_WHITE : C_DIM);
         } else {   // a switch
-            int on = it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_GRAPH ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
+            int on = it == OVM_TOUCH ? dm_touch_passthrough() : it == OVM_LAN_ON ? dm_menu_lan_available() >> 1 & 1 : it == OVM_LAN_PS ? dm_menu_lan_available() >> 12 & 1 : it >= OVM_ROW_FPS && it <= OVM_ROW_FT ? fpso_rows(fo) >> (it - OVM_ROW_FPS) & 1 : st >> ovm_bit(it) & 1; float sx0 = x1 - sw;
             cv_rrect(target, sx0, cy - sh / 2, x1, cy + sh / 2, sh / 2, on ? C_ACCENT : C_OFF);
             cv_disc(target, on ? x1 - sh / 2 : sx0 + sh / 2, cy, sh / 2 - fmaxf(2, sh * 0.1f), on ? C_WHITE : C_KNOB_OFF);
             const char *word = on ? TR("ON", "开") : TR("OFF", "关"); cv_text(target, sx0 - gap - cv_text_w(word, is), cy, word, is, on ? C_WHITE : C_DIM);
@@ -823,6 +828,7 @@ static void ov_fps_glyphs(int o) {   // the characters into the rows under the p
     }
 }
 __attribute__((weak)) void dm_android_temps(int *soc, int *bat) { (void)soc; (void)bat; }   // (front_android.c; absent in other builds)
+__attribute__((weak)) void dm_android_power(int *mw, int *min) { *mw = *min = -1; }   // (front_android.c: the draw in mW and the minutes left; -1 not known, -2 charging)
 static float ov_fps_len(const char *s, float k) { float w = 0; for (; *s; s++) w += ov_fps_adv(*s) * k; return w; }
 static void ov_fps_text(VkCommandBuffer cb, int set, const char *s, float x, float y, float k) {   // a row's characters from the atlas' set (0 colour, 1 red, 2 black); (x, y): its top left
     int n = (int)strlen(OV_FPS_CHARS); float gy = (float)(g_ov.h + g_ov.sh + g_ov.ph), pd = (float)g_ov.pad * k;
@@ -845,6 +851,12 @@ static int fg_intervals(float *ms) {   // the graph's samples, newest first: the
     }
     return c;
 }
+static int fg_frame_ms(int *mean, int *worst) {   // the last second's samples in tenths of a ms, from the graph's ring (which may hold less at a high rate); 0: too few
+    float ms[FG_N], sum = 0, hi = 0; int c = fg_intervals(ms), n = 0;
+    while (n < c && sum < 1000) { sum += ms[n]; hi = fmaxf(hi, ms[n]); n++; }
+    if (n < 2) return 0;
+    *mean = (int)(sum / (float)n * 10 + 0.5f); *worst = (int)(hi * 10 + 0.5f); return 1;
+}
 static void ov_fps_blk(VkCommandBuffer cb, int sp, float x0, float y0, float x1, float y1, float alpha) { float bx = g_ov.sp[sp][0], by = g_ov.sp[sp][1]; ov_rect(cb, x0, y0, x1, y1, bx - 2, by - 2, bx + 2, by + 2, alpha); }
 static void ov_fps_graph(VkCommandBuffer cb, float x0, float x1, float y0, float y1) {   // the bars (newest on the right, from the bottom up) over the target line; the area is y0..y1
     float ms[FG_N], tg = (float)dm_perf_period_ms(); int c = fg_intervals(ms);
@@ -859,17 +871,22 @@ static void ov_fps_graph(VkCommandBuffer cb, float x0, float x1, float y0, float
     ov_fps_blk(cb, SP_GREY, x0, ly - t / 2, x1, ly + t / 2, 0.85f);
 }
 static void ov_fps(VkCommandBuffer cb, int64_t now) {   // one value a row: FPS, then the chip's and the battery's temperature where the device gives them, the driver
-    static uint64_t n0; static int64_t t0; static int fps = -1;
+    static uint64_t n0; static int64_t t0; static int fps = -1, ft = -1, ftw;
     uint64_t n = atomic_load(&g_fps_frames);
-    if (!t0 || now - t0 > 2000000000ll) { t0 = now; n0 = n; fps = -1; }   // the first frame, or after a pause in the presents (the menu, the background): measure anew
-    else if (now - t0 >= 500000000ll) { fps = (int)((double)(n - n0) * 1e9 / (double)(now - t0) + 0.5); t0 = now; n0 = n; }
+    if (!t0 || now - t0 > 2000000000ll) { t0 = now; n0 = n; fps = ft = -1; }   // the first frame, or after a pause in the presents (the menu, the background): measure anew
+    else if (now - t0 >= 500000000ll) { fps = (int)((double)(n - n0) * 1e9 / (double)(now - t0) + 0.5); t0 = now; n0 = n; if (!fg_frame_ms(&ft, &ftw)) ft = -1; }
     int o = dm_fps_opts(), want = fpso_rows(o);
-    char rows[4][32]; int nr = 0, hot[4] = {0};
+    char rows[9][32]; int nr = 0, hot[9] = {0};
     if (want & FPSO_FPS) { if (fps < 0) snprintf(rows[nr++], 32, "FPS --"); else snprintf(rows[nr++], 32, "FPS %d", fps > 999 ? 999 : fps); }
+    if (want & FPSO_FT) { if (ft < 0) snprintf(rows[nr++], 32, "FT --"); else snprintf(rows[nr++], 32, "FT %d.%d/%d.%dms", ft / 10, ft % 10, ftw / 10, ftw % 10); }   // mean / longest of the last second
     int soc = -1000, bat = -1000; if (want & (FPSO_SOC | FPSO_BAT)) dm_android_temps(&soc, &bat);   // front_android.c: the chip's hottest CPU / GPU zone and the battery, whole degrees C (-1000: not known)
     // red from where it is dangerously hot: the chip at 80 C (phones throttle hard in the high 80s), the battery at 45 C (Android's warnings and charging limits)
     if ((want & FPSO_SOC) && soc > -100 && soc < 1000) { hot[nr] = soc >= 80; snprintf(rows[nr++], 32, "SOC %dC", soc); }
     if ((want & FPSO_BAT) && bat > -100 && bat < 1000) { hot[nr] = bat >= 45; snprintf(rows[nr++], 32, "BAT %dC", bat); }
+    int mw = -1, mn = -1; if (want & (FPSO_PWR | FPSO_TIME | FPSO_EPF)) dm_android_power(&mw, &mn);   // shown once known (the first 2 s sample), "CHG" while plugged in
+    if ((want & FPSO_PWR) && mw != -1) { if (mw == -2) snprintf(rows[nr++], 32, "PWR CHG"); else snprintf(rows[nr++], 32, "PWR %d.%dW", mw / 1000 > 99 ? 99 : mw / 1000, mw % 1000 / 100); }
+    if ((want & FPSO_TIME) && mn != -1) { if (mn == -2) snprintf(rows[nr++], 32, "TIME CHG"); else { hot[nr] = mn < 20; snprintf(rows[nr++], 32, "TIME %d:%02d", mn / 60 > 99 ? 99 : mn / 60, mn % 60); } }   // (red under 20 minutes)
+    if ((want & FPSO_EPF) && mw != -1) { if (mw == -2 || fps <= 0) snprintf(rows[nr++], 32, mw == -2 ? "FRAME CHG" : "FRAME --"); else snprintf(rows[nr++], 32, "FRAME %dmJ", mw / fps > 9999 ? 9999 : mw / fps); }   // (the smoothed draw over the counter's FPS)
     if (want & FPSO_DRV) snprintf(rows[nr++], 32, "%s", g_vk_driver);
     int gr = (want & FPSO_GRAPH) != 0;   // the frame-time graph under the rows: as wide as the block, at least 24 digits, 2.5 text lines high
     if (!nr && !gr) return;
@@ -1448,7 +1465,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     if (im->layout == VK_IMAGE_LAYOUT_UNDEFINED) { barrier(cb, im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL); im->layout = VK_IMAGE_LAYOUT_GENERAL; }   // an imported frame buffer, first shown (gl_android.c)
     int external = dm_external_active();
     int ovm = external ? 0 : dm_overlay_visible(), menu = external ? -1 : dm_menu_state(), fps = dm_overlay_fps();
-    atomic_store_explicit(&g_fg_on, fps && (fpso_rows(dm_fps_opts()) & FPSO_GRAPH), memory_order_relaxed);
+    atomic_store_explicit(&g_fg_on, fps && (fpso_rows(dm_fps_opts()) & (FPSO_GRAPH | FPSO_FT)), memory_order_relaxed);
     // the panel's raster is uploaded before the target's rendering scope starts, so the overlay can draw inside it
     int ovon = (ovm || menu >= 0 || fps) && overlay_ready(cb, k, menu) && (V.has_dynrender || ov_fb(idx));
     // a picture that grows by at least a sixteenth goes through SGSR 1.0; one that shrinks or fits stays with the blit (the same cost, no filter)
