@@ -11,6 +11,7 @@ run: $(B)/t_touch $(B)/t_gesture $(B)/t_oe $(B)/t_fs $(B)/t_fs_commit_list $(B)/
 	$(B)/t_gesture
 	$(B)/t_oe 2>/dev/null
 	$(B)/t_fs 2>/dev/null
+	DM_FS_RO_DIRFD=1 $(B)/t_fs 2>/dev/null
 	TMPDIR="$(abspath $(B))" $(B)/t_fs_commit_list
 	$(B)/t_thread_leak
 	TMPDIR="$(abspath $(B))" $(B)/t_fs_case 2>/dev/null
