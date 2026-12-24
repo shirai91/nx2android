@@ -50,6 +50,9 @@ class TextureTransfers(unittest.TestCase):
     def test_transfer_images_are_kept(self):
         self.check_case('keep')
 
+    def test_copy_into_cpu_read_textures_reaches_the_storage(self):
+        self.check_case('linback')
+
     def test_raw_copy_between_srgb_backings(self):
         self.check_case('copy')
 

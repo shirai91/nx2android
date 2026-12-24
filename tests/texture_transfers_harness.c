@@ -35,7 +35,7 @@ static VkFormat blit_src_fmt, blit_dst_fmt;
 static VkFilter last_blit_filter;
 static vkimg_t *by_handle(VkImage h) { uintptr_t n=(uintptr_t)h; assert(n>0 && n<=(uintptr_t)nimages); return &images[n-1]; }
 static const vkfmt_t *vk_fmt(int n) {
-    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT,.depth=1},{.vk=VK_FORMAT_D16_UNORM,.depth=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.depth=1,.stencil=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.stencil=1}};
+    static const vkfmt_t f[]={{.vk=VK_FORMAT_R8G8B8A8_UNORM},{.vk=VK_FORMAT_R8G8B8A8_SRGB,.bpb=4,.bw=1,.bh=1}, {.vk=VK_FORMAT_B8G8R8A8_UNORM},{.vk=VK_FORMAT_B8G8R8A8_SRGB},{.vk=VK_FORMAT_D32_SFLOAT,.depth=1},{.vk=VK_FORMAT_D16_UNORM,.depth=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.depth=1,.stencil=1},{.vk=VK_FORMAT_D24_UNORM_S8_UINT,.stencil=1}};
     switch(n) {
     case NVN_FORMAT_RGBA8: case NVN_FORMAT_RGBX8:return &f[0];
     case NVN_FORMAT_RGBA8_SRGB:case NVN_FORMAT_RGBX8_SRGB:return &f[1];
@@ -94,10 +94,12 @@ static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,c
 static void vkCmdClearDepthStencilImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearDepthStencilValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)v;(void)n;(void)r;abort();}
 // t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so vk_buf_at and the rest are never reached (transfer_image logs the images it makes)
 #define VKLOG(...) ((void)0)
-static int vk_buf_at(uint64_t a,uint64_t n,VkBuffer *b,VkDeviceSize *o) {(void)a;(void)n;(void)b;(void)o;abort();}
-static void vk_readback_unknown(void) {abort();}
-void vk_gpu_wrote(uint64_t a,uint64_t n) {(void)a;(void)n;abort();}
-static void vkCmdCopyImageToBuffer(VkCommandBuffer cb,VkImage im,VkImageLayout l,VkBuffer b,uint32_t n,const VkBufferImageCopy *r) {(void)cb;(void)im;(void)l;(void)b;(void)n;(void)r;abort();}
+// except in the "linback" case, which turns it on and counts what reaches the storage
+static int linback_on,lin_backs; static uint64_t lin_at,lin_len; static VkBufferImageCopy last_lin;
+static int vk_buf_at(uint64_t a,uint64_t n,VkBuffer *b,VkDeviceSize *o) {(void)a;(void)n;if(!linback_on)abort();*b=(VkBuffer)(uintptr_t)9;*o=64;return 1;}
+static void vk_readback_unknown(void) {if(!linback_on)abort();}
+void vk_gpu_wrote(uint64_t a,uint64_t n) {if(!linback_on)abort();lin_at=a;lin_len=n;}
+static void vkCmdCopyImageToBuffer(VkCommandBuffer cb,VkImage im,VkImageLayout l,VkBuffer b,uint32_t n,const VkBufferImageCopy *r) {(void)cb;(void)im;(void)l;(void)b;if(!linback_on)abort();assert(n==1);lin_backs++;last_lin=*r;}
 // DM_VK_DEFER_CLEAR's deferred-clear forwarding is off by default (g_defer_clear == 0), so these are never reached
 static int g_defer_clear, P_cleared;
 static struct { int pass_open; uint32_t pass_w, pass_h; } S;
@@ -123,6 +125,19 @@ int main(int argc,char **argv) {
         VkImage c=transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8),d=transfer_image(vk_cmd(),VK_FORMAT_B8G8R8A8_SRGB,8,8);
         assert(c!=a && d!=a && d!=c && create_calls==3 && !retired);   // another size or format: an image of its own
         assert(transfer_image(vk_cmd(),VK_FORMAT_R8G8B8A8_SRGB,16,8)==c && create_calls==3);
+    }
+    if(!strcmp(argv[1],"linback")) {   // DM_VK_LIN_COPY_BACK: the CPU reads the storage of a LINEAR texture or of a 1x1 one of any layout
+        setenv("DM_VK_LIN_COPY_BACK","1",1);linback_on=1; static uint8_t mem[64*64*4]; static pool_t pool;
+        for(int k=0;k<4;k++) {   // 1x1 tiled; 1x1 tiled in a pool the CPU cannot read; 32x32 tiled; 32x32 LINEAR
+            p_copy_t2t c=setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_SRGB); int one=k<2;
+            for(int i=0;i<2;i++){images[i].levels=images[i].layers=1;if(one)images[i].w=images[i].h=1;}
+            c.has_sv=c.has_dv=0;c.sr=c.dr=one?(NVNcopyRegion){0,0,0,1,1,1}:(NVNcopyRegion){4,2,0,8,3,1};
+            pool.flags=k==1?NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS:NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED;dst.pool=&pool;dst.mem=mem;
+            dst.d.flags=k==3?NVN_TEXTURE_FLAGS_LINEAR:0;dst.d.stride=k==3?256:0;lin_backs=0;
+            copy_t2t(&c);assert(copies==1 && lin_backs==(k==0||k==3));
+            if(k==0)assert(lin_at==(uint64_t)(uintptr_t)mem && lin_len==4 && last_lin.imageExtent.width==1 && last_lin.imageExtent.height==1);
+            if(k==3)assert(lin_at==(uint64_t)(uintptr_t)mem+2*256+4*4 && lin_len==2*256+8*4 && last_lin.bufferRowLength==64);
+        }
     }
     if(!strcmp(argv[1],"memory")) for(int own=0;own<2;own++) {
         setup(NVN_FORMAT_RGBA8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_R8G8B8A8_UNORM);dedicated=own;
