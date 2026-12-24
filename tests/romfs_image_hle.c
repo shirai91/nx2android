@@ -3,7 +3,17 @@
 #include "hle_fs.c"
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }
 double dm_log_elapsed(void) { return 0; }
-void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; }
+// Deterministically interleave close/reopen between ReadFile's bounds check and its pread.
+static _Thread_local uint64_t replace_during_read;
+static uint64_t replacement;
+void dm_guest_write_prepare(void *p, size_t n) {
+    (void)p; (void)n;
+    if (replace_during_read) {
+        h_fs_CloseFile(replace_during_read);
+        replace_during_read = 0;
+        assert(!h_fs_OpenFile(&replacement, "plain:/D/b", MODE_READ));
+    }
+}
 
 static void *reader(void *arg) {
     uint64_t h = *(uint64_t *)arg;
@@ -15,10 +25,60 @@ static void *reader(void *arg) {
     return NULL;
 }
 
+static void *loader(void *arg) {
+    const char *path = arg;
+    const char *want = !strcmp(path, "plain:/D/a") ? "base" : "other";
+    for (int i = 0; i < 1000; i++) {
+        int32_t type; uint64_t file; int64_t size; char b[8];
+        assert(!h_fs_GetEntryType(&type, path) && type == ENT_FILE);
+        assert(!h_fs_OpenFile(&file, path, MODE_READ));
+        assert(!h_fs_GetFileSize(&size, file) && size == (int64_t)strlen(want));
+        assert(!h_fs_ReadFileExact(file, 0, b, size) && !memcmp(b, want, size));
+        h_fs_CloseFile(file);
+    }
+    return NULL;
+}
+
+static void image_only(void) {
+    int32_t type; int64_t size; uint64_t a, b, dir; size_t got; char buf[8];
+    // Holding the host path mutex must not block immutable lookups, even for a miss.
+    pthread_mutex_lock(&g_path_lock);
+    assert(!h_fs_GetEntryType(&type, "plain:/D/../D") && type == ENT_DIR);
+    assert(h_fs_GetEntryType(&type, "plain:/../D") == RES_PATH_NOT_FOUND);
+    assert(h_fs_OpenFile(&a, "plain:/absent", MODE_READ) == RES_PATH_NOT_FOUND);
+    assert(h_fs_OpenFile(&a, "plain:/D/a", MODE_APPEND) == RES_FAIL);
+    assert(!h_fs_OpenDirectory(&dir, "plain:/D", DIRMODE_FILE));
+    assert(!h_fs_OpenFile(&a, "plain:/D//a", MODE_READ));
+    pthread_mutex_unlock(&g_path_lock);
+    assert(!h_fs_DirCount(&size, dir) && size == 2);
+    h_fs_CloseDirectory(dir);
+    assert(a > UINT16_MAX && !h_fs_FlushFile(a));
+    replace_during_read = a;
+    assert(!h_fs_ReadFileExact(a, 0, buf, 4) && !memcmp(buf, "base", 4));
+    b = replacement;
+    assert((uint16_t)a == (uint16_t)b && a != b);
+    assert(h_fs_GetFileSize(&size, a) == RES_FAIL && !h_fs_GetFileOpenMode(a));
+    assert(h_fs_ReadFile(&got, a, 0, buf, 4) == RES_FAIL && !got);
+    assert(h_fs_FlushFile(a) == RES_FAIL);
+    h_fs_CloseFile(a);   // stale close cannot invalidate the next occupant
+    assert(!h_fs_ReadFileExact(b, 0, buf, 5) && !memcmp(buf, "other", 5));
+    h_fs_CloseFile(b);
+
+    pthread_t threads[8];
+    for (int i = 0; i < 8; ++i)
+        assert(!pthread_create(&threads[i], NULL, loader, i & 1 ? "plain:/D/a" : "plain:/D/b"));
+    assert(!h_fs_MountRom1("another"));   // publish another alias during lookups
+    for (int i = 0; i < 8; ++i) assert(!pthread_join(threads[i], NULL));
+    assert(fcntl(g_image.fd, F_GETFD) >= 0);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     setenv("DM_ROMFS", argv[1], 1);
     setenv("DM_ROMFS_IMAGE", argv[2], 1);
+    unsetenv("DM_ROMFS_OVERLAY");
+    assert(!h_fs_MountRom1("plain"));
+    image_only();
     setenv("DM_ROMFS_OVERLAY", argv[3], 1);
     assert(!h_fs_MountRom1("rom"));
     assert(!h_fs_MountRom1("alias"));
@@ -41,6 +101,7 @@ int main(int argc, char **argv) {
     assert(h_fs_WriteFile(h, 0, "x", 1, NULL) != RES_OK && h_fs_SetFileSize(h, 0) != RES_OK);
     pthread_t t; assert(!pthread_create(&t, NULL, reader, &h)); reader(&h); pthread_join(t, NULL);
     assert(!h_fs_OpenFile(&second, "rom:/D/b", MODE_READ));
+    assert(second <= UINT16_MAX && h > UINT16_MAX);   // loose mod and virtual base file
     assert(!h_fs_ReadFileExact(second, 0, b, 3) && !memcmp(b, "mod", 3));
     h_fs_CloseFile(second); h_fs_CloseFile(h);
     assert(!h_fs_OpenFile(&h, "rom:/empty", MODE_READ));

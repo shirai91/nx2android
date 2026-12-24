@@ -90,9 +90,15 @@ class Image(unittest.TestCase):
                         HOST / 'tests/t_fs_stub.c', HOST / 'hle_bigstack.c'], check=True)
         p = self.image()
         for mode in ('0', '1'):
-            r = subprocess.run([exe, p.parent, p.name, self.mod], capture_output=True,
-                               env=dict(os.environ, DM_FS_RO_DIRFD=mode, DM_FS_RO_DIRCOUNT_ONCE=mode))
+            env = dict(os.environ, DM_FS_RO_DIRFD=mode, DM_FS_RO_DIRCOUNT_ONCE=mode)
+            trace = self.work / 'reads.tsv'
+            if mode == '1':
+                env.update(DM_FSLOG=str(trace), DM_FSLOG_HASH='1')
+            r = subprocess.run([exe, p.parent, p.name, self.mod], capture_output=True, timeout=30, env=env)
             self.assertEqual(r.returncode, 0, r.stderr.decode())
+            if mode == '1':
+                paths = {line.split('\t')[1] for line in trace.read_text().splitlines()}
+                self.assertEqual(paths, {'plain:/D//a', 'plain:/D/a', 'plain:/D/b', 'alias:/D//./a', 'rom:/D/b'})
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'POSIX pread')
     def test_reader_validates_index_and_64_bit_offsets(self):

@@ -485,8 +485,15 @@ two-thirds occupancy. The low bits select the starting slot for linear probing. 
 the reader compares the full path backwards via the parent IDs. After 128 probes it can still binary-search
 the sorted directory ranges. Directory iteration walks the same contiguous child ranges as before.
 The host checks the checksum, tree structure, parent links and payload ranges at MountRom. The index stays in
-RAM (256 MiB limit). Handles use bounded pread on duplicate descriptors. Loose mods take precedence.
-DLC and saves keep their existing paths. Rebuild pre-release images made before the hash table was added.
+RAM (256 MiB limit). Once the host publishes a mount, file opens, directory opens and entry type
+queries on an image without overlays read the immutable index without taking the host path mutex.
+Loose mods take precedence through the locked resolver. Directory iteration still protects its cursor.
+
+Each open of an image file returns a virtual handle containing a slot and generation. An atomic slot
+records the generation, open mode and node ID. Reads snapshot the node and use bounded `pread` on
+the mount's shared descriptor. Close invalidates the slot without closing the image or disrupting a
+read already in progress. Loose files, DLC and saves keep their host descriptors. Existing indexed
+images need no repacking. Rebuild pre-release images made before the hash table was added.
 
 **Path lookup measurements.** The Y700 tablet ran `devtools/bench_romfs_lookup.c` against 304,254 files
 and 2,667 directories. Both readers resolved every path to its expected entry. Times in ms are medians of

@@ -2,7 +2,7 @@
 //   rom   → $DM_ROMFS (default $DM_ROOT/romfs, read-only; the game parses the storage blocks in it itself)
 //   save  → $DM_SAVE (must be set, pointing to this run's copy of the standard save save_ref; if unset, report a failure and abort)
 //   temp  → $DM_TEMP (default $DM_ROOT/run/platform/temp)
-// Paths look like "rom:/data/x". FileHandle / DirectoryHandle are 8 bytes passed by value, here they store the host fd / DIR*.
+// Paths look like "rom:/data/x". FileHandle / DirectoryHandle are 8 bytes passed by value (fd or NXRF handle / DIR*).
 // Struct layout follows the public Horizon ABI: DirectoryEntry = {char name[0x301], pad[3], s8 type, pad[3], s64 size} (0x310 bytes).
 #include "hle.h"
 #include <mach/mach.h>
@@ -39,10 +39,10 @@ _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
 // Killed at any moment, commit is either the old version or the new version, never half-written / a mix of old and new; the next mount discards leftover .work / .new.
 typedef struct { char name[32]; char dir[1024]; char overlay[4096]; char commit[1024]; int ro, image; } mount_t;
 // Mounts are permanent. Only MountRom can bind the process-wide image, never saves or DLC.
-// The last lookup is protected by PATH_LOCK just like g_hit. Each open gets a real read-only
-// duplicate fd so concurrent reads use pread and keep the normal file handle lifetime.
+// Only the locked overlay / host path resolver uses the shared last lookup.
 static nxrf_image g_image;
-static const nxrf_entry *g_image_hit, *g_image_base, *g_slice[65536];
+static const nxrf_entry *g_image_hit, *g_image_base;
+static _Atomic int g_image_mount_end;
 static mount_t g_mnt[MAX_MOUNT];   // commit non-empty = transactional save mount
 static int g_nmnt;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -63,6 +63,7 @@ static void save_poison(int e) { int z = 0; atomic_compare_exchange_strong(&g_sa
 __attribute__((weak)) void front_save_failed(int err) { LOG("front_save_failed(errno=%d): no front end attached (default weak implementation)", err); }
 // DM_FSLOG=<file>: each ReadFile logs one TSV line "seconds since boot\tguest path\toffset\tlength\tguest buffer address" (which bytes boot read, for offline reverse lookup against the manifest)
 static FILE *g_fslog; static char *g_fdpath[4096]; static pthread_mutex_t g_fslog_lock = PTHREAD_MUTEX_INITIALIZER;
+static char **g_image_paths;   // only when tracing, indexed independently of host fds
 static void fslog_init(void) { static int done; if (done) return; done = 1; const char *e = getenv("DM_FSLOG"); if (e && !(g_fslog = fopen(e, "w"))) die("cannot open DM_FSLOG %s", e); if (g_fslog) setvbuf(g_fslog, NULL, _IOLBF, 0); }   // line-buffered: runs end at the time-limit alarm or a crash, which never flush stdio
 
 // Packed RomFS files (Android, a profile's android.tsv romfs zstd, porter/romfs_pack.py; DM_ROMFS_ZSTD=1 in env.txt): a file of a read-only mount that starts with 'NXZR' is the original
@@ -177,6 +178,8 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
             LOG("[RED] fs: invalid or unreadable RomFS image %s/%s", dir, image);
             return RES_FAIL;
         }
+        fslog_init();   // under PATH_LOCK, before publishing the first image mount
+        if (g_fslog && !(g_image_paths = calloc(65536, sizeof *g_image_paths))) die("NXRF trace allocation failed");
         LOG("fs: indexed RomFS image %s (%u hash slots)", file, g_image.mask + 1);
     }
     strlcpy(g_mnt[g_nmnt].name, name, sizeof g_mnt[0].name);
@@ -209,6 +212,8 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
             strlcpy(g_mnt[g_nmnt].dir, work, sizeof g_mnt[0].dir); }
     } else strlcpy(g_mnt[g_nmnt].dir, dir, sizeof g_mnt[0].dir);
     g_nmnt++;
+    // Publish only fully initialized records. Later mounts append, never change these names or the index.
+    if (g_mnt[g_nmnt - 1].image) atomic_store_explicit(&g_image_mount_end, g_nmnt, memory_order_release);
     pthread_mutex_unlock(&g_lock);
     if (txn_err) front_save_failed(txn_err);
     if (!ro && !txn) mkdir(dir, 0755);
@@ -447,6 +452,25 @@ static int norm_rest(const char *rest, char *out, size_t n) {
         rest = end;
     }
     return 1;
+}
+// Return 1 for an image-only mount, including misses (errno as in host_path_ex).
+// Overlay precedence and loose directory caches still require PATH_LOCK.
+static int image_lookup(const char *path, const nxrf_entry **out) {
+    int end = atomic_load_explicit(&g_image_mount_end, memory_order_acquire);
+    if (!end) return 0;
+    const char *c = strchr(path, ':');
+    if (!c) return 0;
+    size_t len = c - path;
+    for (int i = 0; i < end; ++i) {
+        const mount_t *m = &g_mnt[i];
+        if (!m->image || m->overlay[0] || strlen(m->name) != len || memcmp(m->name, path, len)) continue;
+        char normed[1024];
+        if (!norm_rest(c + 1, normed, sizeof normed)) { *out = NULL; return 1; }
+        *out = nxrf_find(&g_image, normed);
+        if (!*out) errno = ENOENT;
+        return 1;
+    }
+    return 0;
 }
 // create only allows the last component to not exist yet; intermediate directories still need an exact match.
 static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create) {
@@ -805,28 +829,78 @@ HLE_FORCE("_ZN2nn2fs14CommitSaveDataEPKc", "fsp-srv; same as Commit (SDK 11's ol
 HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; the mount table is permanent, unmounting is a no-op", void, h_fs_Unmount, const char *name) { (void)name; }
 
 // ---------- Files ----------
+// One permanent fd, independent guest handles. On Y700 the duplicate/close pair and path
+// serialization dominated concurrent small opens. A single atomic snapshot pins an immutable
+// node for the whole read, even if another thread closes and reuses its slot during pread.
+// Slot: generation:32 | mode:8 | node:24 (root 0 is never a file, 256 MiB index / 24 < 2^24).
+// Handle: generation:32 | tag:16 | slot:16. Real fds fit in 16 bits.
+#define IMAGE_TAG UINT64_C(0x80000000)
+#define IMAGE_NODE UINT32_C(0xffffff)
+static _Atomic uint64_t g_image_slots[65536];
+static uint64_t image_state(uint64_t h) {
+    uint64_t state = atomic_load_explicit(&g_image_slots[(uint16_t)h], memory_order_acquire);
+    if ((uint32_t)h != (IMAGE_TAG | (uint16_t)h) || (state >> 32) != (h >> 32)) return 0;
+    return state & IMAGE_NODE ? state : 0;
+}
+static Result image_open(uint64_t *out, const char *path, int mode, const nxrf_entry *e) {
+    if (!e) return err_res("path", path);
+    if (mode & (MODE_WRITE | MODE_APPEND)) return RES_FAIL;
+    if (!nxrf_file(e)) return RES_PATH_NOT_FOUND;
+    uint32_t node = (uint32_t)(e - g_image.entries);
+    if (node > IMAGE_NODE) return RES_FAIL;
+    // Start each loader thread on a separate cache line. A handle can still migrate to any thread.
+    static _Atomic unsigned seed;
+    static _Thread_local unsigned hint;
+    if (!hint) hint = 1 + (uint16_t)atomic_fetch_add_explicit(&seed, 16, memory_order_relaxed);
+    for (unsigned i = 0; i < 65536; ++i) {
+        uint16_t slot = (uint16_t)(hint - 1 + i);
+        uint64_t old = atomic_load_explicit(&g_image_slots[slot], memory_order_relaxed);
+        if ((uint32_t)old || (old >> 32) == UINT32_MAX) continue;   // occupied or generation exhausted
+        uint64_t state = old | ((uint32_t)(uint8_t)mode << 24) | node;
+        if (!atomic_compare_exchange_strong_explicit(&g_image_slots[slot], &old, state, memory_order_release, memory_order_relaxed)) continue;
+        hint = slot + 1;
+        *out = old | IMAGE_TAG | slot;
+        if (g_fslog) {
+            pthread_mutex_lock(&g_fslog_lock);
+            g_image_paths[slot] = strdup(path);
+            pthread_mutex_unlock(&g_fslog_lock);
+        }
+        if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → image slot %u", (now_ns() - g_t0_ns) / 1e9, path, mode, slot);
+        return RES_OK;
+    }
+    errno = EMFILE; return err_res("open", path);
+}
+static void image_trace_free(char **path) { if (*path) free(*path); }
+static void image_close(uint64_t h) {
+    uint16_t slot = (uint16_t)h;
+    uint64_t state = image_state(h);
+    if (!state) return;
+    uint64_t next = ((state >> 32) + 1) << 32;
+    if (g_fslog) pthread_mutex_lock(&g_fslog_lock);
+    if (atomic_compare_exchange_strong_explicit(&g_image_slots[slot], &state, next, memory_order_release, memory_order_relaxed) && g_fslog) {
+        free(g_image_paths[slot]); g_image_paths[slot] = NULL;
+    }
+    if (g_fslog) pthread_mutex_unlock(&g_fslog_lock);
+}
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
+    const nxrf_entry *entry;
+    if (image_lookup(path, &entry)) return image_open(out, path, mode, entry);
     HP(path);
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
+    if (g_image_hit) return image_open(out, path, mode, g_image_hit);
     int fd, dfd = ro && !(mode & (MODE_WRITE | MODE_APPEND)) && ro_dirfd_on() ? hit_dirfd() : -1;
-    if (g_image_hit) {
-        if (!nxrf_file(g_image_hit)) return RES_PATH_NOT_FOUND;
-        fd = fcntl(g_image.fd, F_DUPFD_CLOEXEC, 3);
-    } else if (dfd >= 0) fd = openat(dfd, g_hit->phys, O_RDONLY | O_CLOEXEC);   // DM_FS_RO_DIRFD: only the last component is looked up
+    if (dfd >= 0) fd = openat(dfd, g_hit->phys, O_RDONLY | O_CLOEXEC);   // DM_FS_RO_DIRFD: only the last component is looked up
     else fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
     if (fd < 0) return err_res("open", hp);
-    if (!g_image_hit) {
-        struct stat st;
-        if (fstat(fd, &st) || S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
-    }
+    struct stat st;
+    if (fstat(fd, &st) || S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");
-    g_slice[fd] = g_image_hit;
     g_fmode[fd] = (uint8_t)mode; *out = (uint64_t)fd;
     int ro_mnt = 0;
     { const char *c = strchr(path, ':'); size_t ln = c ? (size_t)(c - path) : 0; g_fsave[fd] = 0;
       for (int i = 0; c && i < g_nmnt; i++) if (strlen(g_mnt[i].name) == ln && !strncmp(g_mnt[i].name, path, ln)) { g_fsave[fd] = g_mnt[i].commit[0] != 0; ro_mnt = g_mnt[i].ro; } }
 #if defined(__ANDROID__)
-    if (zon()) { zf_close(fd); if (!g_image_hit && ro_mnt && !(mode & (MODE_WRITE | MODE_APPEND))) ZF(fd) = zf_open(fd); }   // a packed RomFS file (see zf_open)
+    if (zon()) { zf_close(fd); if (ro_mnt && !(mode & (MODE_WRITE | MODE_APPEND))) ZF(fd) = zf_open(fd); }   // a packed RomFS file (see zf_open)
 #else
     (void)ro_mnt;
 #endif
@@ -839,8 +913,19 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     if (!h) { *out = 0; return RES_FAIL; }   // a file handle is an fd; 0 is stdin and never a file the game opened: the null handle the game keeps using after a failed open
     size_t got = 0; int reprep = 0;
     int64_t physical = off;
-    const nxrf_entry *slice = g_slice[h & 0xffff];
-    if (slice) {
+    const nxrf_entry *slice = NULL;
+    char *trace __attribute__((cleanup(image_trace_free))) = NULL;
+    if (h > UINT16_MAX) {
+        // With tracing enabled, snapshot the alias at the same time as the node. Close
+        // may recycle the slot before pread returns, but must not relabel that read.
+        if (g_fslog) pthread_mutex_lock(&g_fslog_lock);
+        uint64_t state = image_state(h);
+        if (g_fslog) {
+            if (state && g_image_paths[(uint16_t)h]) trace = strdup(g_image_paths[(uint16_t)h]);
+            pthread_mutex_unlock(&g_fslog_lock);
+        }
+        if (!state) { *out = 0; return RES_FAIL; }
+        slice = g_image.entries + (state & IMAGE_NODE);
         if (off < 0) { *out = 0; return RES_FAIL; }
         if ((uint64_t)off >= slice->size) { *out = 0; return RES_OK; }
         if (sz > slice->size - off) sz = slice->size - off;
@@ -848,13 +933,13 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     }
     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
 #if defined(__ANDROID__)
-    if (zon() && ZF(h)) {   // a packed RomFS file: decompressed in user space, so a page protected again meanwhile faults into the tracker's handler as any guest write does
+    if (!slice && zon() && ZF(h)) {   // a packed RomFS file: decompressed in user space, so a page protected again meanwhile faults into the tracker's handler as any guest write does
         if (zf_read(ZF(h), (int)h, (uint64_t)off, buf, sz, &got)) { LOG("[RED] fs ReadFile: packed RomFS file fd %d at %#llx+%#zx could not be read or decompressed", (int)h, (long long)off, sz); errno = EIO; return err_res("packed read", "fd"); }
         sz = got;   // the loop below does nothing more
     }
 #endif
     while (got < sz) {
-        ssize_t r = pread((int)h, (uint8_t *)buf + got, sz - got, physical + got);
+        ssize_t r = pread(slice ? g_image.fd : (int)h, (uint8_t *)buf + got, sz - got, physical + got);
         if (r < 0) { if (errno == EINTR) continue;
             // The graphics layer write-protects tracked pages again after each upload (nvn_dirty.c), so a page made writable above can be read-only again by the time pread
             // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2
@@ -875,8 +960,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     if (g_fslog) { pthread_mutex_lock(&g_fslog_lock);
         static int hash_on = -1; if (hash_on < 0) hash_on = getenv("DM_FSLOG_HASH") != NULL;   // DM_FSLOG_HASH=1: append a column with the FNV-1a 64 of the content read (to compare whether the bytes read from two resource packs match)
         uint64_t fh = 0xcbf29ce484222325ull; if (hash_on) for (size_t i = 0; i < got; i++) fh = (fh ^ ((uint8_t *)buf)[i]) * 0x100000001b3ull;
-        if (hash_on) fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\t%016llx\n", (now_ns() - g_t0_ns) / 1e9, (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf, (unsigned long long)fh);
-        else fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\n", (now_ns() - g_t0_ns) / 1e9, (int)h < 4096 && g_fdpath[(int)h] ? g_fdpath[(int)h] : "?", (long long)off, got, buf);
+        const char *name = h < 4096 ? g_fdpath[h] : trace;
+        if (hash_on) fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\t%016llx\n", (now_ns() - g_t0_ns) / 1e9, name ? name : "?", (long long)off, got, buf, (unsigned long long)fh);
+        else fprintf(g_fslog, "%.4f\t%s\t%lld\t%zu\t%p\n", (now_ns() - g_t0_ns) / 1e9, name ? name : "?", (long long)off, got, buf);
         pthread_mutex_unlock(&g_fslog_lock); }
     if (g_flag.fs) {   // Read metering: print a line every 64 MiB accumulated or every 1000 reads
         static uint64_t n, bytes, next_b = 64 << 20; static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
@@ -887,7 +973,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp-srv → pwrite(2)", Result, h_fs_WriteFile, uint64_t h, int64_t off, const void *buf, size_t sz, const void *opt) {
-    if (!h || g_slice[h & 0xffff]) return RES_FAIL;
+    if (!h || h > UINT16_MAX) return RES_FAIL;
     (void)opt; size_t put = 0;
     if (g_fsave[(int)h & 0xffff]) {                                     // Save write injection point (for deterministic regression; only writes on the save mount are counted)
         static int cfg = -1, kill_n, fail_n, fail_e;
@@ -910,26 +996,33 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
 }
 HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) {
     if (!h) return RES_FAIL;
+    if (h > UINT16_MAX) {
+        uint64_t state = image_state(h);
+        if (!state) return RES_FAIL;
+        *out = g_image.entries[state & IMAGE_NODE].size;
+        return RES_OK;
+    }
 #if defined(__ANDROID__)
     if (zon() && ZF(h)) { *out = (int64_t)ZF(h)->raw; return RES_OK; }   // a packed RomFS file: the original's size
 #endif
-    if (g_slice[h & 0xffff]) { *out = g_slice[h & 0xffff]->size; return RES_OK; }
     struct stat st; if (fstat((int)h, &st)) return err_res("fstat", "fd");
     *out = st.st_size; return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)", Result, h_fs_SetFileSize, uint64_t h, int64_t sz) {
-    if (!h || g_slice[h & 0xffff]) return RES_FAIL;
+    if (!h || h > UINT16_MAX) return RES_FAIL;
     if (!ftruncate((int)h, sz)) return RES_OK;
     if (g_fsave[(int)h & 0xffff]) save_poison(errno);
     return err_res("ftruncate", "fd");
 }
-HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are already in the page cache, flushing is a no-op", Result, h_fs_FlushFile, uint64_t h) { (void)h; return RES_OK; }
+HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are already in the page cache, flushing is a no-op", Result, h_fs_FlushFile, uint64_t h) { return h > UINT16_MAX && !image_state(h) ? RES_FAIL : RES_OK; }
 HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) {
     if (!h) return;   // the null handle after a failed open (see ReadFile): do not touch fd 0
-    g_slice[h & 0xffff] = NULL;
+    if (h > UINT16_MAX) { image_close(h); return; }
     g_fmode[(int)h & 0xffff] = 0; g_fsave[(int)h & 0xffff] = 0; if (zon()) zf_close((int)h);
     close((int)h); }
-HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) { return g_fmode[(int)h & 0xffff]; }
+HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) {
+    return h > UINT16_MAX ? (uint8_t)(image_state(h) >> 24) : g_fmode[h];
+}
 
 // ---------- Path operations ----------
 HLE_FORCE("_ZN2nn2fs10CreateFileEPKcl", "fsp-srv → open(O_CREAT|O_EXCL)+ftruncate", Result, h_fs_CreateFile, const char *path, int64_t sz) {
@@ -1010,6 +1103,12 @@ HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_
 // The Great Ace Attorney Chronicles (SDK 10) imports it; a directory carries its guest name the same way as a file
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { return rename_entry(from, to); }
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) {
+    const nxrf_entry *entry;
+    if (image_lookup(path, &entry)) {
+        if (!entry) return err_res("path", path);
+        *out = nxrf_file(entry) ? ENT_FILE : ENT_DIR;
+        return RES_OK;
+    }
     HP(path); struct stat st;
     if (g_image_hit) { *out = nxrf_file(g_image_hit) ? ENT_FILE : ENT_DIR; return RES_OK; }
     if (ro && g_hit && (g_hit->dt == DT_DIR || g_hit->dt == DT_REG) && (g_hit_dir->listed || ro_dirfd_on())) { *out = g_hit->dt == DT_DIR ? ENT_DIR : ENT_FILE; return RES_OK; }   // the RomFS list, or DM_FS_RO_DIRFD: the name index's d_type
@@ -1070,6 +1169,15 @@ static const nxrf_entry *image_next(const dirh_t *h, uint64_t *at) {
     return NULL;
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
+    const nxrf_entry *entry;
+    if (image_lookup(path, &entry)) {
+        if (!entry) return err_res("path", path);
+        if (nxrf_file(entry)) return RES_PATH_NOT_FOUND;
+        dirh_t *h = calloc(1, sizeof *h);
+        if (!h) return RES_FAIL;
+        h->image = entry; h->ro = 1; h->mode = mode; h->count = -1;
+        *out = (uint64_t)h; return RES_OK;
+    }
     HP(path); DIR *d = NULL; const char *c = strchr(path, ':'); const mount_t *m = NULL;
     if (c) for (int i = 0; i < g_nmnt; i++) if (strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, (size_t)(c - path))) { m = &g_mnt[i]; break; }
     const dir_index *x = ro && m && !m->overlay[0] ? dir_index_find(hp, fnv1a(hp)) : NULL;
