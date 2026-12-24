@@ -3040,6 +3040,12 @@ static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r
     if (!bpb) { ONCE_LOG("[RED] WriteTexels: unknown format %#x", t->d.format); return; }
     unsigned level = v && v->set_levels ? (unsigned)v->base_level : 0, layer0 = v && v->set_layers ? (unsigned)v->min_layer : 0;
     int is3d = t->d.target == NVN_TEXTURE_TARGET_3D, nz = r->depth ? r->depth : 1;
+    if (is3d) { static int n3; const char *e = getenv("DM_VK_LOG_3D"); if (e && n3 < atoi(e)) { n3++;   // DM_VK_LOG_3D (debug): WriteTexels on 3D textures
+        size_t wb3 = (size_t)((r->width + bw - 1) / bw) * bpb, hb3 = (size_t)(r->height + bh - 1) / bh, row3 = row ? row : wb3, img3 = img ? img : row3 * hb3, tot = (size_t)(nz - 1) * img3 + (hb3 ? hb3 - 1 : 0) * row3 + wb3, nzb = 0;
+        for (size_t i = 0; i < tot; i++) nzb += src[i] != 0;
+        uint32_t f0 = 0; memcpy(&f0, src, tot < 4 ? tot : 4);
+        LOG("[3d] WriteTexels: serial %llu %ux%ux%u format %#x levels %u tileH %u tileD %u size %#llx: level %u region %d,%d,%d %dx%dx%d row %zu image %zu, %zu source bytes, %zu nonzero, first %08x",
+            (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, t->d.levels, t->L.tileH, t->L.tileD, (unsigned long long)t->L.size, level, r->xoffset, r->yoffset, r->zoffset, r->width, r->height, r->depth, row, img, tot, nzb, f0); } }
     if (!is3d) {
         size_t wb0 = (size_t)((r->width + bw - 1) / bw) * bpb, row0 = row ? row : wb0, img0 = img ? img : row0 * (size_t)((r->height + bh - 1) / bh);
         prepare_region(t, level, layer0 + (unsigned)r->zoffset, nz);

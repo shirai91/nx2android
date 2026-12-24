@@ -20,6 +20,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             GlobalToStorage.RunPass(context.Hfm, context.Blocks, context.ResourceManager, context.GpuAccessor, context.TargetLanguage);
 
+            if (BindlessElimination.LocalHandles)
+            {
+                BindlessElimination.ForwardLocalHandles(context.Blocks, context.ResourceManager, context.Hfm, context.GpuAccessor);   // nxnative: handles spilled to local memory (DM_SHADER_LMEM_HANDLES)
+            }
+
             bool hostSupportsShaderFloat64 = context.GpuAccessor.QueryHostSupportsShaderFloat64();
 
             // Those passes are looking for specific patterns and only needs to run once.

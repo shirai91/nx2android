@@ -88,10 +88,15 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
         free(raw); b = sb; r.bufferOffset = so; r.bufferRowLength = 0; r.bufferImageHeight = 0;
     } else r.bufferOffset = o;
     if (g_watch_off >= 0) { char w[96]; snprintf(w, sizeof w, "buffer copy %s (buffer %#llx, %dx%d)", to_texture ? "destination" : "source", (unsigned long long)c->src, c->r.width, c->r.height); vk_watch(im, w); }
-    if (to_texture) { vkCmdCopyBufferToImage(cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r); im->gpu_w = 1; }
+    if (vk_log3d(im)) { char st[320] = "not read"; if (to_texture && !decode && span && span <= (1u << 22)) { uint8_t *raw = malloc((size_t)span); if (raw) { vk_ubd_read(c->src, span, raw); vk_stats3d(im->fmt, raw, (size_t)span, st, sizeof st); free(raw); } }   // DM_VK_LOG_3D
+        VKLOG("[3d] buffer %s texture: present %llu image %ux%ux%u nvn format %#x pool %#llx+%#llx region %d,%d,%d %ux%ux%u level %u layers %u+%u, row stride %lld image stride %lld, buffer %#llx span %llu: %s", to_texture ? "->" : "<-",
+              (unsigned long long)g_tex_frame, im->w, im->h, im->d, im->nvn_format, (unsigned long long)im->pool, (unsigned long long)im->off, r.imageOffset.x, r.imageOffset.y, r.imageOffset.z, r.imageExtent.width, r.imageExtent.height, r.imageExtent.depth,
+              r.imageSubresource.mipLevel, r.imageSubresource.baseArrayLayer, r.imageSubresource.layerCount, (long long)S.row_stride, (long long)S.image_stride, (unsigned long long)c->src, (unsigned long long)span, st); }
+    if (to_texture) { vkCmdCopyBufferToImage(cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r); im->gpu_w = 1; if (im->novl) vk_bc_alias_wrote(im, 0, 0, 0, 0, 0, 0); }
     else { vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &r);
         void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(c->src, span); vk_readback_unknown(); }
     vk_img_barrier_all(cb);
+    vk_bc_alias_flush(cb);   // DM_VK_BC_ALIAS_SYNC
 }
 // Scaled copies of depth and stencil: Adreno blits no depth-stencil format (Pokémon Legends: Arceus copies its 1920x1080 D24S8 depth to a 480x270 one, which stayed unwritten), so each
 // aspect goes image → buffer, through dm/android/shaders/depthscale.comp (the nearest texel), buffer → image. Two device buffers kept from copy to copy, grown when a region needs more
@@ -407,7 +412,15 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!s || !d) return;
     const vkfmt_t *sf = vk_fmt(c->src->d.format), *df = vk_fmt(c->dst->d.format);
     if (!sf || !df) return;
+    if (g_x_tracepass == -2 || (vk_bc_alias_sync() && (sf->compressed != df->compressed || (!df->compressed && df->is_int && df->bpb >= 8)))) {   // (DM_VK_TRACE_PASS=-2 lists texture copies; DM_VK_BC_ALIAS_SYNC the copies between compressed and uncompressed formats and into 64- and 128-bit integer ones, as a GPU block encoder writes)
+        static int nl; if (g_x_tracepass == -2 || nl++ < 48) VKLOG("--- texture copy %ux%u nvn format %#x pool %#llx%+lld (%d,%d %dx%d level %u layer %u, overlaps %d) → %ux%u nvn format %#x pool %#llx%+lld (%d,%d %dx%d, overlaps %d), flags %#x, after pass %d",
+            s->w, s->h, c->src->d.format, (unsigned long long)s->pool, (long long)s->off, c->sr.xoffset, c->sr.yoffset, c->sr.width, c->sr.height, sub_of(s, &c->sv, c->has_sv, c->sr.zoffset).mipLevel, sub_of(s, &c->sv, c->has_sv, c->sr.zoffset).baseArrayLayer, s->novl,
+            d->w, d->h, c->dst->d.format, (unsigned long long)d->pool, (long long)d->off, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height, d->novl, c->flags, g_sub_pass - 1);
+    }
     vk_watch(s, "copy source"); vk_watch(d, "copy destination");
+    if (vk_log3d(s) || vk_log3d(d)) VKLOG("[3d] texture copy: present %llu %ux%ux%u nvn format %#x pool %#llx+%#llx (%d,%d,%d %dx%dx%d) -> %ux%ux%u nvn format %#x pool %#llx+%#llx (%d,%d,%d %dx%dx%d), flags %#x",   // DM_VK_LOG_3D
+        (unsigned long long)g_tex_frame, s->w, s->h, s->d, c->src->d.format, (unsigned long long)s->pool, (unsigned long long)s->off, c->sr.xoffset, c->sr.yoffset, c->sr.zoffset, c->sr.width, c->sr.height, c->sr.depth,
+        d->w, d->h, d->d, c->dst->d.format, (unsigned long long)d->pool, (unsigned long long)d->off, c->dr.xoffset, c->dr.yoffset, c->dr.zoffset, c->dr.width, c->dr.height, c->dr.depth, c->flags);
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, s); vk_tex_prepare(cb, d); vk_img_barrier_all(cb);
     VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
     // sub_of picks one aspect for VkBufferImageCopy; a texture-to-texture copy copies both depth and stencil on combined
@@ -493,12 +506,16 @@ static void copy_t2t(const p_copy_t2t *c) {
     }
     t2t_lin_back(cb, d, k.dst, df, &k);
     vk_img_barrier_all(cb);
+    if (d->novl && vk_bc_alias_sync()) { vk_bc_alias_wrote(d, ds.mipLevel, ds.baseArrayLayer, k.dr.xoffset, k.dr.yoffset, k.dr.width, k.dr.height); vk_bc_alias_flush(cb); }
 }
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
     vkimg_t *im = vk_tex(c->tex); if (!im) return;
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, im); vk_img_barrier_all(cb); im->gpu_w = 1;
+    if (im->novl) vk_bc_alias_wrote(im, 0, 0, 0, 0, 0, 0);   // DM_VK_BC_ALIAS_SYNC: copied at the next flush point
     VkImageSubresourceLayers l = sub_of(im, &c->view, c->has_view, c->r.zoffset);
+    if (vk_log3d(im)) VKLOG("[3d] clear: present %llu %ux%ux%u nvn format %#x pool %#llx+%#llx level %u region %d,%d,%d %dx%dx%d", (unsigned long long)g_tex_frame, im->w, im->h, im->d, im->nvn_format,   // DM_VK_LOG_3D
+        (unsigned long long)im->pool, (unsigned long long)im->off, l.mipLevel, c->r.xoffset, c->r.yoffset, c->r.zoffset, c->r.width, c->r.height, c->r.depth);
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {

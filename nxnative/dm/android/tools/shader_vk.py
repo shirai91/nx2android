@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path[:0] = [str(TOOLS), str(HERE)]
-import android_profile, dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
+import android_profile, dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_nonuniform, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
 from forkpool import fork_map   # noqa: E402  (the pool without /dev/shm's semaphores, as on Android)
 from shader_split import glslc_stage   # the package reader also recognizes headerless compute code
 
@@ -31,11 +31,11 @@ a = ap.parse_args()
 
 GAME = dmsh_chain.load_game()
 PROFILE = android_profile.AndroidProfile(GAME) if (GAME.dir / 'android.tsv').is_file() else None
-XLATE_ENV = dict(os.environ, DM_SHADER_CBUF_BOUNDS='0')
+XLATE_ENV = dict(os.environ, DM_SHADER_CBUF_BOUNDS='0', DM_SHADER_LMEM_HANDLES='0')
 if PROFILE:
     for row in PROFILE.env:
         key, value = row.split('=', 1)
-        if key == 'DM_SHADER_CBUF_BOUNDS': XLATE_ENV[key] = value
+        if key in ('DM_SHADER_CBUF_BOUNDS', 'DM_SHADER_LMEM_HANDLES'): XLATE_ENV[key] = value
 FACTS = dmsh_facts.load()
 MAP = str(GAME.table('shader_map.tsv'))
 XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
@@ -47,6 +47,14 @@ SB_ALIGN = 256
 # the translator emulates 32-lane warps inside it: lane id & 31, the ballot word of the lane's own 32, shuffles inside its 32, votes by ballot. Its 128 path picks the word by
 # lane id >> 5, so it holds for 64 too. At 32 the warp code read only the first 32 lanes' ballot (Tears of the Kingdom: 32 shaders vote, ballot or shuffle)
 SUBGROUP = int(GAME.get("android_subgroup_size", "128"))
+NONUNIFORM = GAME.get("android_nonuniform_arrays", "off") == "on"   # spv_nonuniform.py
+# Bindless texture arrays whose handles are in the game's own uniform buffer are translated 32 long, and the shader's index is clamped to 31 (Program.cs
+# QueryTextureArrayLengthFromBuffer). android_ubo_tex_array_len "<type>=<length> ..." gives arrays of a texture type (the answer table's type names: 2d, 3d, cube ...) another length;
+# "<shader key>:<type>=<length>" gives it for one shader only, so a few shaders that index a long table do not lengthen the arrays (and the descriptor writes) of every other
+TEX_ARRAY_LEN, TEX_ARRAY_LEN_KEY = {}, {}
+for _k, _, _x in (x.rpartition(':') for x in GAME.get("android_ubo_tex_array_len", "").split()):
+    _t, _, _n = _x.partition('=')
+    if _n: (TEX_ARRAY_LEN_KEY.setdefault(_k.lower(), {}) if _k else TEX_ARRAY_LEN)[_t] = int(_n)
 # Adreno rounds a gather coordinate that sits on a texel edge the other way from Maxwell, so a gather can pick the wrong 2x2 texels. Eden moves gather coordinates
 # 1/512 texel on Qualcomm and Turnip (#4565, TotK's large dark squares); Ryujinx's TexturePass does the same with 8 bits (Program.cs QueryHostGatherBiasPrecision).
 # Tears of the Kingdom on the Adreno 830 drew dark boxes of whole 16x16 tiles in its tiled lighting (607 shaders gather, 38 of them compute): in 2 of 12 camera
@@ -131,6 +139,7 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
     # the code area does not carry. Monster Hunter Rise's occlusion culling draws boxes over a 128x64 depth and stores a flag per visible box: tested after the shader,
     # every box's fragments ran and flagged it (15 ms a frame in Kamura village on Adreno 650)
     if stage == 'ps' and len(rec) >= ci + 0x71c and struct.unpack_from('<I', rec, ci + 0x718)[0] & 1: j['early_z'] = True
+    if TEX_ARRAY_LEN or key in TEX_ARRAY_LEN_KEY: j['tex_array_len'] = {**TEX_ARRAY_LEN, **TEX_ARRAY_LEN_KEY.get(key, {})}
     if key in FACTS: j.update(FACTS[key])
     else: j['no_facts'] = True
     return j, c1
@@ -248,6 +257,15 @@ def classify(stage, b, res):
             elif ty: e['samp'] = next((slot(x, SAMP_BASE, sb) for x in words if x * 4 >= SAMP_BASE and slot(x, SAMP_BASE, sb) is not None), None)
             else: e['samp_tex'] = True   # the sampler ID is in the same handle as the texture
             if t is not None and e['kind'] == 'tex' and t in set(res.get('fetch1d', ())): e['fetch1d'] = True
+            return e
+        if (3 <= tb <= 16 and ty == 1 and sb == 2 and kind == 't' and b['type'] != 'tbuf'
+                and GAME.get('android_ubo_tex_c2_sampler', 'off') == 'on'):
+            # The texture word in the game's uniform buffer, the separate sampler word in the driver table c2 (Unreal Engine 4's materials: Hogwarts Legacy's
+            # fp_t_cb196613_<h>, fp_t2d_cb196615_10568000, arrays of 32 at 8k). Without this the binding had no slot and every such texture read 0: normal maps of 0 gave NaN
+            # in the base pass and the scene was black behind the HUD. Texel buffers of that form keep their old record.
+            s = (o1 * 4 - SAMP_BASE) // 8 if o1 * 4 >= SAMP_BASE and (o1 * 4 - SAMP_BASE) % 8 == 0 else None
+            e.update(kind='tex_ubo', reg=tb - 3, off=o0 * 4)
+            if s is not None: e['samp'] = s
             return e
         if 3 <= tb <= 16 and ty in (0, 1, 3) and not (ty == 1 and not 3 <= sb <= 16):   # bindless: the handle is in the game's own uniform buffer
             e.update(kind=('img_ubo' if kind == 'i' else 'tbuf_ubo' if b['type'] == 'tbuf' else 'tex_ubo'), reg=tb - 3, off=o0 * 4)
@@ -421,7 +439,9 @@ def _final_one(item):
                 raise ValueError('translator did not enable constant-buffer address optimization')
             if shader_products.vertex_input_signature(translated) != signature:
                 raise ValueError('address optimization changed the baseline vertex input interface')
-        spv = spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(translated)))
+        # android_nonuniform_arrays on: descriptor arrays read at a computed index are marked NonUniform first (spv_nonuniform.py), so the texture offset helpers keep the mark
+        spv = spv_nonuniform.lower(translated) if NONUNIFORM else translated
+        spv = spv_precise.lower(spv_half.lower(spv_texture_offsets.lower(spv)))
         binds, local, io = spirv_bindings(spv)
         shader_products.validate_bindings(binds, res)
         return translated, res, spv, binds, local, io

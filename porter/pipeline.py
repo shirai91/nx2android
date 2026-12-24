@@ -1139,6 +1139,8 @@ class Port:
         self.env.pop('DM_PATCHES_EXTRA', None)
         if not self.o.fps60: return
         PROG.stage('60 fps', step='the game profile')
+        if self.g.get('fps60', 'on') == 'off':   # a game the profile holds at its own 30 fps whatever the port asks (Hogwarts Legacy): --fps60 changes nothing
+            say('60 fps: the game profile holds this game at 30 (fps60 off): --fps60 ignored'); PROG.end('held at 30 by the game profile (fps60 off)'); return
         if self.g.get('fps_ceiling', '0') != '0':   # a game that runs at 60 on the Switch, held at 30 by default: the ceiling lifted (android/gfx_vk_present.c dm_fps_ceiling)
             self.fps_env = ['DM_FPS_CEILING=0']; PROG.end('the game profile\'s 30 fps ceiling lifted (fps_ceiling)'); return
         if self.g.get('fps_target', '0') != '0':
@@ -1212,9 +1214,10 @@ class Port:
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         def input_key():
-            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_precise.py', 'spv_texture_offsets.py')] + nsp.tool_files(NXNATIVE)),
+            return nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv.py', 'shader_products.py', 'spv_module.py', 'spv_builder.py', 'spv_half.py', 'spv_nonuniform.py', 'spv_precise.py', 'spv_texture_offsets.py')] + nsp.tool_files(NXNATIVE)),
                                    ('files', nsp.profile_files(self.g)), xkey, product_cache.inventory(Path(xlate).parent),
                                    next((v.split('=', 1)[1] for v in reversed(self.ap.env) if v.startswith('DM_SHADER_CBUF_BOUNDS=')), '0'),
+                                   next((v.split('=', 1)[1] for v in reversed(self.ap.env) if v.startswith('DM_SHADER_LMEM_HANDLES=')), '0'),
                                    ('files', sorted(cap.glob('*.bin'))))
         key = input_key()
         published_report = Path(str(self.dmsv) + '.report.json')

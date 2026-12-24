@@ -67,6 +67,9 @@ static void alias_check(vkimg_t *im) { (void)im; }
 VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arrayed, int as_attachment, vkimg_t **img_out, VkFormat vfmt);
 static void vk_watch(const vkimg_t *im, const char *s) { (void)im; (void)s; }
 void vk_texdump_note(vkimg_t *im) { (void)im; }
+static void vk_bc_alias_wrote(vkimg_t *u, uint32_t lv, uint32_t ly, int32_t x, int32_t y, int32_t w, int32_t h) { (void)u; (void)lv; (void)ly; (void)x; (void)y; (void)w; (void)h; }
+static int vk_bc_alias_sync(void) { return 0; }
+static int vk_log3d_use(const vkimg_t *im) { (void)im; return 0; }   // gfx_vk_tex.c (DM_VK_LOG_3D): nothing logged here
 static void vk_defer_free_view(VkImageView v) { (void)v; }
 static void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice p, VkFormat f, VkFormatProperties *out) {
     (void)p; (void)f; *out=(VkFormatProperties){.optimalTilingFeatures=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT};

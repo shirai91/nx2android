@@ -12,6 +12,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         private const int NvnSlotArrayLength = 32;      // nxnative: the length of every array GenerateBindlessAccess makes (the host binds those arrays slot by slot)
         private const int NvnSeparateSamplerBase = 0x568;   // nxnative: c[2]'s separate sampler table (dmsh_abi.h DMSH_C2_SAMP), 128 slots of 8 bytes; a word there is a sampler handle, never a texture's
         private const int NvnSeparateSamplerEnd = NvnSeparateSamplerBase + 8 * 128;
+        internal static readonly bool LocalHandles = Environment.GetEnvironmentVariable("DM_SHADER_LMEM_HANDLES") == "1";   // nxnative: ForwardLocalHandles, off unless the game profile asks
 
         // nxnative: deferSeveral leaves the reads whose handle merges several constant buffer handles to a second sweep (see TryTableHandle)
         public static void RunPass(BasicBlock block, ResourceManager resourceManager, IGpuAccessor gpuAccessor, bool deferSeveral = false)
@@ -94,6 +95,130 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         // so the phi also carries the handle's first word and what the register held before. Comparing the phi's value with each candidate at run time picks the handle of the path that built it.
         // With the OR unguarded the phi lies on its source, not on the handle
         private enum TableHandle { None, Set, Deferred }
+
+        // nxnative, DM_SHADER_LMEM_HANDLES=1 (game profile): a handle the game's compiler spilled to local memory (STL) and reloads (LDL) before the access. Ryujinx does not follow values through local memory,
+        // so such an access had no handle source and was removed (Peanuts Native found it in Hogwarts Legacy's Niagara GPU simulation, c8974ea070ce1208: 55 particle
+        // data image accesses lost, a spell's effect left on screen as a bright disc). A load from a constant word of local memory takes the c[2]
+        // word every store to that word writes, when they all write the same one (through phis; undefined leaves are paths where nothing was stored) and no store
+        // to local memory has a computed address. Anything else keeps the old path
+        // Only the shader's own local memory (l[], ResourceManager.LocalMemoryId) is followed: GlobalToStorage's gmem_vec and the other local memories have their
+        // own words at the same offsets. A call to one of the shader's own subroutines (CAL; ids below HelperFunctionManager.OwnFunctionCount) may write l[] where this
+        // function cannot see it, so such a function keeps the old path; the helpers later passes add (ids from OwnFunctionCount on) do not touch l[]
+        public static void ForwardLocalHandles(BasicBlock[] blocks, ResourceManager resourceManager, HelperFunctionManager hfm, IGpuAccessor gpuAccessor)
+        {
+            int lmem = resourceManager.LocalMemoryId;
+
+            if (lmem < 0)
+            {
+                return;
+            }
+
+            Dictionary<int, List<Operand>> stored = new();
+
+            foreach (BasicBlock block in blocks)
+            {
+                foreach (INode node in block.Operations)
+                {
+                    if (node is Operation call && call.Inst == Instruction.Call && call.SourcesCount > 0 && call.GetSource(0).Type == OperandType.Constant &&
+                        call.GetSource(0).Value < hfm.OwnFunctionCount)
+                    {
+                        return;   // a subroutine of the shader's own may store to l[]
+                    }
+
+                    if (node is Operation op && op.Inst == Instruction.Store && op.StorageKind == StorageKind.LocalMemory && IsLmem(op.GetSource(0), lmem))
+                    {
+                        if (op.SourcesCount != 3)
+                        {
+                            return;   // not the (memory, offset, value) form this pass reads
+                        }
+
+                        Operand offset = op.GetSource(1);
+
+                        if (offset.Type != OperandType.Constant)
+                        {
+                            return;   // a store at a computed address may write any word
+                        }
+
+                        if (!stored.TryGetValue(offset.Value, out List<Operand> values))
+                        {
+                            stored[offset.Value] = values = new();
+                        }
+
+                        values.Add(op.GetSource(2));
+                    }
+                }
+            }
+
+            if (stored.Count == 0)
+            {
+                return;
+            }
+
+            int forwarded = 0;
+
+            foreach (BasicBlock block in blocks)
+            {
+                foreach (INode node in block.Operations)
+                {
+                    if (node is TextureOperation texOp && (texOp.Flags & TextureFlags.Bindless) != 0 && texOp.GetSource(0).AsgOp is Operation)
+                    {
+                        Operand handle = LocalHandle(texOp.GetSource(0), stored, lmem, 0);
+
+                        if (handle != null)
+                        {
+                            texOp.SetSource(0, handle);
+                            forwarded++;
+                        }
+                    }
+                }
+            }
+
+            if (forwarded != 0)
+            {
+                gpuAccessor.Log($"Bindless handles taken through local memory: {forwarded}.");
+            }
+        }
+
+        private static bool IsLmem(Operand memory, int lmem) => memory.Type == OperandType.Constant && memory.Value == lmem;   // l[] only
+
+        private static Operand LocalHandle(Operand operand, Dictionary<int, List<Operand>> stored, int lmem, int depth)
+        {
+            if (IsTableWord(operand))
+            {
+                return operand;
+            }
+
+            if (depth > 4 || operand.AsgOp is not Operation op || op.Inst != Instruction.Load || op.StorageKind != StorageKind.LocalMemory ||
+                op.SourcesCount != 2 || !IsLmem(op.GetSource(0), lmem) ||   // a load of l[] in the (memory, offset) form
+                op.GetSource(1).Type != OperandType.Constant || !stored.TryGetValue(op.GetSource(1).Value, out List<Operand> values))
+            {
+                return null;
+            }
+
+            Operand one = null;
+
+            foreach (Operand value in values)
+            {
+                foreach (Operand leaf in PhiLeaves(value))
+                {
+                    if (leaf.Type == OperandType.Undefined)
+                    {
+                        continue;
+                    }
+
+                    Operand word = LocalHandle(leaf, stored, lmem, depth + 1);
+
+                    if (word == null || (one != null && one.Value != word.Value))
+                    {
+                        return null;
+                    }
+
+                    one = word;
+                }
+            }
+
+            return one;
+        }
 
         private static TableHandle TryTableHandle(BasicBlock block, ResourceManager resourceManager, IGpuAccessor gpuAccessor, TextureOperation texOp, LinkedListNode<INode> node, bool deferSeveral)
         {
