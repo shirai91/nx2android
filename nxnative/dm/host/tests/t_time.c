@@ -41,6 +41,11 @@ int main(void) {
     b[0x10] ^= 1; CHECK(udiff(a, b) == 0, "user contexts of different steady sources: 0");
     b[0x10] ^= 1; a[0xcc] = b[0xcc] = 1; CHECK(udiff(a, b) == 0, "automatic correction on in both: 0");
     a[0xcc] = 0; CHECK(udiff(a, b) == 3600 * 1000000000LL, "automatic correction in one only: the difference");
+    // the two forms of the steady clock agree, with DM_STEADY_REALTIME=1 (T_STEADY_REAL of the second run) as without it
+    Result (*point)(uint8_t *) = hook("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE");
+    int (*spec)(int64_t *) = hook("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec");
+    uint8_t tp[0x18]; int64_t sp[2] = {0};
+    if (point && spec) { point(tp); spec(sp); int64_t d = sp[0] - get64(tp, 0); CHECK(d >= 0 && d <= 1 && sp[1] >= 0 && sp[1] < 1000000000, "both forms of the steady clock give one time"); }
     printf("time: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
