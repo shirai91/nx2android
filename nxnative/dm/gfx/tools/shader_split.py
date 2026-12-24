@@ -1753,6 +1753,8 @@ def unity_shaders(d, label, out, trees):
                 out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, stages.get(k)))
             if other: print(f'{label}{":" + node if node else ""}#{name}: programs for Unity shader platform(s) {sorted(other)} left out (not Switch, {UNITY_SWITCH})', flush=True)
         out.extend(unity_compute(x, f'{label}{":" + node if node else ""}', trees))
+        # whole GLSLC outputs an asset carries as raw bytes, outside Shader objects (Shadowverse: Champion's Battle's VFX library, the TextAsset shader.switch.vfxsb in Data/resources.assets)
+        if b'\x91\x68\x86\x19' in x: out.extend(glslc_shaders(x, f'{label}{":" + node if node else ""}', need=False))
         x = None   # let this node go before bundle_nodes unpacks the next
 
 def scan_blob(d, label, out):

@@ -524,7 +524,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     }
     // See SetPackagedTextureData. Linear textures are not re-uploaded as packaged: they are created on the pool buffer (tex_linear), whatever the pool's CPU access, and read what was copied in
     if (s->pkg_data && o->mem) {
-        memcpy(o->mem, s->pkg_data, o->L.size);
+        memcpy(o->mem, s->pkg_data, nvn_tex_used_size(&o->d, &o->L));   // (not a sparse texture's padding, which the game's data and pool may not hold)
         if (!(o->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) mtl_tex_cpu_written(o);
     }
     // A texture over memory the game filled before it made the pool: a pool the CPU cannot access (CPU_NO_ACCESS) takes the memory's bytes at nvnMemoryPoolInitialize as its

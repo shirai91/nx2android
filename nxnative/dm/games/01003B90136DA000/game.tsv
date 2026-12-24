@@ -1,0 +1,35 @@
+# Shadowverse: Champion's Battle (USA, 1.3.0, base game only): Unity 2019.2.15f1 IL2CPP, SDK 9, NVN, Wwise
+
+# ---- Identity ----
+title_id	01003B90136DA000
+program_id	01003B90136DA000
+
+# ---- App ----
+name	Shadowverse: Champion's Battle
+ipa	ShadowverseChampionsBattle.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.3.0	main=1f936e043fb8c349b1da246dc08ac556	subsdk0=5a7ada8dd7447c10aa244944f64d0aff	sdk=ad3fdfbd62a5f4b082d385ffe420d440
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/switch/MovieData/lang_SV_GAME_PRO_B_CT_en.mp4
+zip_store	.assets:.bnk:.dat:.mp4:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+# porter: 1.75 GB more stack region than the default (0x10000000), and the block with it, as Horizon has, for Unity's bursts of threads with 8 and 16 MB stacks
+mem_reserve	0x1b0000000
+mem_alias	0x118000000
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Shadowverse: Champion's Battle shaders

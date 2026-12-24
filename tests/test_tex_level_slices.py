@@ -67,8 +67,20 @@ static void geometry(int n) {
     free(owner); free(st);
 }
 
+// A sparse texture's used size ends with its last level (Shadowverse: Champion's Battle's 64x64 BC7 of 7 levels in a pool of 0x2000 bytes); any other texture's is its storage size
+static void used_size(void) {
+    nvn_texdesc d = { 1, 0x4D, 0x20, 0, 64, 64, 1, 7, 512, 2 }; nvn_texlayout L = {0}; nvn_tex_layout(&d, &L);
+    if (L.size != 0x10000 || nvn_tex_used_size(&d, &L) != 0x1E00) FAIL("sparse 64x64: size %#llx used %#llx", (unsigned long long)L.size, (unsigned long long)nvn_tex_used_size(&d, &L));
+    d.flags = 0; nvn_tex_layout(&d, &L);
+    if (nvn_tex_used_size(&d, &L) != L.size) FAIL("a texture without the sparse flag has padding");
+    nvn_texdesc a = { 4, 0x25, 0x20, 0, 64, 64, 3, 7, 0, 0 }; nvn_tex_layout(&a, &L); uint64_t off, len;
+    if (!nvn_tex_level_slice(&a, &L, 6, 2, &off, &len)) FAIL("no slice");
+    uint64_t end = 2 * L.layer_size + nvn_tex_level_offset(&a, 7);
+    if (nvn_tex_used_size(&a, &L) != end || end <= off || end >= L.size) FAIL("sparse array: used %#llx, its last level ends at %#llx", (unsigned long long)nvn_tex_used_size(&a, &L), (unsigned long long)end);
+}
+
 int main(int argc, char **argv) {
-    assert(argc == 3); seed = (uint32_t)strtoul(argv[1], 0, 10); int count = atoi(argv[2]);
+    assert(argc == 3); seed = (uint32_t)strtoul(argv[1], 0, 10); int count = atoi(argv[2]); used_size();
     for (int n = 0; n < count; n++) geometry(n);
     printf("targets %#x, with layers %u, with levels %u\n", seen_targets, seen_layers, seen_levels);
     return !(seen_targets == ((1u << 1) | (1u << 2) | (1u << 4) | (1u << 8) | (1u << 9)) && seen_layers && seen_levels);
