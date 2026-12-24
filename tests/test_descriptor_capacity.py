@@ -182,20 +182,20 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; i++) {
         int scalar = i == 5 || i == 6;
         if (mode == 0) { // Exact boundary and non-full arrays preserve their full contents.
-            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? 383 : 352, 0, scalar ? 1 : 32, types[i]);
+            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? 767 : 736, 0, scalar ? 1 : 32, types[i]);
             run(kinds[i], descs[i], 1, 0, 0, 1, types[i]);
-            if (!scalar) run(kinds[i], descs[i], 0, 352, 0, 32, types[i]);
+            if (!scalar) run(kinds[i], descs[i], 0, 736, 0, 32, types[i]);
         } else if (mode == 1 && i < 3) { // No count-to-one truncation, including implicit count 32.
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 0, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, 767, 1, 0, types[i]);
+            run(kinds[i], descs[i], 0, 767, 1, 0, types[i]);
+            run(kinds[i], descs[i], 1, 768, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
-        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, 768, 1, 0, types[i]);
         else if (mode == 3 && i >= 7) {
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, 767, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
         } else if (mode == 4 && (i == 3 || i == 4)) {
-            run(kinds[i], descs[i], 32, 353, 1, 0, types[i]);
+            run(kinds[i], descs[i], 32, 737, 1, 0, types[i]);
             run(kinds[i], descs[i], 33, 0, 1, 0, types[i]);
         }
     }
