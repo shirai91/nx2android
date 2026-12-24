@@ -24,7 +24,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Game version
 
-- Update 1.1.0 (v196608, main build `d7a32c718e9d63639fa1cc7ef29b836d`) on the USA base game. The texture streaming patch (`patches.py`) applies to this main build only; another update ports without it.
+- Update 1.1.0 (v196608, main build `d7a32c718e9d63639fa1cc7ef29b836d`) on the USA base game. The texture streaming patches (`patches.py`) apply to this main build only; another update ports without them.
 
 ## Frame rate
 
@@ -81,4 +81,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - The name is typed in Android's keyboard; the game takes it about a second after the keyboard closes.
 - Unreal's texture streamer dropped the big mip levels of every texture that was not drawn for a frame, so the field and the characters were blurry for about half a second after each start menu toggle and battle or dungeon camera cut. `patches.py` fixes the game's keep loop (KeepOneMip, see the comment there); on another main build the blur comes back.
+- The game gives Unreal's texture streamer a 600 MB pool. In Avalon, after 45 minutes of play, 568 MB of it was in use and the floor, walls and banners stayed blurry. `patches.py` makes the pool 800 MB: at the same spot texture memory settled at 659 MB and the textures were sharp, at the same frame time. After a fresh launch Avalon takes 681 MB in handheld mode and 704 MB in docked mode.
 - After a fresh install, the Vulkan pipelines are built in the background the first time each scene is seen, and a draw that needs one is left out of the frame until it is ready. On the Odin 2 the first 12 minutes (intro, title, Continue, the Sealed Cave field, battles) built 773 pipelines and left out 1,785 of about 12 million draws, with no stalls from pipeline builds and nothing visibly wrong. The caches (`vk_pipelines.bin`, `vk_pipeline_cache.bin`) then keep them for later runs.
