@@ -1593,19 +1593,23 @@ static int gen_count(double period) {
     int most = (int)(period * 1e9 / (refresh ? (double)refresh : 1e9 / 60) + 0.25);   // (60 Hz until the display has said)
     return most < 1 ? 1 : n < most ? n : most;
 }
-static void present_frame(vkimg_t *im, const int crop[4], double period, uint64_t ticket) {
+static int pq_waiting(void);   // game frames queued behind the one being presented
+static void present_frame(vkimg_t *im, const int crop[4], double period, uint64_t at, uint64_t ticket) {
     int on = dm_video_fg() > 1, n = gen_count(period), made = 0;
     if (!on) vk_framegen_off();
     else if (n <= 1) vk_framegen_rest();
-    else made = vk_framegen_frame(im, crop);
+    else made = vk_framegen_frame(im, crop, at, period);
     // the swapchain grows for the pictures between once they are made, and shrinks only when the player turns them off: a game that changes its frame rate does not remake it
     int more = !on ? 0 : made && n - 1 > g_gen_images ? n - 1 : g_gen_images;
     if (more != g_gen_images) { g_gen_images = more; swap_destroy(); if (!swap_make()) return; }
-    for (int k = 1; made && k < n; k++) {
+    // Game frames that already wait behind this one (a present took long) are shown first, each for the shorter time: with a picture generated for every one of them the
+    // queue never empties, and the game stays a frame later on screen (after a 150 ms stall at 30 fps, 298 of 300 still had one waiting)
+    int late = pq_waiting() > 0, between = made && !late ? n - 1 : 0;
+    for (int k = 1; k <= between; k++) {
         vkimg_t *b = vk_framegen_between(k, n);
         if (b) { g_gen_now = 1; present_window(b, NULL, period / n, 0); g_gen_now = 0; if (!g_swap && !swap_make()) return; }
     }
-    present_window(im, crop, made ? period / n : period, ticket);
+    present_window(im, crop, made || late ? period / n : period, ticket);
 }
 // headless frame shots
 static int shot_wanted(uint64_t n) {
@@ -1647,9 +1651,10 @@ void vk_window_lost(void) { pthread_mutex_lock(&g_present_mu); swap_destroy(); g
 // swapchain's fences (a FIFO swapchain blocks there until a vsync); the window texture is not drawn again before its blit, because NVN's acquire waits for
 // its ticket (mtl_present_wait), and the blit's submission comes after the frame's own on the one queue. DM_VK_SYNC_PRESENT=1 presents on the game thread.
 #define PQ_N 4
-static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n; double period; } g_pq[PQ_N];
+static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n, at; double period; } g_pq[PQ_N];   // at: when the game gave it (mono_ns)
 static uint64_t g_pq_head, g_pq_tail, g_pq_done;   // queued [tail, head), presents up to ticket g_pq_done are blitted
 static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
+static int pq_waiting(void) { pthread_mutex_lock(&g_pq_mu); int n = (int)(g_pq_head - g_pq_tail) - 1; pthread_mutex_unlock(&g_pq_mu); return n; }
 // While the game is held (the pause menu) no frame comes: dm_overlay_redraw presents the last one again with what the overlay now shows.
 static _Atomic int g_redraw;
 void dm_overlay_redraw(void) { atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
@@ -1675,7 +1680,7 @@ static void *present_thread(void *arg) {
         }
         typeof(g_pq[0]) e = g_pq[g_pq_tail % PQ_N];
         pthread_mutex_unlock(&g_pq_mu);
-        if (e.im) { last = e; pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(e.im, e.has_crop ? e.crop : NULL, e.period, e.n); pthread_mutex_unlock(&g_present_mu); }
+        if (e.im) { last = e; pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(e.im, e.has_crop ? e.crop : NULL, e.period, e.at, e.n); pthread_mutex_unlock(&g_present_mu); }
         pthread_mutex_lock(&g_pq_mu); g_pq_tail++; g_pq_done = e.n; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
     }
     return NULL;
@@ -1685,14 +1690,14 @@ static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, doub
     static int sync = -1; static pthread_once_t once = PTHREAD_ONCE_INIT;
     if (sync < 0) sync = getenv("DM_VK_SYNC_PRESENT") != NULL;
     if (sync || !dm_front_window()) {   // headless: nothing to show; or presenting on this thread
-        if (sync && im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(im, crop, period, n); pthread_mutex_unlock(&g_present_mu); }
+        if (sync && im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(im, crop, period, mono_ns(), n); pthread_mutex_unlock(&g_present_mu); }
         pthread_mutex_lock(&g_pq_mu); if (g_pq_tail == g_pq_head) g_pq_done = n; pthread_mutex_unlock(&g_pq_mu);   // done at once (after any queued ones)
         return n;
     }
-    pthread_once(&once, present_thread_start);
+    pthread_once(&once, present_thread_start); uint64_t at = mono_ns();
     pthread_mutex_lock(&g_pq_mu);
     while (g_pq_head - g_pq_tail >= PQ_N) pthread_cond_wait(&g_pq_cv, &g_pq_mu);   // never more than PQ_N frames behind
-    typeof(g_pq[0]) *e = &g_pq[g_pq_head % PQ_N]; e->im = im; e->n = n; e->period = period; e->has_crop = crop != NULL; if (crop) memcpy(e->crop, crop, sizeof e->crop);
+    typeof(g_pq[0]) *e = &g_pq[g_pq_head % PQ_N]; e->im = im; e->n = n; e->at = at; e->period = period; e->has_crop = crop != NULL; if (crop) memcpy(e->crop, crop, sizeof e->crop);
     g_pq_head++; pthread_cond_broadcast(&g_pq_cv);
     pthread_mutex_unlock(&g_pq_mu);
     return n;

@@ -7,7 +7,8 @@
 // and runs the passes that every generated frame shares, then vk_framegen_between once for each picture to show before the game's own, which it shows last. So the
 // game's frame reaches the screen later than without frame generation, by the time the generated ones take on it.
 // Everything here is submitted to the one queue and read by the present's own submission after it, so memory barriers order it; the fences only guard the reuse of the
-// command buffers. Whatever fails turns it off for the run with a [RED] line, and the menu's row goes away: the game is shown as without it
+// command buffers. When memory runs out while something is made, the game is shown as without it and it is tried again later (memory_short).
+// Whatever else fails turns it off for the run with a [RED] line, and the menu's row goes away
 #include "gfx_vk.h"
 #include "gfx_vk_framegen_plan.h"
 #include <android/asset_manager.h>
@@ -21,6 +22,13 @@ extern pthread_mutex_t g_vk_queue_mu;
 enum { DEV_UNKNOWN, DEV_YES, DEV_NO };
 static _Atomic int g_dev = DEV_UNKNOWN, g_dead;   // g_dead: something failed, off for the rest of the run
 #define FG_FAIL(id, ...) do { VKRED_ONCE(id, "frame generation off: " __VA_ARGS__); atomic_store(&g_dead, 1); } while (0)
+static _Atomic int g_short; static _Atomic uint64_t g_again;   // times in a row that memory ran out, and when to try again (now_ns)
+static int memory_short(VkResult r, const char *what) {   // 1: r says that memory ran out, which another app or a level's end may change
+    if (r != VK_ERROR_OUT_OF_HOST_MEMORY && r != VK_ERROR_OUT_OF_DEVICE_MEMORY) return 0;
+    int times = atomic_load(&g_short) + 1; uint32_t s = fg_wait_s(times); atomic_store(&g_short, times); atomic_store(&g_again, now_ns() + s * 1000000000ull);
+    if (times <= 5) VKLOG("frame generation: no memory for %s (%d), again in %u s", what, r, s);   // (not every 10 s for the rest of the run)
+    return 1;
+}
 
 static int fmt_can(VkFormat f, VkFormatFeatureFlags want) { VkFormatProperties p; vkGetPhysicalDeviceFormatProperties(V.pd, f, &p); return (p.optimalTilingFeatures & want) == want; }
 void vk_framegen_probe(void) {   // vk_init, once the device is made
@@ -64,7 +72,8 @@ int dm_menu_fg_available(void) {   // the menu's row, and through dm_video_fg ev
 
 // ---------------- the pipelines: made once, on a thread of their own ----------------
 static struct { VkSampler black, white, edge; VkDescriptorSetLayout set[FG_SHADERS]; VkPipelineLayout layout[FG_SHADERS]; VkPipeline pipe[FG_SHADERS]; } g_sh;
-static _Atomic int g_ready;   // 1: g_sh is complete (its release makes the rest visible)
+enum { SH_NONE, SH_MAKING, SH_READY }; static _Atomic int g_shaders;   // SH_READY: g_sh is complete (its release makes the rest visible)
+// What g_sh already holds from a try that ran out of memory is kept
 static VkResult shader_make(int i) {
     const fg_shader *s = &FG_SHADER[i]; VkDescriptorSetLayoutBinding b[1 + 2 + FG_MAXIN + FG_MAXOUT]; uint32_t nb = 0;
     const VkSampler *first = s->white ? &g_sh.white : &g_sh.black;
@@ -73,32 +82,39 @@ static VkResult shader_make(int i) {
     for (uint32_t k = 0; k < s->in; k++) b[nb++] = (VkDescriptorSetLayoutBinding){32 + k, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     for (uint32_t k = 0; k < s->out; k++) b[nb++] = (VkDescriptorSetLayoutBinding){48 + k, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, nb, b};
-    VkResult r = vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_sh.set[i]); if (r) return r;
+    VkResult r = VK_SUCCESS; if (!g_sh.set[i] && (r = vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_sh.set[i]))) { g_sh.set[i] = VK_NULL_HANDLE; return r; }
     VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &g_sh.set[i], 0, NULL};
-    r = vkCreatePipelineLayout(V.dev, &pl, NULL, &g_sh.layout[i]); if (r) return r;
+    if (!g_sh.layout[i] && (r = vkCreatePipelineLayout(V.dev, &pl, NULL, &g_sh.layout[i]))) { g_sh.layout[i] = VK_NULL_HANDLE; return r; }
     uint32_t size = 0; const uint8_t *code = bundle_module(g_bundle.b, g_bundle.n, i, !V.has_float16, &size); if (!code) return VK_ERROR_UNKNOWN;
     VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, size, (const uint32_t *)(const void *)code}; VkShaderModule m;
     r = vkCreateShaderModule(V.dev, &mi, NULL, &m); if (r) return r;
     VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", NULL}, g_sh.layout[i], VK_NULL_HANDLE, -1};
-    r = vkCreateComputePipelines(V.dev, V.pcache, 1, &ci, NULL, &g_sh.pipe[i]);
+    if ((r = vkCreateComputePipelines(V.dev, V.pcache, 1, &ci, NULL, &g_sh.pipe[i]))) g_sh.pipe[i] = VK_NULL_HANDLE;
     vkDestroyShaderModule(V.dev, m, NULL); return r;
 }
+static VkResult sampler_make(const VkSamplerCreateInfo *si, VkSampler *s) { VkResult r = *s ? VK_SUCCESS : vkCreateSampler(V.dev, si, NULL, s); if (r) *s = VK_NULL_HANDLE; return r; }
 static void *shaders_make(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk framegen"); uint64_t t0 = now_ns();
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, NULL, 0, VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR,
         VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER};
     si.maxLod = VK_LOD_CLAMP_NONE; si.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-    VkResult r = vkCreateSampler(V.dev, &si, NULL, &g_sh.black);
-    si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE; if (!r) r = vkCreateSampler(V.dev, &si, NULL, &g_sh.white);
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; if (!r) r = vkCreateSampler(V.dev, &si, NULL, &g_sh.edge);
-    int i = 0; for (; !r && i < FG_SHADERS; i++) r = shader_make(i);
-    vk_pipeline_cache_changed(); free(g_bundle.b); g_bundle.b = NULL;
+    VkResult r = sampler_make(&si, &g_sh.black);
+    si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE; if (!r) r = sampler_make(&si, &g_sh.white);
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; if (!r) r = sampler_make(&si, &g_sh.edge);
+    int i = 0; for (; !r && i < FG_SHADERS; i++) if (!g_sh.pipe[i]) r = shader_make(i);
+    vk_pipeline_cache_changed();
+    if (memory_short(r, "its shaders")) { atomic_store_explicit(&g_shaders, SH_NONE, memory_order_release); return NULL; }   // (the bundle stays for the next try)
+    free(g_bundle.b); g_bundle.b = NULL;
     if (r) { FG_FAIL(211, "shader %d of %d: %d", i, FG_SHADERS, r); return NULL; }
     VKLOG("frame generation: %d shaders ready in %.0f ms, %s precision", FG_SHADERS, (now_ns() - t0) / 1e6, V.has_float16 ? "half" : "full");
-    atomic_store_explicit(&g_ready, 1, memory_order_release); return NULL;
+    atomic_store_explicit(&g_shaders, SH_READY, memory_order_release); return NULL;
 }
-static void shaders_start(void) { pthread_t t; if (pthread_create(&t, NULL, shaders_make, NULL)) FG_FAIL(212, "no thread for its shaders"); else pthread_detach(t); }
+static void shaders_start(void) {
+    pthread_t t; atomic_store(&g_shaders, SH_MAKING);
+    if (!pthread_create(&t, NULL, shaders_make, NULL)) pthread_detach(t);
+    else { memory_short(VK_ERROR_OUT_OF_HOST_MEMORY, "a thread for its shaders"); atomic_store(&g_shaders, SH_NONE); }
+}
 
 // ---------------- the images, the sets and the uniform blocks of one picture size ----------------
 typedef struct { uint32_t input_offset[2], first_gamma, first_delta, colour_kind, hdr; float flow_inverse, time, ui_threshold; uint32_t pad[3]; } fg_block;   // the shaders' uniform block
@@ -119,22 +135,27 @@ static uint32_t block_at(int time, int k, int n, int flag) {   // time k of n
     if (time == FGT_START) { k = 0; n = 1; } else if (time == FGT_MIDDLE) { k = 1; n = 2; }
     return (uint32_t)(((n - 1) * (FG_MAXGEN + 1) + k) * FG_FLAGS + flag) * g.stride;
 }
-static int blocks_fill(void) {
-    if (!g.blocks) {
+static VkResult blocks_fill(void) {
+    if (!g.blocks_at) {
         uint32_t al = (uint32_t)V.props.limits.minUniformBufferOffsetAlignment; if (al < 16) al = 16;
         g.stride = (uint32_t)(sizeof(fg_block) + al - 1) / al * al;
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, (VkDeviceSize)g.stride * FG_FLAGS * (FG_MAXGEN + 1) * (FG_MAXGEN + 1), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE};
-        if (vkCreateBuffer(V.dev, &bi, NULL, &g.blocks)) { g.blocks = VK_NULL_HANDLE; return 0; }
+        VkResult r = vkCreateBuffer(V.dev, &bi, NULL, &g.blocks); if (r) { g.blocks = VK_NULL_HANDLE; return r; }
         VkMemoryRequirements req; vkGetBufferMemoryRequirements(V.dev, g.blocks, &req);
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
-        if (vkAllocateMemory(V.dev, &ai, NULL, &g.blocks_mem) || vkBindBufferMemory(V.dev, g.blocks, g.blocks_mem, 0) || vkMapMemory(V.dev, g.blocks_mem, 0, VK_WHOLE_SIZE, 0, (void **)&g.blocks_at)) return 0;
+        if ((r = vkAllocateMemory(V.dev, &ai, NULL, &g.blocks_mem))) g.blocks_mem = VK_NULL_HANDLE;
+        if (!r) r = vkBindBufferMemory(V.dev, g.blocks, g.blocks_mem, 0);
+        if (!r) r = vkMapMemory(V.dev, g.blocks_mem, 0, VK_WHOLE_SIZE, 0, (void **)&g.blocks_at);
+        if (r) {
+            vkDestroyBuffer(V.dev, g.blocks, NULL); if (g.blocks_mem) vkFreeMemory(V.dev, g.blocks_mem, NULL);
+            g.blocks = VK_NULL_HANDLE; g.blocks_mem = VK_NULL_HANDLE; g.blocks_at = NULL; return r;
+        }
     }
-    if (!g.blocks_at) return 0;
     for (int n = 1; n <= FG_MAXGEN + 1; n++) for (int k = 0; k < n; k++) for (int f = 0; f < FG_FLAGS; f++) {
         fg_block b = {.first_gamma = f == FGF_FIRST_GAMMA, .first_delta = f == FGF_FIRST_DELTA, .flow_inverse = 100.0f / g.size.flow, .time = (float)k / n, .ui_threshold = 0.5f};
         memcpy(g.blocks_at + block_at(FGT_MOMENT, k, n, f), &b, sizeof b);
     }
-    return 1;
+    return VK_SUCCESS;
 }
 static void images_drop(void) {   // the queue is idle
     if (g.result.full) vkDestroyImageView(V.dev, g.result.full, NULL);
@@ -203,8 +224,8 @@ static void queue_idle(void) { pthread_mutex_lock(&g_vk_queue_mu); vkQueueWaitId
 static int size_build(const fg_size *s) {
     if (g.img[0]) { queue_idle(); images_drop(); }
     g.size = *s; g.next_n = 0; fg_plan_make(&g.plan, s->w, s->h, s->flow);
-    VkDeviceSize total = 0; VkResult r = blocks_fill() ? images_make(&total) : VK_ERROR_OUT_OF_HOST_MEMORY; if (!r) r = sets_make();
-    if (r) { images_drop(); FG_FAIL(213, "its images for %ux%u: %d", s->w, s->h, r); return 0; }   // (nothing used them yet)
+    VkDeviceSize total = 0; VkResult r = blocks_fill(); if (!r) r = images_make(&total); if (!r) r = sets_make();
+    if (r) { images_drop(); if (!memory_short(r, "its images")) FG_FAIL(213, "its images for %ux%u: %d", s->w, s->h, r); return 0; }   // (nothing used them yet)
     g.built = g.fresh = 1; g.frame = 0;
     VKLOG("frame generation: %ux%u, motion searched at %d%%, %.1f MB, %d passes a game frame and %d a generated one", s->w, s->h, s->flow, total / 1048576.0, g.plan.nshared, g.plan.npass - g.plan.nshared);
     return 1;
@@ -218,11 +239,14 @@ static int run_init(void) {
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, g_run.pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, SLOTS};
     if (!r) r = vkAllocateCommandBuffers(V.dev, &ai, g_run.cb);
     VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
-    for (int i = 0; !r && i < SLOTS; i++) r = vkCreateFence(V.dev, &fi, NULL, &g_run.fence[i]);
+    for (int i = 0; !r && i < SLOTS; i++) if ((r = vkCreateFence(V.dev, &fi, NULL, &g_run.fence[i]))) g_run.fence[i] = VK_NULL_HANDLE;
     VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, SLOTS * 2, 0};
     if (!r && (!V.props.limits.timestampComputeAndGraphics || vkCreateQueryPool(V.dev, &qi, NULL, &g_run.times))) g_run.times = VK_NULL_HANDLE;   // (only the log needs it)
-    if (r) FG_FAIL(214, "its command buffers: %d", r);
-    return !r;
+    if (!r) return 1;
+    for (int i = 0; i < SLOTS; i++) if (g_run.fence[i]) { vkDestroyFence(V.dev, g_run.fence[i], NULL); g_run.fence[i] = VK_NULL_HANDLE; }
+    if (g_run.pool) { vkDestroyCommandPool(V.dev, g_run.pool, NULL); g_run.pool = VK_NULL_HANDLE; }   // (its command buffers go with it)
+    if (!memory_short(r, "its command buffers")) FG_FAIL(214, "its command buffers: %d", r);
+    return 0;
 }
 static VkCommandBuffer run_begin(uint32_t *slot) {
     uint32_t s = *slot = g_run.at++ % SLOTS; VkCommandBuffer cb = g_run.cb[s];
@@ -261,11 +285,14 @@ static void images_first_use(VkCommandBuffer cb) {
     VkClearColorValue zero = {{0, 0, 0, 0}}; vkCmdClearColorImage(cb, g.img[FG_NONE], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
     g.fresh = 0;
 }
-// One game frame: its picture (crop: the part shown, NULL for all of it) goes in and the shared passes run. 1 when pictures between it and the one before can be made
-int vk_framegen_frame(vkimg_t *im, const int crop[4]) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
+// One game frame, given by the game at `at` (ns) with this period: its picture (crop: the part shown, NULL for all of it) goes in and the shared passes run. 1 when
+// pictures between it and the one before can be made
+int vk_framegen_frame(vkimg_t *im, const int crop[4], uint64_t at, double period) {
+    static uint64_t last; if (!fg_follows(last, at, period)) vk_framegen_rest(); last = at;
     if (atomic_load(&g_dead) || im->samples != 1) return 0;
-    if (!atomic_load_explicit(&g_ready, memory_order_acquire)) { pthread_once(&once, shaders_start); return 0; }   // the game is shown as it is until they are made
+    int sh = atomic_load_explicit(&g_shaders, memory_order_acquire); if (sh == SH_MAKING) return 0;   // the game is shown as it is until they are made
+    if (atomic_load(&g_short) && now_ns() < atomic_load(&g_again)) return 0;
+    if (sh == SH_NONE) { shaders_start(); return 0; }
     int x = 0, y = 0, w = (int)im->w, h = (int)im->h; if (crop && crop[2] > 0 && crop[3] > 0) { x = crop[0]; y = crop[1]; w = crop[2]; h = crop[3]; }
     int srgb = im->fmt == VK_FORMAT_R8G8B8A8_SRGB || im->fmt == VK_FORMAT_B8G8R8A8_SRGB || im->fmt == VK_FORMAT_A8B8G8R8_SRGB_PACK32;   // (as present_window picks the swapchain's)
     fg_size s = {(uint32_t)w, (uint32_t)h, dm_video_flow(), srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM};
@@ -290,6 +317,7 @@ int vk_framegen_frame(vkimg_t *im, const int crop[4]) {
     vk_img_barrier_all(cb);
     passes_run(cb, 0, g.frame + 1 < FG_HISTORY ? g.plan.nown : g.plan.nshared, 0, 1);   // (no history to compare yet: only this frame's features)
     if (!run_end(cb, slot)) return 0;
+    atomic_store(&g_short, 0);   // everything is made
     if (++g_run.frames == 600) {
         VKLOG("[perf] frame generation: %.1f generated a game frame, %.2f ms of GPU a game frame (last 600)", g_run.made / 600.0, g_run.ticks * (double)V.props.limits.timestampPeriod / 6e8);
         g_run.frames = g_run.made = 0; g_run.ticks = 0;

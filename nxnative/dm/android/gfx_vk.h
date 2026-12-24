@@ -30,7 +30,7 @@
 #define VK_DEV_FNS(X) \
     X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkBindImageMemory) X(vkGetBufferMemoryRequirements) \
     X(vkGetImageMemoryRequirements) X(vkCreateImage) X(vkDestroyImage) X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) X(vkMapMemory) X(vkFlushMappedMemoryRanges) X(vkInvalidateMappedMemoryRanges) \
-    X(vkCreateCommandPool) X(vkResetCommandPool) X(vkResetCommandBuffer) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkDeviceWaitIdle) \
+    X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkResetCommandPool) X(vkResetCommandBuffer) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkDeviceWaitIdle) \
     X(vkCreateSemaphore) X(vkWaitSemaphores) X(vkGetSemaphoreCounterValue) X(vkCreateFence) X(vkWaitForFences) X(vkResetFences) X(vkDestroyFence) \
     X(vkCmdPipelineBarrier) X(vkCmdCopyBuffer) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdCopyImage) X(vkCmdBlitImage) X(vkCmdFillBuffer) X(vkCmdUpdateBuffer) \
     X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdClearAttachments) X(vkCmdResolveImage) \
@@ -234,7 +234,7 @@ void vk_present_init(void);
 uint64_t vk_present(const tex_t *t, double period, const int crop[4]);
 // ---- frame generation (gfx_vk_framegen.c); all but the probe on the present thread, under its lock ----
 void vk_framegen_probe(void);                                    // vk_init: whether the device can run it
-int vk_framegen_frame(vkimg_t *im, const int crop[4]);           // the next game frame; 1 when pictures between it and the one before can be made
+int vk_framegen_frame(vkimg_t *im, const int crop[4], uint64_t at, double period);   // the next game frame, given by the game at `at` (ns); 1 when pictures between it and the one before can be made
 vkimg_t *vk_framegen_between(int k, int n);                      // the picture at k/n of the way between them; NULL when it was not made
 void vk_framegen_rest(void);                                     // the next frame does not follow the last one
 void vk_framegen_off(void);                                      // turned off: its images are freed

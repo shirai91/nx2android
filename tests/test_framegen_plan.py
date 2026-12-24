@@ -1,5 +1,5 @@
-"""The frame generation passes (dm/android/gfx_vk_framegen_plan.h): every image is written before it is read, nothing in one stage depends on another pass of it, and
-the shader table is the porter's."""
+"""The frame generation passes (dm/android/gfx_vk_framegen_plan.h): every image is written before it is read, nothing in one stage depends on another pass of it, the
+shader table is the porter's, and when a frame follows the last one or a try that ran out of memory is made again."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,8 +47,17 @@ static void check(uint32_t w, uint32_t h, int flow) {
         }
     }
 }
+static void when(void) {
+    const uint64_t ms = 1000000, t = 5000 * ms;
+    assert(!fg_follows(0, t, 1 / 30.0) && !fg_follows(t, t - ms, 1 / 30.0));                             // the first frame; a clock that went back
+    assert(fg_follows(t, t + 33 * ms, 1 / 30.0) && fg_follows(t, t + 90 * ms, 1 / 30.0));                // a few vsyncs late is still the same motion
+    assert(!fg_follows(t, t + 120 * ms, 1 / 30.0) && !fg_follows(t, t + 3000 * ms, 1 / 60.0));           // a load, the pause menu
+    assert(fg_follows(t, t + 150 * ms, 0.1) && !fg_follows(t, t + 250 * ms, 0.1));                       // a 10 fps game's own frames are 100 ms apart
+    const uint32_t wait[] = {1, 2, 4, 8, 10, 10}; for (int i = 0; i < 6; i++) assert(fg_wait_s(i + 1) == wait[i]);
+    assert(fg_wait_s(1000) == 10);
+}
 int main(void) {
-    check(1920, 1080, 75); check(1280, 720, 100); check(1280, 720, 25); check(1024, 576, 50); check(64, 36, 25); check(3840, 2160, 100);
+    when(); check(1920, 1080, 75); check(1280, 720, 100); check(1280, 720, 25); check(1024, 576, 50); check(64, 36, 25); check(3840, 2160, 100);
     for (int i = 0; i < FG_SHADERS; i++) printf("%d %d %d %d\n", FG_SHADER[i].ubo, FG_SHADER[i].samplers, FG_SHADER[i].in, FG_SHADER[i].out);
     return 0;
 }

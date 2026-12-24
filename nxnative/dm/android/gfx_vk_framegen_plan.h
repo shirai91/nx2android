@@ -42,6 +42,17 @@ typedef struct { uint8_t shader, stage, flag, time, turns; uint32_t gx, gy; int1
 // nown: the first passes, which read their own game frame only; nshared: those and the ones that compare the history, run once per game frame
 typedef struct { int nimg, npass, nown, nshared, nset; fg_image img[FG_MAXIMG]; fg_pass pass[FG_MAXPASS]; } fg_plan;
 
+// ---- when to generate, and when to try again ----
+// The game frame made at `at` follows the one made at `last` (ns): after a longer gap (a load, the pause menu) the picture between them would mix two moments that
+// have nothing to do with each other. A game that asks for few frames a second has its own period between them, so two of those always follow
+static int fg_follows(uint64_t last, uint64_t at, double period) {
+    double most = period * 2 > 0.1 ? period * 2 : 0.1;
+    return last && at >= last && (double)(at - last) <= most * 1e9;
+}
+// How long to wait before trying again when memory ran out `times` times in a row (1 or more): 1, 2, 4, 8, then 10 seconds
+enum { FG_WAIT_MOST = 10 };
+static uint32_t fg_wait_s(int times) { return times > 4 ? FG_WAIT_MOST : 1u << (times - 1); }
+
 static uint32_t fg_least1(uint32_t v) { return v ? v : 1; }
 static int fg_img(fg_plan *p, int kind, uint32_t w, uint32_t h) { p->img[p->nimg] = (fg_image){(uint8_t)kind, fg_least1(w), fg_least1(h)}; return p->nimg++; }
 static fg_pass *fg_add(fg_plan *p, int shader, int stage, int turns, uint32_t w, uint32_t h) {   // w, h: the size its workgroups cover
