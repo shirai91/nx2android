@@ -161,6 +161,20 @@ static void *alias_windows_thread(void *arg) {
 
 int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchronization kind
 
+// The free region around an address outside everything the guest has: up to the next module, the guest's address space and the calling thread's stack [slo, shi) on either side, and from
+// 1 << 48 on the inaccessible rest, as Horizon reports it. → the state. EA SPORTS FC 27 walks the address space region by region before its first frame: with the 4 KiB page as the answer
+// it crossed the host's gaps of many GB in 4 KiB steps, millions of calls, 19 s of a black screen (Odin 3)
+static uint64_t free_gap(uint64_t addr, uint64_t slo, uint64_t shi, uint64_t *base, uint64_t *size) {
+    const uint64_t END = 1ull << 48; uint64_t lo = 0, hi = END;
+    if (addr >= END) { *base = END; *size = 0 - END; return 0x10/*Inaccessible*/; }
+    #define NEXT_TO(b, e) do { uint64_t b_ = (b), e_ = (e); if (e_ <= addr && e_ > lo) lo = e_; if (b_ > addr && b_ < hi) hi = b_; } while (0)
+    NEXT_TO(slo, shi); NEXT_TO((uint64_t)g_as, (uint64_t)g_as + RESERVE);
+    for (int i = 0; i < g_nmod; i++) { uint64_t b = (uint64_t)g_mod[i].base; if (!b) continue;
+        NEXT_TO(b, b + g_mod[i].size); if (g_mod[i].patch_off < 0) NEXT_TO(b + g_mod[i].patch_off, b + g_mod[i].patch_off + g_mod[i].patch_len); }
+    for (int i = 0; i < g_nmap; i++) NEXT_TO(g_map[i].base, g_map[i].base + g_map[i].size);
+    #undef NEXT_TO
+    *base = lo; *size = hi - lo; return 0/*Free*/;
+}
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
@@ -250,8 +264,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             // so the main thread stack was recorded as one page. Whether the sp at init and a later sp share a page depends on the absolute position of the host stack top, which moves with the total length of environment variables / launch arguments (a different environment occasionally aborts at startup).
             uint64_t top = (uint64_t)pthread_get_stackaddr_np(pthread_self()), ssz = pthread_get_stacksize_np(pthread_self());
             if (addr < top && addr >= top - ssz) { base = top - ssz; size = ssz; state = 0xB/*Stack*/; perm = 3; }
-            // Other host memory: report "free, no permissions" (the 4 KiB page around it) as Horizon does for unmapped addresses. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
-            else { base=addr & ~0xFFFull; size=0x1000; state=0/*Free*/; perm=0; } }
+            // Other host memory: report "free, no permissions" as Horizon does for unmapped addresses, with the whole gap as its extent. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
+            else state = free_gap(addr, top - ssz, top, &base, &size), perm = 0; }
         pthread_mutex_unlock(&g_map_lock);
         if (mi) { uint64_t *m=(uint64_t*)mi; m[0]=base; m[1]=size; ((uint32_t*)mi)[4]=state; ((uint32_t*)mi)[5]=0; ((uint32_t*)mi)[6]=perm; ((uint32_t*)mi)[7]=0; ((uint32_t*)mi)[8]=0; }
         regs[0] = 0; regs[1] = 0; return 0;
