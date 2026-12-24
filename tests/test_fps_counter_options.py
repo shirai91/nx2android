@@ -29,6 +29,7 @@ class FpsCounterOptions(unittest.TestCase):
 static _Atomic int g_fps_opts = FPSO_DEFAULT, g_fps_ver;
 int dm_ui_zh(void) { return 0; }
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_fg_available(void) { return 0; }   // ported without --lossless-dll: no Frame gen row
 int dm_menu_audio_available(void) { return 1; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_btn_available(void) { return 1; }

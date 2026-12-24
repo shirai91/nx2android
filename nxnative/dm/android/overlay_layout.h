@@ -263,7 +263,7 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
        OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY,
-       OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
+       OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS, OVM_FG,
        OVM_RESUME, OVM_EXIT, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
             // OVM_EXIT: the bottom row's Exit game half — the row keeps OVM_RESUME as its item, the draw and menu_touch split it at one midline
@@ -277,11 +277,12 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
             // device's address; the user name the other players see (a tap types a new one); the room joined; then the players in the room, one row each, in a
             // box under its title, with a Kick button for the host (dm_menu_lan_text, dm_menu_lan_available); OVM_LAN_PS: Wi-Fi power save, a switch off by default
             // (lan_android.c dm_lan_android_power_save), after Local Play in the tab but last in the enum, out of the OVM_LAN_ON .. OVM_LAN_P7 rows that show text
+            // OVM_FG: frame generation off, 2x, 3x, 4x with each press (gfx_vk_framegen.c; only in an app ported with --lossless-dll, on a device that runs its shaders: dm_menu_fg_available)
 #define OVM_TABS 5   // the tabs there can be: the fifth, Multiplayer, only when the build has local play (ov_menu_tabs)
 #define OVM_PER_TAB 14   // (a tab's logical row capacity, at most 30: the highlighted row + 1 fits dm_menu_state's 5 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {
     {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1, -1},
-    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, -1, -1, -1, -1, -1, -1},
+    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, OVM_FG, -1, -1, -1, -1, -1},
     {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_LAN_ON, OVM_LAN_PS, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
@@ -297,6 +298,12 @@ static inline int ov_menu_tabs(void) { return dm_menu_lan_available() & 1 ? OVM_
 static inline void ov_menu_kick_rect(const float r[4], float k[4]) { k[2] = r[2] * 0.22f; k[3] = r[3] * 0.70f; k[0] = r[0] + r[2] - k[2] - r[3] * 0.25f; k[1] = r[1] + (r[3] - k[3]) / 2; }
 int dm_touch_passthrough(void);
 #define OVM_TAB_NAMES (dm_ui_zh() ? OVM_TAB_NAMES_ZH : OVM_TAB_NAMES_EN)
+int dm_menu_fg_available(void);   // gfx_vk_framegen.c: the APK has the frame generation shaders and the device runs them (front_android.c's weak one: no)
+#define OV_FLOW_MIN 25       // frame generation's flow scale, percent of the picture (settings.txt flow=)
+#define OV_FLOW_DEF 75
+#define OV_FG_MAX 4          // frame generation's most frames per game frame (the Frame gen row: 1 off, 2x, 3x, 4x; settings.txt fg=)
+int dm_video_fg(void);       // front_android.c: frames per game frame, 1 (off) .. OV_FG_MAX; 1 whenever dm_menu_fg_available is not
+int dm_video_flow(void);     // the flow scale, OV_FLOW_MIN..100
 #define OVM_ROWS (OVM_PER_TAB + 2)   // logical row capacity: tabs, body actions, Resume
 #define OVM_VISIBLE 5              // fixed-size body viewport; extra items scroll instead of shrinking all text
 #define OVM_VIEW_ROWS (OVM_VISIBLE + 2)
@@ -328,6 +335,7 @@ int dm_menu_mode_available(void);   // (front_android.c: 0 when the profile pins
 static inline int ov_menu_item(int tab, int row) {
     int item = row == 0 ? OVM_TAB : row == OVM_ROWS - 1 ? OVM_RESUME : row > 0 && row < OVM_ROWS - 1 && tab >= 0 && tab < OVM_TABS ? OVM_TAB_ITEMS[tab][row - 1] : -1;
     if (item == OVM_EXTERNAL_SIZE && !dm_menu_external_size_available()) return -1;
+    if (item == OVM_FG && !dm_menu_fg_available()) return -1;
     if (item == OVM_AUDIO && !dm_menu_audio_available()) return -1;
     if (item == OVM_MENU_BTN && !dm_menu_btn_available()) return -1;
     if (item >= OVM_LAN_ON && item <= OVM_LAN_P7) {

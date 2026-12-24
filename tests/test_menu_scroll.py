@@ -38,6 +38,8 @@ const uint8_t *dm_overlay_font(void) { return font; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_fg_available(void) { return 1; }
+int dm_video_fg(void) { return 2; }   // (the Frame gen row's spin box)
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_btn_available(void) { return 1; }
@@ -120,6 +122,8 @@ float dm_overlay_scale(void) { return 1; }
 int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
 int dm_menu_external_size_available(void) { return 0; }
+static int menu_fg_available;   // off for the counts below: the row shows only in an app ported with --lossless-dll
+int dm_menu_fg_available(void) { return menu_fg_available; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
 static int menu_btn_available = 1;
@@ -136,7 +140,7 @@ typedef struct { int action; float x, y; } AInputEvent;
 #define AMotionEvent_getPointerCount(e) ((void)(e),1u)
 #define AMotionEvent_getX(e,i) ((void)(i),(e)->x)
 #define AMotionEvent_getY(e,i) ((void)(i),(e)->y)
-static _Atomic int g_edit, g_sp_on, g_set_sharp, g_set_opacity = 60, g_set_display;
+static _Atomic int g_edit, g_sp_on, g_fps_ver, g_set_fg = 1, g_set_sharp, g_set_opacity = 60, g_set_display;
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
@@ -234,6 +238,20 @@ int main(void) {
         assert(ov_menu_scroll_slot(1,0,0)==0 && ov_menu_scroll_slot(1,1,0)==0);
         assert(ov_menu_scroll_slot(1,0,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
         assert(ov_menu_scroll_slot(1,1,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
+        menu_fg_available=1;   // Game: Frame gen is the last row, a spin box that stops at both ends
+        assert(ov_menu_body_count(1)==8 && ov_menu_scroll_limit(1)==3 && ov_menu_item(1,ov_menu_body_row(1,7))==OVM_FG);
+        atomic_store(&g_menu_tab,1); atomic_store(&g_menu_scroll,3*OVM_SCROLL_UNITS); atomic_store(&g_set_fg,1); g_menu_ptr=-1; actions=0;
+        ov_menu_rowrect(p,OVM_VIEW_ROWS-2,r); y=r[1]+r[3]/2;
+        float pill=r[0]+r[2]-r[3]*.15f;
+        for (int k=0;k<5;k++) { touch(AMOTION_EVENT_ACTION_DOWN,pill-r[3]*.5f,y,W,H); touch(AMOTION_EVENT_ACTION_UP,pill-r[3]*.5f,y,W,H); }
+        assert(atomic_load(&g_set_fg)==OV_FG_MAX && actions==0);
+        if (W > H) { touch(AMOTION_EVENT_ACTION_DOWN,r[0]+r[2]*.2f,y,W,H); touch(AMOTION_EVENT_ACTION_UP,r[0]+r[2]*.2f,y,W,H); }
+        assert(atomic_load(&g_set_fg)==OV_FG_MAX && actions==0);   // the label does nothing (upright, the pill is as wide as the row)
+        for (int k=0;k<5;k++) { touch(AMOTION_EVENT_ACTION_DOWN,pill-r[3]*3.f,y,W,H); touch(AMOTION_EVENT_ACTION_UP,pill-r[3]*3.f,y,W,H); }
+        assert(atomic_load(&g_set_fg)==1);
+        atomic_store(&g_menu_hi,ov_menu_body_row(1,7)); menu_key(DM_BTN_RIGHT); assert(atomic_load(&g_set_fg)==2);
+        menu_key(DM_BTN_LEFT); menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_fg)==1);
+        menu_fg_available=0; atomic_store(&g_menu_scroll,0);
         if (p[0] > 0) {   // the bottom row's split, on a screen where the panel's x offset is not 0 (the #463 case): Exit game on the left half, Resume on the right
             atomic_store(&g_menu_tab,0); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
             float rr[4]; ov_menu_scroll_rowrect(p,0,0,OVM_ROWS-1,rr); float ry=rr[1]+rr[3]/2;

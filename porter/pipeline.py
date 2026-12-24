@@ -7,7 +7,7 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_pack, toolchain
+from porter import config, datapack, dumps, fpslocker, framegen, install, mods, paths, profiles, product_cache, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, settings_registry, trinity, uepak
@@ -79,6 +79,7 @@ class Options:
     external_display: bool = False     # compile the optional external-screen activity with the Android SDK
     vercode_offset: int = 0            # added to the APK's versionCode: a rebuild of the same game version installs over a build with a higher one (version_code)
     stack_headroom: int = None         # GB more stack region (stack_headroom): a game that makes many threads with big stacks fills the 256 MB one
+    lossless_dll: Path = None          # --lossless-dll: Lossless Scaling's library, whose frame generation shaders are packed (porter/framegen.py)
     alias_headroom: int = None         # GB more alias region (alias_headroom); None: ALIAS_HEADROOM for a version the profile was not brought up on, none for one it was
     romfs_at: str = None               # with install: the folder on the device the app reads the RomFS from (porter/install.py), 'app' for its files folder; None: as the device has it
     romfs_push: bool = False           # with romfs_at: push the pack's RomFS into that folder first
@@ -93,7 +94,7 @@ class Options:
         for f in dataclasses.fields(cls):
             if f.name in over or not hasattr(a, f.name): continue
             v = getattr(a, f.name)
-            if f.name in ('folder', 'keys', 'out', 'firmware') and v is not None: v = Path(v)   # the others stay as given: --vulkan-driver also takes "system"
+            if f.name in ('folder', 'keys', 'out', 'firmware', 'lossless_dll') and v is not None: v = Path(v)   # the others stay as given: --vulkan-driver also takes "system"
             kw[f.name] = v
         return cls(**{**kw, **over})
 
@@ -349,6 +350,7 @@ class Port:
         o.mods = [str(m) for m in o.mods or [] if str(m).strip()]
         for m in o.mods:   # a missing mod fails now, not after the extraction (its contents are read in user_mods)
             if not Path(m.rsplit(mods.SPLIT, 1)[0] if mods.SPLIT in m else m).expanduser().exists(): raise BuildError(f'--mod: no such file or folder: {m}')
+        if o.lossless_dll and not o.lossless_dll.is_file(): raise BuildError(f'--lossless-dll: no such file: {o.lossless_dll}')
         if o.aspect and not aspect_ratio(o.aspect): raise BuildError(f'--aspect {o.aspect}: give the picture\'s width:height, such as 21:9')
         if fw := o.firmware or self.cfg.get('firmware'):
             o.firmware = Path(fw).expanduser().resolve()
@@ -1294,7 +1296,7 @@ class Port:
             say(f'--vulkan-driver: {self.o.vulkan_driver.name} is packed as {driver.name} (Android extracts only lib*.so libraries)')
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
-                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
+                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + self.framegen() + external + ([] if self.o.debug else ['--release'])
                 + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
                 + (['--wake-lock'] if self.local_play() else [])   # WAKE_LOCK only in a port with local play (the Wi-Fi lock, lan_android.c)
                 + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
@@ -1340,6 +1342,16 @@ class Port:
     def ui_font(self):
         """The overlay's font (dm/android/overlay_theme.c dm_overlay_font) and, as its license asks, the license files beside it, as assets/font/"""
         return [a for n, f in ui_font_assets().items() for a in ('--asset', f'{n}={f}')]
+
+    def framegen(self):
+        """--lossless-dll: the frame generation shaders out of the player's own library (porter/framegen.py), as assets/framegen/shaders.bin. Without the option the
+        app has none, and no Frame gen row in its menu"""
+        if not self.o.lossless_dll: return []
+        try: f = framegen.write(self.o.lossless_dll, self.aw / 'framegen_shaders.bin')
+        except framegen.FramegenError as e:
+            raise BuildError(f'--lossless-dll: {self.o.lossless_dll}: {e}; it takes the Lossless.dll of a Lossless Scaling with LSFG 3.1') from e
+        say(f'frame generation: {f.stat().st_size / 2**10:.0f} KB of shaders from {self.o.lossless_dll.name}')
+        return ['--asset', f'framegen/shaders.bin={f}']
 
     def icon(self):
         """mkapk's icon arguments: the game's icon (nx_extract saves the control data's English one as icon.jpg) as a 256 px PNG, and an adaptive icon's layers

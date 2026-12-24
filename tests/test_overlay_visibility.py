@@ -46,10 +46,11 @@ static int g_menu_reveal_ptr = -1;
 #define MENU_REVEAL_NS 4000000000ll
 #define MENU_FADE_NS    500000000ll
 static _Atomic int g_cust[2][2][OV_N][4];
-static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_stick_at[2][2], g_menu;
+static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_set_fg = 1, g_stick_at[2][2], g_menu;
 static _Atomic int g_menu_exit_armed;   // front_android.c: Exit game armed (one press; the next press on it ends the game)
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
+int dm_menu_fg_available(void) { return 0; }   // ported without --lossless-dll: no Frame gen row
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_audio_available(void) { return 0; }   // (dm_menu_mode_available: front_android.c's own, in the copied part)
 int dm_overlay_layout(void) { return layout; }

@@ -113,6 +113,7 @@ __attribute__((weak)) int dm_fps_opts(void) { return FPSO_DEFAULT; }   // front_
 __attribute__((weak)) int dm_menu_external_size_available(void) { return 0; }
 __attribute__((weak)) int dm_menu_lan_available(void) { return 0; }   // front_android.c: the Multiplayer tab (overlay_layout.h OVM_LAN_*)
 __attribute__((weak)) int dm_menu_lan_text(int item, char *out, int cap) { (void)item; if (cap > 0) out[0] = 0; return 0; }
+__attribute__((weak)) int dm_video_fg(void) { return 1; }   // front_android.c: the pause menu's Frame gen (settings.txt fg=), frames per game frame
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
 __attribute__((weak)) int dm_overlay_sr(void) { return 0; }   // front_android.c: the pause menu's Super resolution (settings.txt sr=)
 __attribute__((weak)) int dm_overlay_sharp(void) { return 0; }   // front_android.c: and its Sharpness (settings.txt sharpness=, percent)
@@ -209,6 +210,7 @@ static int rot_setup(void) {
     vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
     return 1;
 }
+static int g_gen_images;   // swapchain images on top of the usual: the frames generated between two of the game's (present_frame)
 static int swap_make(void) {
     ANativeWindow *w = dm_front_window();
     if (w != g_win) { swap_destroy(); g_win = w; }
@@ -225,7 +227,8 @@ static int swap_make(void) {
     if (g_sfmt != g_want) VKRED_ONCE(95, "the surface offers no format %d for the window texture: its picture is %s", g_want, g_want == VK_FORMAT_R8G8B8A8_SRGB ? "darker" : "lighter");
     g_sext = (VkExtent2D){(uint32_t)ANativeWindow_getWidth(w), (uint32_t)ANativeWindow_getHeight(w)};   // the window as it is now; Android's compositor rotates (identity transform)
     if (!g_sext.width || !g_sext.height) g_sext = caps.currentExtent;
-    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
+    uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (g_gen_images && n < 8) n = n + (uint32_t)g_gen_images > 8 ? 8 : n + (uint32_t)g_gen_images;   // (g_simg holds 8)
+    if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount;
     int want = 1; { const char *e = getenv("DM_VK_PRETRANSFORM"); if (e && *e) want = atoi(e) != 0; }
     VkSurfaceTransformFlagBitsKHR turn = (VkSurfaceTransformFlagBitsKHR)(caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR));
     g_pre = want && turn && (caps.supportedTransforms & turn) && V.has_dynrender && rot_setup() ? turn : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -264,7 +267,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 // With a theme in the APK (overlay_theme.c), the gamepad is its sprites instead: an atlas per layout in a texture of its own (g_tt), uploaded once, every
 // control drawn from it on each present; the procedural layer is then only the menu's panel, the dimming and the counter.
 enum { SP_DISC = OV_N, SP_BLACK, SP_WHITE, SP_ACCENT, SP_GREEN, SP_AMBER, SP_RED, SP_GREY, SP_N };   // (black, white, accent: solid blocks, the dimming and the layout editor's frames; green, amber, red, grey: the frame-time graph's bars and target line)
-#define OV_FPS_CHARS "0123456789 FPS-CBATOURNIQM.DELGV"   // (the temperature rows: "SOC 52C", "BAT 38C"; the driver row: "TURNIP 27.0.0", "QCOM 512.676.53", "NVIDIA ...", "ID 1AB2 ...")
+#define OV_FPS_CHARS "0123456789 FPS-CBATOURNIQM.DELGV>"   // (with frame generation "FPS 30 > 60"; the temperature rows: "SOC 52C", "BAT 38C"; the driver row: "TURNIP 27.0.0", "QCOM 512.676.53", "NVIDIA ...", "ID 1AB2 ...")
 static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkSampler samp; VkDescriptorSetLayout dsl; VkPipelineLayout layout; VkDescriptorPool pool; VkDescriptorSet set;
                 VkPipeline pipe; VkFormat pfmt; uint32_t w, h, sh, pw, ph, gh, gs, gl, cpr, pad; int fk; VkBuffer up; VkDeviceMemory upm; uint8_t *px, *map; uint64_t panel; int uploaded, lay, cver; float sp[SP_N][4];
                 VkRenderPass rp; VkFramebuffer fb[8]; VkImageView fbview[8]; VkExtent2D fbext[8]; } g_ov;
@@ -307,6 +310,7 @@ static void fg_note(void) {
     atomic_store_explicit(&g_fg_head, h + 1, memory_order_release);
 }
 static _Atomic uint64_t g_fps_frames;   // the game's frames shown (mtl_present), which the counter counts
+static _Atomic uint64_t g_fps_shown;    // the frames put on screen (present_frame), generated ones too: the counter's second number with frame generation on
 static int ov_round(const ov_ctl *c) { return c->w == c->h; }
 static uint32_t ov_layout_sprites(uint32_t w, uint32_t h) {   // places the sprites, returns the strip's height
     // in rows under the gamepad: a sprite that does not fit in w starts a new row (large controls, or the layout editor's, on a narrow raster would otherwise put the
@@ -452,6 +456,7 @@ static const char *ovm_label(int it) {
     case OVM_IMPORT: return TR("Import save", "导入存档");
     case OVM_PAD: return TR("Face buttons", "按键布局");
     case OVM_EXTERNAL_SIZE: return TR("External resolution", "外屏分辨率");
+    case OVM_FG: return TR("Frame gen", "插帧");
     case OVM_MENU_BTN: return TR("Menu button", "菜单键");
     case OVM_AUDIO: return TR("Audio output", "音频输出");
     case OVM_ZONE: return TR("Stick area", "摇杆区域");
@@ -495,11 +500,13 @@ static const char *ovm_menu_btn(int i) { return i ? TR("Auto-hide", "自动隐�
 static const char *ovm_seg(int it, int i) { return it == OVM_DISPLAY ? ovm_display(i) : it == OVM_MODE ? ovm_mode(i) : it == OVM_PAD ? ovm_pad(i) : it == OVM_ZONE ? ovm_zone(i) : ovm_menu_btn(i); }   // a segmented row's names
 static int ovm_segs(int it) { return it == OVM_DISPLAY ? OV_DISPLAY_N : it == OVM_MODE || it == OVM_PAD || it == OVM_ZONE || it == OVM_MENU_BTN ? 2 : 0; }   // its segments (0: not a segmented row)
 static float ovm_seg_w(int it, int is) { float w = 0; for (int k = 0; k < ovm_segs(it); k++) w = fmaxf(w, cv_text_w(ovm_seg(it, k), is)); return w; }   // the widest one's text
-static int ov_val_n(int it) { return it == OVM_POS ? FPSO_POS_N : it == OVM_COLOUR ? FPSO_COLOUR_N : it == OVM_OUTLINE ? FPSO_OUTLINE_N : it == OVM_SIZE ? FPSO_SIZE_N : 0; }   // the choice rows' values
+static int ov_val_n(int it) { return it == OVM_POS ? FPSO_POS_N : it == OVM_COLOUR ? FPSO_COLOUR_N : it == OVM_OUTLINE ? FPSO_OUTLINE_N : it == OVM_SIZE ? FPSO_SIZE_N : it == OVM_FG ? OV_FG_MAX : 0; }   // the choice rows' values (OVM_FG: Off, 2x, 3x, 4x)
 static const char *ov_val_name(int it, int v) {
+    static const char *const fgs[OV_FG_MAX] = {"Off", "2x", "3x", "4x"};
+    if (it == OVM_FG) return fgs[v];
     return it == OVM_POS ? FPSO_POS_NAMES[v] : it == OVM_COLOUR ? FPSO_COLOUR_NAMES[v] : it == OVM_OUTLINE ? FPSO_OUTLINE_NAMES[v] : FPSO_SIZE_NAMES[v];
 }
-static int ov_val_cur(int it, int o) { return it == OVM_POS ? fpso_pos(o) : it == OVM_COLOUR ? fpso_colour(o) : it == OVM_OUTLINE ? fpso_outline(o) : fpso_size(o); }
+static int ov_val_cur(int it, int o) { return it == OVM_FG ? dm_video_fg() - 1 : it == OVM_POS ? fpso_pos(o) : it == OVM_COLOUR ? fpso_colour(o) : it == OVM_OUTLINE ? fpso_outline(o) : fpso_size(o); }
 static float ov_val_w(int it, int is) {   // the widest value's width
     float w = 0; for (int v = 0; v < ov_val_n(it); v++) w = fmaxf(w, cv_text_w(ov_val_name(it, v), is)); return w;
 }
@@ -610,9 +617,22 @@ static void ov_menu_panel(const ov_canvas *cv, int st, int position) {
             cv_text(target, x1 - cv_text_w(v, vs), cy, v, vs, C_WHITE);
         } else if (ov_val_n(it)) {   // the counter's corner, colour, outline and size: the value in a pill
             int cur = ov_val_cur(it, fo); const char *nm = ov_val_name(it, cur); float pw = ov_val_w(it, is) + 2 * sh, hh = rh * 0.46f;
-            cv_rrect(target, x1 - pw, cy - hh / 2, x1, cy + hh / 2, hh / 2, C_OFF);
+            float gut = it == OVM_FG ? sh * 1.7f : 0, px1 = x1 - gut;   // a spin box keeps a gutter right of its pill for the arrow
+            cv_rrect(target, px1 - pw, cy - hh / 2, px1, cy + hh / 2, hh / 2, C_OFF);
             const uint8_t *tc = C_WHITE, rgb[4] = {FPSO_RGB[fpso_colour(fo)][0], FPSO_RGB[fpso_colour(fo)][1], FPSO_RGB[fpso_colour(fo)][2], 255};
-            cv_text(target, x1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : tc);
+            cv_text(target, px1 - pw + (pw - cv_text_w(nm, is)) / 2, cy, nm, is, it == OVM_COLOUR ? rgb : tc);
+            if (it == OVM_FG) {   // a spin box: an arrow outside each side of the pill, greyed out at its end (left at Off, right at 4x)
+                static const uint8_t C_GREY[4] = {96, 96, 96, 255};   // disabled grey
+                float ah = hh * 0.70f, aw = ah * 0.6f, lx = px1 - pw - gut * 0.5f, rx = x1 - gut * 0.5f;
+                for (int k = 0; k < 2; k++) {
+                    const uint8_t *ac = (k ? cur >= OV_FG_MAX - 1 : cur <= 0) ? C_GREY : C_WHITE;
+                    float ex = k ? rx : lx;   // the arrow's centre; the left one points left, the right one right
+                    for (int j = 0; j < (int)ceilf(ah); j++) {
+                        float f = 1.0f - fabsf((j + 0.5f) / ah * 2 - 1), w = aw * f;
+                        cv_rrect(target, ex + (k ? -aw / 2 : aw / 2 - w), cy - ah / 2 + j, ex + (k ? -aw / 2 + w : aw / 2), cy - ah / 2 + j + 1, 0.5f, ac);
+                    }
+                }
+            }
         } else if (btn) {   // a button
             float bw = cv_text_w(btn, is) + 2 * sh, b[4] = {x1 - bw, cy - rh * 0.30f, bw, rh * 0.60f}; cv_button(target, b, btn, 0, 0);
         } else if (ovm_segs(it)) {   // segments, the current one filled: handheld (performance) | docked (resolution); by position | by label; circle | half screen; fit | fill | stretch; shown | auto-hide
@@ -859,13 +879,15 @@ static void ov_fps_graph(VkCommandBuffer cb, float x0, float x1, float y0, float
     ov_fps_blk(cb, SP_GREY, x0, ly - t / 2, x1, ly + t / 2, 0.85f);
 }
 static void ov_fps(VkCommandBuffer cb, int64_t now) {   // one value a row: FPS, then the chip's and the battery's temperature where the device gives them, the driver
-    static uint64_t n0; static int64_t t0; static int fps = -1;
-    uint64_t n = atomic_load(&g_fps_frames);
-    if (!t0 || now - t0 > 2000000000ll) { t0 = now; n0 = n; fps = -1; }   // the first frame, or after a pause in the presents (the menu, the background): measure anew
-    else if (now - t0 >= 500000000ll) { fps = (int)((double)(n - n0) * 1e9 / (double)(now - t0) + 0.5); t0 = now; n0 = n; }
+    static uint64_t n0, s0; static int64_t t0; static int fps = -1, sps = -1;
+    uint64_t n = atomic_load(&g_fps_frames), sn = atomic_load(&g_fps_shown);
+    if (!t0 || now - t0 > 2000000000ll) { t0 = now; n0 = n; s0 = sn; fps = sps = -1; }   // the first frame, or after a pause in the presents (the menu, the background): measure anew
+    else if (now - t0 >= 500000000ll) { fps = (int)((double)(n - n0) * 1e9 / (double)(now - t0) + 0.5); sps = (int)((double)(sn - s0) * 1e9 / (double)(now - t0) + 0.5); t0 = now; n0 = n; s0 = sn; }
     int o = dm_fps_opts(), want = fpso_rows(o);
     char rows[4][32]; int nr = 0, hot[4] = {0};
-    if (want & FPSO_FPS) { if (fps < 0) snprintf(rows[nr++], 32, "FPS --"); else snprintf(rows[nr++], 32, "FPS %d", fps > 999 ? 999 : fps); }
+    if (want & FPSO_FPS) { if (fps < 0) snprintf(rows[nr++], 32, "FPS --");
+        else if (dm_video_fg() > 1) snprintf(rows[nr++], 32, "FPS %d > %d", fps > 999 ? 999 : fps, sps > 999 ? 999 : sps);   // with frame generation: the game's, then the screen's
+        else snprintf(rows[nr++], 32, "FPS %d", fps > 999 ? 999 : fps); }
     int soc = -1000, bat = -1000; if (want & (FPSO_SOC | FPSO_BAT)) dm_android_temps(&soc, &bat);   // front_android.c: the chip's hottest CPU / GPU zone and the battery, whole degrees C (-1000: not known)
     // red from where it is dangerously hot: the chip at 80 C (phones throttle hard in the high 80s), the battery at 45 C (Android's warnings and charging limits)
     if ((want & FPSO_SOC) && soc > -100 && soc < 1000) { hot[nr] = soc >= 80; snprintf(rows[nr++], 32, "SOC %dC", soc); }
@@ -1415,6 +1437,7 @@ static void lp_take(uint32_t k) {   // the slot's fence has signalled: its copy 
     else VKLOG("[perf] input to screen, probe %llu: no frame stood out of the change before the event (%d pixels a frame)", (unsigned long long)g_lp.ev_n, before);
     g_lp.ev_on = 0; g_lp.ev_base = 0; atomic_store(&g_lp.ev_ns, 0);
 }
+static int g_gen_now;   // present_window is showing a generated frame
 static void present_window(vkimg_t *im, const int crop[4], double period, uint64_t ticket) {   // period: the game's frame period (s); < 0 for a redraw (ticket 0)
     if (period >= 0 && pace_drop_take()) return;   // left out for latency (pace_cadence): the next frame takes its vsync
     uint32_t k = g_pi++ % 8;
@@ -1455,10 +1478,11 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     int sr = sr_on() && dw * 16 >= cw * 17 && V.has_dynrender && im->samples == 1 && im->layers == 1 && im->d == 1 && sr_ready(k, im);
     static int sr_was = -1, sr_ws = -1; static uint32_t sr_lw, sr_ldw;   // the log follows the switch, a new picture size and a new sharpness, not every frame
     int sh = sr ? sr_sharp() : 0;
-    if (sr && (sr_was != 1 || sr_lw != im->w || sr_ldw != (uint32_t)dw || sr_ws != sh))
+    int logs = !g_gen_now;   // (a generated frame is the game's picture without its unused part: another size, no change to log)
+    if (logs && sr && (sr_was != 1 || sr_lw != im->w || sr_ldw != (uint32_t)dw || sr_ws != sh))
         VKLOG("[perf] super resolution on: SGSR 1.0 (edge direction) %ux%u into %ux%u, sharpness %d%%", im->w, im->h, (uint32_t)dw, (uint32_t)dh, sh);
-    else if (!sr && sr_was == 1) VKLOG("[perf] super resolution off: the blit scales the picture");
-    sr_was = sr; sr_lw = im->w; sr_ldw = (uint32_t)dw; sr_ws = sh;
+    else if (logs && !sr && sr_was == 1) VKLOG("[perf] super resolution off: the blit scales the picture");
+    if (logs) { sr_was = sr; sr_lw = im->w; sr_ldw = (uint32_t)dw; sr_ws = sh; }
     VkImageLayout lay;
     if (sr) {
         // One rendering scope for the upscale and the overlay: dynamic rendering needs no render pass, and the game's picture is read (12 taps) and
@@ -1552,12 +1576,40 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     r = vkQueuePresentKHR(V.q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
     pthread_mutex_unlock(&g_vk_queue_mu);
+    if (r >= 0 && period >= 0) atomic_fetch_add_explicit(&g_fps_shown, 1, memory_order_relaxed);
     lat_mark(ticket, 3);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
     else if (r == VK_SUBOPTIMAL_KHR && g_pre != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {   // the device turned over (ROTATE_90 <-> ROTATE_270): a swapchain for the new turn
         VkSurfaceCapabilitiesKHR c; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.pd, g_surf, &c);
         if ((c.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) != (VkSurfaceTransformFlagsKHR)g_pre) swap_destroy();
     }
+}
+// A game frame with the pictures generated between it and the one before (gfx_vk_framegen.c), each on screen for an equal share of the frame's period. Never more
+// pictures than the display has vsyncs in a period: at 60 Hz a 30 fps game gets one between, whatever the menu asks for, and a 60 fps game none (and no GPU work)
+static int gen_count(double period) {
+    static uint64_t refresh;   // the display's last known vsync: a new swapchain starts without one (pace_reset)
+    if (g_refresh_ns) refresh = g_refresh_ns;
+    int n = dm_video_fg(); if (n <= 1 || period <= 0) return 1;
+    int most = (int)(period * 1e9 / (refresh ? (double)refresh : 1e9 / 60) + 0.25);   // (60 Hz until the display has said)
+    return most < 1 ? 1 : n < most ? n : most;
+}
+static int pq_waiting(void);   // game frames queued behind the one being presented
+static void present_frame(vkimg_t *im, const int crop[4], double period, uint64_t at, uint64_t ticket) {
+    int on = dm_video_fg() > 1, n = gen_count(period), made = 0;
+    if (!on) vk_framegen_off();
+    else if (n <= 1) vk_framegen_rest();
+    else made = vk_framegen_frame(im, crop, at, period);
+    // the swapchain grows for the pictures between once they are made, and shrinks only when the player turns them off: a game that changes its frame rate does not remake it
+    int more = !on ? 0 : made && n - 1 > g_gen_images ? n - 1 : g_gen_images;
+    if (more != g_gen_images) { g_gen_images = more; swap_destroy(); if (!swap_make()) return; }
+    // Game frames that already wait behind this one (a present took long) are shown first, each for the shorter time: with a picture generated for every one of them the
+    // queue never empties, and the game stays a frame later on screen (after a 150 ms stall at 30 fps, 298 of 300 still had one waiting)
+    int late = pq_waiting() > 0, between = made && !late ? n - 1 : 0;
+    for (int k = 1; k <= between; k++) {
+        vkimg_t *b = vk_framegen_between(k, n);
+        if (b) { g_gen_now = 1; present_window(b, NULL, period / n, 0); g_gen_now = 0; if (!g_swap && !swap_make()) return; }
+    }
+    present_window(im, crop, made || late ? period / n : period, ticket);
 }
 // headless frame shots
 static int shot_wanted(uint64_t n) {
@@ -1599,9 +1651,10 @@ void vk_window_lost(void) { pthread_mutex_lock(&g_present_mu); swap_destroy(); g
 // swapchain's fences (a FIFO swapchain blocks there until a vsync); the window texture is not drawn again before its blit, because NVN's acquire waits for
 // its ticket (mtl_present_wait), and the blit's submission comes after the frame's own on the one queue. DM_VK_SYNC_PRESENT=1 presents on the game thread.
 #define PQ_N 4
-static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n; double period; } g_pq[PQ_N];
+static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n, at; double period; } g_pq[PQ_N];   // at: when the game gave it (mono_ns)
 static uint64_t g_pq_head, g_pq_tail, g_pq_done;   // queued [tail, head), presents up to ticket g_pq_done are blitted
 static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
+static int pq_waiting(void) { pthread_mutex_lock(&g_pq_mu); int n = (int)(g_pq_head - g_pq_tail) - 1; pthread_mutex_unlock(&g_pq_mu); return n; }
 // While the game is held (the pause menu) no frame comes: dm_overlay_redraw presents the last one again with what the overlay now shows.
 static _Atomic int g_redraw;
 void dm_overlay_redraw(void) { atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
@@ -1627,7 +1680,7 @@ static void *present_thread(void *arg) {
         }
         typeof(g_pq[0]) e = g_pq[g_pq_tail % PQ_N];
         pthread_mutex_unlock(&g_pq_mu);
-        if (e.im) { last = e; pthread_mutex_lock(&g_present_mu); if (swap_make()) present_window(e.im, e.has_crop ? e.crop : NULL, e.period, e.n); pthread_mutex_unlock(&g_present_mu); }
+        if (e.im) { last = e; pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(e.im, e.has_crop ? e.crop : NULL, e.period, e.at, e.n); pthread_mutex_unlock(&g_present_mu); }
         pthread_mutex_lock(&g_pq_mu); g_pq_tail++; g_pq_done = e.n; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
     }
     return NULL;
@@ -1637,14 +1690,14 @@ static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, doub
     static int sync = -1; static pthread_once_t once = PTHREAD_ONCE_INIT;
     if (sync < 0) sync = getenv("DM_VK_SYNC_PRESENT") != NULL;
     if (sync || !dm_front_window()) {   // headless: nothing to show; or presenting on this thread
-        if (sync && im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_window(im, crop, period, n); pthread_mutex_unlock(&g_present_mu); }
+        if (sync && im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_frame(im, crop, period, mono_ns(), n); pthread_mutex_unlock(&g_present_mu); }
         pthread_mutex_lock(&g_pq_mu); if (g_pq_tail == g_pq_head) g_pq_done = n; pthread_mutex_unlock(&g_pq_mu);   // done at once (after any queued ones)
         return n;
     }
-    pthread_once(&once, present_thread_start);
+    pthread_once(&once, present_thread_start); uint64_t at = mono_ns();
     pthread_mutex_lock(&g_pq_mu);
     while (g_pq_head - g_pq_tail >= PQ_N) pthread_cond_wait(&g_pq_cv, &g_pq_mu);   // never more than PQ_N frames behind
-    typeof(g_pq[0]) *e = &g_pq[g_pq_head % PQ_N]; e->im = im; e->n = n; e->period = period; e->has_crop = crop != NULL; if (crop) memcpy(e->crop, crop, sizeof e->crop);
+    typeof(g_pq[0]) *e = &g_pq[g_pq_head % PQ_N]; e->im = im; e->n = n; e->at = at; e->period = period; e->has_crop = crop != NULL; if (crop) memcpy(e->crop, crop, sizeof e->crop);
     g_pq_head++; pthread_cond_broadcast(&g_pq_cv);
     pthread_mutex_unlock(&g_pq_mu);
     return n;
@@ -1666,6 +1719,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     static int game_rate = -1; static uint64_t game_rate_at; double wperiod = period;
     if (game_rate < 0 || g_presents - game_rate_at >= 60) { game_rate = dm_pacing_window_game_rate(); game_rate_at = g_presents; }
     if (game_rate) { int nvn_game_fps(void); int gf = nvn_game_fps(); if (gf > 0 && 1.0 / gf < wperiod) wperiod = 1.0 / gf; }
+    if (dm_video_fg() > 1) wperiod /= dm_video_fg();   // the window shows the generated frames too: a display that can go faster for them should
     static ANativeWindow *rate_win; static double rate_period, want_period; static uint64_t want_since;
     if (wperiod != want_period) { want_period = wperiod; want_since = g_presents; }
     if (g_win && (g_win != rate_win || (wperiod != rate_period && (wperiod < rate_period || g_presents - want_since >= 60)))) { rate_win = g_win; rate_period = wperiod; dm_perf_window(g_win, wperiod > 0 ? 1.0 / wperiod : 60); }

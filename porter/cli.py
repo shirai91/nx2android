@@ -70,6 +70,9 @@ def _parser():
                     help='GB (0-48) of extra guest address space (the alias region) for a game with virtual address memory, for a game whose log shows '
                          '"AllocateAddressRegion refused (0x1803)" before it crashes; it uses no memory (default: 8 for a game version the profile was not '
                          'brought up on, none for one it was)')
+    po.add_argument('--lossless-dll', default=None, metavar='FILE',
+                    help="frame generation: packs the shaders of your own Lossless Scaling's Lossless.dll (Steam; the library itself is not packed), and the pause "
+                         "menu's Game tab gets the Frame gen row, off until you turn it on (Vulkan; default: none)")
     _romfs_at(po, 'with --install: ')
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
