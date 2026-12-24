@@ -283,6 +283,8 @@ void vk_init(void) {
     VkPhysicalDeviceFeatures2 fx = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &fdv};
     vkGetPhysicalDeviceFeatures2(V.pd, &fx);
     V.has_divisor = div_ext && fdv.vertexAttributeInstanceRateDivisor;
+    V.has_float16 = v12 ? f12.shaderFloat16 : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES)[0];
+    V.has_storage_fmts = ff.features.shaderStorageImageExtendedFormats && ff.features.shaderStorageImageWriteWithoutFormat;
     if (!V.has_divisor) VKLOG("no vertexAttributeInstanceRateDivisor (%s): vertex streams stepping per N > 1 instances are read per instance", div_ext ? div_ext : "no vertex attribute divisor extension");
     else if (div_ext[3] == 'K') {   // the KHR one says whether a draw may start past instance 0 with such a stream (the EXT one always may)
         VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR dvp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR};
@@ -385,6 +387,7 @@ void vk_init(void) {
     slots_init();
     completion_start();
     memlog_start();
+    vk_framegen_probe();
     { void crash_handlers_check(const char *when); crash_handlers_check("after the Vulkan device was made"); }   // (again at present 600, gfx_vk_present.c: the shader compiler loads with the first pipelines)
 }
 const void *vk_sg_pin(VkShaderStageFlagBits stage, const uint32_t *local) {

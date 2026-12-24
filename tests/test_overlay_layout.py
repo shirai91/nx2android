@@ -23,7 +23,8 @@ class OverlayLayout(unittest.TestCase):
 #include "overlay_layout.h"
 static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, mode_available = 1, ui_zh;
 int dm_ui_zh(void) { return ui_zh; }
-static int extra_available;
+static int extra_available, fg_available;
+int dm_menu_fg_available(void) { return fg_available; }
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_mode_available(void) { return mode_available; }
@@ -132,6 +133,12 @@ int main(void) {
     assert(ov_menu_scroll_rowrect(panel, 1, offset, 8, hit));
     assert(ov_menu_scroll_row_at(hit[0]+hit[2]/2, hit[1]+hit[3]/2, 1280, 720, 1, offset) == 8);
     extra_available = 0;
+    // Frame gen only in an app ported with --lossless-dll, on a device that runs it
+    assert(ov_menu_body_count(1) == 7);
+    fg_available = 1;
+    assert(ov_menu_item(1, 9) == OVM_FG && ov_menu_body_count(1) == 8);
+    fg_available = 0;
+    assert(ov_menu_item(1, 9) == -1);
     const float screens[][2] = {{915, 412}, {1216, 760}, {2400, 1080}, {1080, 2400}};
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
         float W = screens[s][0], H = screens[s][1], step = H / OVE_GRID_ROWS, p[4];

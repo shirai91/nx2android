@@ -1,6 +1,7 @@
 // Android port: the Vulkan backend behind the replay interface of nvn_mtl.h (what nvn_mtl.m implements on Metal).
 // Files: gfx_vk_core.c (device, memory pools, submissions, completion), gfx_vk_tex.c (formats, textures, samplers, registration tables),
 // gfx_vk_shader.c (shader bundle, modules, layouts), gfx_vk_exec.c (command replay: passes, pipelines, descriptors, draws, copies; one file a section, gfx_vk_exec_<section>.inc), gfx_vk_present.c (window, swapchain),
+// gfx_vk_framegen.c (frame generation between the presents, its passes planned in gfx_vk_framegen_plan.h),
 // gfx_vk_quirks.c (the GPU driver and its quirk table).
 // Version 1 is correct-first: whole-pipeline barriers between passes, full pipelines with a small dynamic state set, descriptor sets per draw.
 #pragma once
@@ -55,6 +56,7 @@ typedef struct {
     int has_hqreset, oq_precise;   // hostQueryReset (the occlusion ring's slots go back on the completion thread) and occlusionQueryPrecise (exact counts, not just nonzero)
     int has_vp_out;        // VK_EXT_shader_viewport_index_layer enabled: vertex shaders may write ViewportIndex with its capability, the translator's (gfx_vk_shader.c spv_strip_vpi)
     int has_divisor;       // vertexAttributeInstanceRateDivisor (VK_EXT_vertex_attribute_divisor or the KHR one): streams stepping per N instances (build_pipeline)
+    int has_float16, has_storage_fmts;   // shaderFloat16; storage images of the extended formats that a shader may also write without naming a format (gfx_vk_framegen.c)
     float max_aniso;
     // subgroups (vk_init): VkPhysicalDeviceSubgroupProperties' size, stages, operations and quadOperationsInAllStages; VkPhysicalDeviceSubgroupSizeControlProperties'
     // range and maxComputeWorkgroupSubgroups; DM_VK_SUBGROUP_PIN's required size (sg_pin) and the stages it is given to (vk_sg_pin)
@@ -230,6 +232,12 @@ void vk_end_pass(void);     // close an open render pass
 // ---- presentation (gfx_vk_present.c) ----
 void vk_present_init(void);
 uint64_t vk_present(const tex_t *t, double period, const int crop[4]);
+// ---- frame generation (gfx_vk_framegen.c); all but the probe on the present thread, under its lock ----
+void vk_framegen_probe(void);                                    // vk_init: whether the device can run it
+int vk_framegen_frame(vkimg_t *im, const int crop[4]);           // the next game frame; 1 when pictures between it and the one before can be made
+vkimg_t *vk_framegen_between(int k, int n);                      // the picture at k/n of the way between them; NULL when it was not made
+void vk_framegen_rest(void);                                     // the next frame does not follow the last one
+void vk_framegen_off(void);                                      // turned off: its images are freed
 enum { PT_DISPATCH = 0xd15 };   // vk_pass_ts: a dispatch timed as a pass (its format field)
 
 

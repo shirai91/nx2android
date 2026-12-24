@@ -126,6 +126,14 @@ class PortTab(QWidget):
         for text, value in (('the game\'s own', ''), ('21:9', '21:9'), ('32:9', '32:9')): self.aspect.addItem(text, value)
         aspect = with_info(self.aspect, 'The picture\'s aspect for a mod that makes the game draw a wider scene into its 16:9 frame (an ultrawide mod: 21:9).\n'
                                         'The pause menu\'s Display Fit and Fill keep it; Stretch fills the screen. Type W:H for another.')
+        self.framegen = QCheckBox('Frame generation (Lossless Scaling): the pause menu\'s Game tab offers Frame gen 2x/3x/4x')   # porter port --lossless-dll
+        self.framegen.setToolTip('The frame generation shaders of your own Lossless Scaling\'s Lossless.dll (Steam) go in the APK; never the DLL itself.\n'
+                                 'Unticked: the app has no frame generation (the Frame gen row is not shown).')
+        self.lossless_dll = QLineEdit()
+        self.lossless_dll.setPlaceholderText('Lossless.dll from your Lossless Scaling folder (steamapps/common/Lossless Scaling)')
+        self.lossless_row = path_row(self.lossless_dll, self.pick_lossless_dll)
+        self.framegen.toggled.connect(self.lossless_row.setEnabled)
+        self.lossless_row.setEnabled(False)
         self.mt_replay = QCheckBox('Multithread replay: record the game\'s Vulkan commands on a thread of their own (faster in busy scenes; port again to turn it off)')   # porter port --mt-replay
         self.debug = QCheckBox('Development build (debuggable, debug information, DM_CTL key presses)')
         self.experimental = QCheckBox('Experimental: try a game that is not ported to Android yet (it may not start)')
@@ -147,6 +155,7 @@ class PortTab(QWidget):
         f.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
         f.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
         f.addRow('Mods', path_row(self.mods, self.pick_mod_file, self.pick_mod_folder, 'Folder…')); f.addRow('Picture aspect', aspect)
+        f.addRow('', self.framegen); f.addRow('Lossless.dll', self.lossless_row)
         f.addRow('', self.fps60); f.addRow('', self.touch); f.addRow('', self.no_menu_button); f.addRow('', self.mt_replay); f.addRow('', self.debug); f.addRow('', self.experimental)
         scroll = FitScroll(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setMinimumHeight(120); scroll.setWidget(inner); scroll.fit()   # the options scroll only when the window is too short for them, so the tab fits a 1080p screen
@@ -202,6 +211,10 @@ class PortTab(QWidget):
 
     def pick_mod_folder(self):
         self.add_mod(QFileDialog.getExistingDirectory(self, 'Mod folder', str(Path.home())))
+
+    def pick_lossless_dll(self):
+        p = QFileDialog.getOpenFileName(self, 'Lossless.dll', self.lossless_dll.text() or str(Path.home()), 'Lossless Scaling (Lossless.dll);;DLL (*.dll)')[0]
+        if p: self.lossless_dll.setText(p)
 
     def pick_out(self):
         d = QFileDialog.getExistingDirectory(self, 'Output folder', self.out.text() or self.folder.text() or str(Path.home()))
@@ -281,6 +294,11 @@ class PortTab(QWidget):
         for m in filter(None, (x.strip() for x in self.mods.text().split(MOD_SEP.strip()))): args += ['--mod', m]
         aspect = self.aspect.currentData() if self.aspect.currentText() == self.aspect.itemText(self.aspect.currentIndex()) else self.aspect.currentText().strip()
         if aspect: args += ['--aspect', aspect]
+        if self.framegen.isChecked():
+            dll = self.lossless_dll.text().strip()
+            if not dll or not Path(dll).is_file():
+                QMessageBox.warning(self, 'Frame generation', 'Choose your Lossless Scaling\'s Lossless.dll, or untick Frame generation.'); return
+            args += ['--lossless-dll', dll]
         if self.debug.isChecked(): args.append('--debug')
         if self.experimental.isChecked() and not self.info.get('supported'): args.append('--experimental')
         self.run(args)
