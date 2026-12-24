@@ -1,0 +1,35 @@
+# Saints Row: The Third - The Full Package (Volition engine), SDK 5, update v458752 = 1.6.1. Values from the survey; the heap region from the heap the game asks for, checked by a run on a Lenovo Legion Tab.
+
+# ---- Identity ----
+title_id	0100DE600BEEE000
+program_id	0100DE600BEEE000
+
+# ---- App ----
+name	Saints Row: The Third - The Full Package
+ipa	SaintsRowTheThirdTheFullPackage.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v458752	1.6.1	main=a8631edcc001304592b3843f661f9b2d	sdk=d32250c35c0ed7a04f560320b32d9c41
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (GLSLC)
+modules	main sdk
+romfs_marker	sr3/packfiles/nx64/cache/voices.vpp_nx64
+zip_store	.bik:.vpp_nx64:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+# the game asks for a 2.92 GB heap (SetHeapSize 0xbae00000): a 3 GB heap region, the alias region takes the rest of the block
+mem_alias	0x60000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/sr3/=sr3
+shader_note	Saints Row: The Third - The Full Package shaders

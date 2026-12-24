@@ -17,7 +17,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_TOUCH_STATES=16` | GetTouchScreenStates hands back this many entries (1-16; unset = 1), the newest state repeated: Okami HD drops a held finger unless more than 8 history entries … |
-| `DM_VK_LIN_COPY_BACK=1` | 1 = a texture copy into a LINEAR texture in CPU-visible memory also copies the region back to its storage, so the CPU reads what the GPU copied … |
+| `DM_VK_LIN_COPY_BACK=1` | 1 = a texture copy into a LINEAR (or 1x1) texture in CPU-visible memory also copies the region back to its storage, so the CPU reads what the GPU copied … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

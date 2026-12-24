@@ -18,7 +18,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 |---|---|
 | `docked=0` | pause menu default on first launch: docked mode (1) or handheld mode (0) |
 | `DM_DYN_SCALE=low` | the host's dynamic resolution: a level for a profile's env row, `low` (lowest scale 0.85 against 90% of the frame time), `medium` (0.70, 85%) or `high` (0.50, … |
-| `DM_VK_LIN_COPY_BACK=1` | 1 = a texture copy into a LINEAR texture in CPU-visible memory also copies the region back to its storage, so the CPU reads what the GPU copied … |
+| `DM_VK_LIN_COPY_BACK=1` | 1 = a texture copy into a LINEAR (or 1x1) texture in CPU-visible memory also copies the region back to its storage, so the CPU reads what the GPU copied … |
 | `DM_VK_UBO_COMPONENT=1` | 1 = fragment shaders' uniform buffer loads that pick a vector component at a non-constant index load the whole vector and take the component with … |
 | `DM_VK_ZC_CHUNK_MB=512` | the chunk size in MB that a memory pool over it is cut into (unset: 256 MB, or the largest of 128 / 64 / 32 MB that this gralloc takes when it refuses 256 MB, … |
 
