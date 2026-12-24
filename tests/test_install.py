@@ -108,6 +108,28 @@ class RomfsAt(unittest.TestCase):
         install.install(self.apk, self.data, 'adb', **kw)
         return dev
 
+    def test_container_paths_and_peak_space(self):
+        name = 'romfs-' + 'a' * 64 + '.nxrf'
+        shutil.rmtree(self.data / 'RomFS')
+        (self.data / 'RomFS').mkdir()
+        image = self.data / 'RomFS' / name
+        size = (4 << 20) + 1
+        image.write_bytes(b'x' * size)
+        env = f'DM_ROMFS_IMAGE={name}\n'
+        (self.data / 'env.txt').write_text(env)
+        man = datapack.read_manifest(self.data)
+        man.update(image=dict(name=name), parts=dict(RomFS=datapack.part_key(self.data, 'RomFS')), bytes=size + 14)
+        (self.data / datapack.MANIFEST).write_text(json.dumps(man))
+        for at, path in [('app', FILES + '/RomFS'), ('sd', '/storage/ABCD-1234' + FILES[7:] + '/RomFS'), (DUMP, DUMP)]:
+            dev = self.run_on(Device(), romfs_at=at, romfs_push=at == DUMP)
+            self.assertEqual(dev.remote_sizes(path), {name: size})
+            self.assertIn(env, dev.text[FILES + '/env.txt'])
+        with self.assertRaisesRegex(BuildError, 'free'):
+            self.run_on(Device({f'{FILES}/RomFS/old': size}, free=100))
+        self.run_on(Device({f'{FILES}/RomFS/{name}': size - 10}, free=100))
+        image.unlink()
+        with self.assertRaisesRegex(BuildError, 'incomplete'): self.run_on(Device())
+
     def test_target(self):   # absolute folders in shared storage; app (or the files folder's own RomFS) for the files folder; folders the app cannot read refused at once
         self.assertEqual(install.romfs_target('/sdcard/Games/Pokopia/romfs/'), '/sdcard/Games/Pokopia/romfs')
         self.assertEqual(install.romfs_target('/storage/1234-ABCD/nx2a/x/../RomFS'), '/storage/1234-ABCD/nx2a/RomFS')

@@ -180,6 +180,9 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
     apk, data = Path(apk), Path(data)
     man = datapack.read_manifest(data)
     if not man: raise BuildError(f'not a data pack (no {datapack.MANIFEST}): {data}')
+    image = (man.get('image') or {}).get('name')
+    if image and datapack.romfs_sizes(data) != {image: man['parts']['RomFS']['bytes']}:
+        raise BuildError(f'{data}: missing, incomplete or mixed RomFS image. Port the game again.')
     if not apk.is_file(): raise BuildError(f'no APK: {apk}')
     if not adb_exe: raise BuildError('adb not found: install Android platform-tools, or set its path with `porter config adb <path>`')
     files = datapack.files_folder(man['package'])
@@ -249,9 +252,19 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
         elif not target and was and romfs_at == APP and (sd_dir or in_files is False): say(f'the RomFS is copied again from {was} into the app\'s files folder' + (f' ({"compressed" if packed else "not compressed"} pack)' if packed != was_packed else ''))
         if target:   # the RomFS is not pushed into the files folder; a copy an earlier install left there goes only after env.txt points elsewhere, so it is not counted as freed
             need = man['bytes'] - sum(rom.values()) - sum(s for r, s in have.items() if not r.startswith(datapack.ROMFS + '/'))
-            if push := sum(rom[r] for r in missing + other + changed):
+            if image: need = max(0, need)
+            push = sum(rom[r] for r in missing + other + changed)
+            if image and image in other: push = max(0, push - there[image])
+            if push:
                 if adb.same_volume('/sdcard', target): need += push
                 elif (tfree := adb.free_bytes(target)) is not None and push > tfree: raise BuildError(f'{target}\'s volume has {tfree / 2**30:.1f} GB free; the RomFS needs {push / 2**30:.1f} GB more')
+        elif image:
+            # The earlier version stays until the new one has arrived. Only a partial copy
+            # of this exact image can count towards the bytes the new image will occupy.
+            size = man['parts']['RomFS']['bytes']
+            remaining = max(0, size - have.get(f'{datapack.ROMFS}/{image}', 0))
+            other_bytes = sum(s for r, s in have.items() if not r.startswith(datapack.ROMFS + '/'))
+            need = remaining + max(0, man['bytes'] - size - other_bytes)
         else: need = man['bytes'] - sum(have.values())
         if free is not None and need > free: raise BuildError(f'the device has {free / 2**30:.1f} GB free; the game needs {need / 2**30:.1f} GB more')
         if target and not replace_signer and adb.installed(man['package']):   # an update: the grant (the app's uid's, which the update keeps) before the APK goes in

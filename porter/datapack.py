@@ -15,6 +15,7 @@
 import json, os, shutil, time
 from pathlib import Path
 
+from porter import romfs_image
 from porter.upstream import settings_registry
 
 MANIFEST = 'nx2a-data.json'
@@ -63,7 +64,7 @@ def romfs_sizes(d):   # {path in the RomFS: size} of the pack in d, '/'-separate
     return {p.relative_to(r).as_posix(): p.stat().st_size for p in r.rglob('*') if p.is_file()} if r.is_dir() else {}
 
 
-def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, romfs_mods=(), language='en-US', languages=(), package=None, env=(), settings=None, files=None, profile_h=None, progress=None):
+def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, sysdata=None, romfs_mods=(), language='en-US', languages=(), package=None, env=(), settings=None, files=None, profile_h=None, progress=None, container=False, image_progress=None):
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; env: more env.txt rows, after the profile's; settings: settings.txt values over the profile's;
     languages: supported Switch language codes from the NACP when language is 'system'; files: {name in the pack: source} (fpslock.tsv, the button-icon font);
     romfs_mods: the RomFS roots of the player's mods, the first one read first (porter/mods.py);
@@ -73,6 +74,11 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
     if tmp.exists(): shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     n = b = 0
+    image = None
+    if container:
+        image, b, source_key = romfs_image.build(romfs, tmp / ROMFS, dst / ROMFS, (read_manifest(dst) or {}).get('image'), link_or_copy, image_progress)
+        n = 1
+        romfs = None
     for what, src, sub in (('the rewritten modules', patched, 'mods'), ('the RomFS', romfs, 'RomFS'), ('the DLC', aoc, 'aoc'), ('the system data', sysdata, 'sysdata'),
                            *((f'mod {i + 1}\'s RomFS files', m, f'{ROMFS_MODS}/{i}') for i, m in enumerate(romfs_mods))):
         if not src: continue
@@ -84,6 +90,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
             f'DM_LANG={language}']
     if language == 'system' and languages:
         rows.append('DM_LANG_SUPPORTED=' + ' '.join(languages))
+    if image: rows.append(f'DM_ROMFS_IMAGE={image}')
     if aoc: rows.append(f'DM_AOC_DIR={files_folder(package)}/aoc')
     if sysdata: rows.append(f'DM_SYSDATA={files_folder(package)}/sysdata')
     if romfs_mods: rows.append('DM_ROMFS_OVERLAY=' + ':'.join(f'{files_folder(package)}/{ROMFS_MODS}/{i}' for i in range(len(romfs_mods))))   # (hle_fs.c: the first root that has a file wins)
@@ -94,6 +101,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
     man = dict(title_id=profile.id, name=profile.name, package=package, version=version, display=display, language=language, requires=profile.requires,
                files=n, bytes=b, dlc=sorted(int(p.name) for p in aoc.iterdir() if p.is_dir() and p.name.isdigit()) if aoc else [],
                sysdata=sorted(p.name for p in sysdata.iterdir() if p.is_dir()) if sysdata else [], made=time.strftime('%Y-%m-%d %H:%M:%S'))
+    if image: man['image'] = dict(name=image, source=source_key, mtime_ns=(tmp / ROMFS / image).stat().st_mtime_ns)
     if profile_h: man['profile_h'] = profile_h
     if parts := {p: k for p in SEEDABLE if (k := part_key(tmp, p))}: man['parts'] = parts   # the content keys install's seeding compares
     (tmp / MANIFEST).write_text(json.dumps(man, indent=2), encoding='utf-8')
