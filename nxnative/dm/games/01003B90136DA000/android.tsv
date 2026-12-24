@@ -1,0 +1,17 @@
+# Shadowverse: Champion's Battle on Android.
+# 30 fps is the game's own rate and the default; `porter port --fps60` runs it at 60 (FPSLocker-Warehouse's config, presents on every display tick), at about 4.9 W against 3.3 W
+# for the whole AYN Odin 2 (twice the frames: GPU 71% against 37% at 401 MHz). Porting log:
+#   2026-12-24  boot aborted in nn::bcat::EnumerateDeliveryCacheDirectory (svcBreak): the host now answers "no directories delivered".
+#               97 shaders missing in play: compiled outputs stored raw in the TextAsset shader.switch.vfxsb (Data/resources.assets), which shader_split.py now reads.
+#               View shaking while walking: fps_locks.tsv.
+#               Crash 23 s after launch in main+0x177aa94 (a null callback): the garbage collector took a running thread for a stopped one and freed what it held (hle_thread.c).
+#               Crash while walking in the texture upload: a small sparse texture's padding read past its pool (gfx_vk_tex.c, nvn_tex_used_size).
+#   2026-12-25  clean install (no pipeline files, no save): 22 minutes from the opening to the academy courtyard, no missing shader, no glitch, 30 fps with 2 of 40,200 frames late.
+#               Tried without a gain: DM_YIELD_BACKOFF=250:200 (the job workers yield about 15,000 times a second while idle, a [RED] yield watchdog line each: CPU and power the same).
+status	experimental
+tested	v0 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip, MrPurple T30)
+package	org.nx2a.shadowverse
+vulkan_driver	turnip
+orientation	landscape
+readme_image	docs/images/shadowverse-champions-battle.jpg
+readme_tag	v0.5.0

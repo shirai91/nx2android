@@ -29,6 +29,7 @@ static int g_img_mu, marked;
 #define pthread_mutex_lock(p) ((void)(p))
 #define pthread_mutex_unlock(p) ((void)(p))
 static void mtl_tex_cpu_written(const tex_t *t) { (void)t; marked++; }
+#define nvn_tex_used_size(d, l) ((void)(d), (l)->size)
 #define VKLOG(...) ((void)0)
 static const char *fixture_getenv(const char *name) {
     if (!strcmp(name, "DM_NVN_CPU_TEX2D_FIRST_USE")) return TEX2D_ON ? "1" : NULL;

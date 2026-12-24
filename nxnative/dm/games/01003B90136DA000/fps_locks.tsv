@@ -1,0 +1,6 @@
+# Engine values kept in game memory that the host writes (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the profile header as DM_GAME_FPS_LOCKS).
+# Each row runs only on its main build.
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Unity's Time.fixedDeltaTime (TimeManager + 0x48, the address of FPSLocker-Warehouse's config of this build, masagrator and contributors), for the frame time in whole vsyncs: the
+# follow camera moves in FixedUpdate and shook while a character walked, at 30 and at 60 fps, with 1 to 3 steps of 1/60 s in a frame (hle_fpslock.c unity_step).
+1f936e043fb8c349b1da246dc08ac556	Unity fixedDeltaTime	0x64db5c0	0x48	UNITY_STEP	1	0x0

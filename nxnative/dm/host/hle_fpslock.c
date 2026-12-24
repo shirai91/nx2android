@@ -15,7 +15,8 @@
 // period, so frames at exactly 16.667 ms came 0.11 ms late each on the Mac (59.6 fps, every 150th frame shown two vsyncs). Slightly shorter, the host's present pacing sets the pace
 // (the acquire waits): Luigi's Mansion 3's display interval p99 18.69 → 16.67 ms, 60.0 fps. Not at 30: with present_interval display the presents follow every vsync and hold no
 // frame for two, so a shorter time showed some frames for one (30.4 fps); 30 writes the game's own 33.333 ms
-enum { FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32 };
+// UNITY_STEP is no frame limit but Unity 2019's clock (field: Time.fixedDeltaTime in the TimeManager), at every target, the game's own included: see unity_step
+enum { FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32, UNITY_STEP };
 #define MS_MARGIN 0.5f
 static float ms_want(int fps) { return 1000.0f / (float)fps - (fps == 60 ? MS_MARGIN : 0); }
 static const struct { const char *build, *what; uint64_t ptr_off; uint32_t field; uint8_t kind, copies; uint32_t ptr2; uint8_t inst; } k_locks[] = {   // ptr2: a second pointer at that object + ptr2 (an IL2CPP class's static fields), 0 = none; inst 1 (an optional last column): the first field there is a pointer to the object that holds the value (a singleton's instance: PowerWash Simulator's FrameRateLimiter)
@@ -129,6 +130,31 @@ static void imp_tick(uint8_t *base, int target) {
     }
 }
 
+// Unity's frame time in whole vsyncs, each with one physics step. Unity takes a frame's deltaTime from the system counter, a few ms more or less from frame to frame on a phone, and runs
+// as many fixed steps as fit: a frame then gets 1, 2 or 3 steps of 1/60 s at a steady 30 fps. Shadowverse: Champion's Battle moves its follow camera in FixedUpdate, so the view shook
+// while a character walked. Here captureDeltaTime gives the next frame the time of the last one rounded to vsyncs, so the time still follows the real one (over up to 1% per frame,
+// maximumDeltaTime after a long frame), and fixedDeltaTime is one vsync, kept half a step from the point where a frame gains or loses one
+typedef struct { uint64_t last; double behind; } ustep_t;   // behind: how far the game's time is behind the real one, in seconds
+static void ustep_next(ustep_t *u, uint64_t now, double time, double fixed, float step, float max, float *dt, float *want) {
+    const double V = 1.0 / 60; double el = u->last && now > u->last ? (double)(now - u->last) * 1e-9 : V; u->last = now;
+    double x = (el + u->behind) / V; int n = x < 1.5 ? 1 : x > 1e3 ? 1000 : (int)(x + 0.5), top = max > V ? (int)(max / V + 0.1) : 1;   // (a maximumDeltaTime of 1/30 s is two vsyncs, whatever its last bit)
+    if (n > top) n = top;
+    double p = u->behind / V * 0.02, q = (time - fixed) / (double)step; if (p > 0.01) p = 0.01; if (p < -0.01) p = -0.01;
+    double v = V * (1 + p); u->behind += el - n * v;
+    if (u->behind > V || u->behind < -2 * V) u->behind = 0;   // a long frame: Unity drops what is over maximumDeltaTime
+    q = q >= 0 && q < 1e6 ? q - (double)(int64_t)q - 0.5 : 0;   // the part of a step left over (more whole steps when the frame's are under way on another thread)
+    *dt = (float)(n * v); *want = (float)(v * (1 + 0.02 * q));
+}
+enum { UT_CAPTURE = 0xD0 - 0x48, UT_TIME = 0x60 - 0x48, UT_FIXED = 0x30 - 0x48, UT_MAX = 0xF8 - 0x48 };   // from fixedDeltaTime, in Unity 2019.2's TimeManager
+static void unity_step(uint64_t a) {
+    static ustep_t u; static int said; double time, fixed; float step, max, dt, want;
+    if (!rd(a, &step, 4) || !rd(a + UT_MAX, &max, 4) || !rd(a + UT_TIME, &time, 8) || !rd(a + UT_FIXED, &fixed, 8) || !(step >= 0.001f && step <= 0.1f)) return;
+    ustep_next(&u, guest_ns(), time, fixed, step, max, &dt, &want);
+    dm_guest_write_prepare((void *)(uintptr_t)(a + UT_CAPTURE), 4); *(volatile float *)(uintptr_t)(a + UT_CAPTURE) = dt;
+    dm_guest_write_prepare((void *)(uintptr_t)a, 4); *(volatile float *)(uintptr_t)a = want;
+    if (!said++) LOG("main: Unity's frame time in whole vsyncs, one physics step each (its own step %.6f s)", (double)step);
+}
+
 void dm_fps_lock_tick(void) {
     static int state = -2, rows[NLOCKS], nrow, nlog[NLOCKS], target; static uint8_t *base; static const char *src;
     if (state == -1) return;
@@ -141,8 +167,11 @@ void dm_fps_lock_tick(void) {
         }
         if (!nrow && !g_nimp) return;
         int t = dm_pacing_target(&src);   // dm_pacing.c
-        if (!t) { for (int r = 0; r < nrow; r++) LOG("main: %s left as the game sets it (%s)", k_locks[rows[r]].what, src);
-                  if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src); return; }
+        if (!t) { int n = 0;
+                  for (int r = 0; r < nrow; r++) if (k_locks[rows[r]].kind == UNITY_STEP) rows[n++] = rows[r]; else LOG("main: %s left as the game sets it (%s)", k_locks[rows[r]].what, src);
+                  nrow = n;
+                  if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src);
+                  if (!nrow) return; }
         target = t; state = 0;
     }
     if (g_nimp) { imp_tick(base, target); return; }
@@ -151,6 +180,7 @@ void dm_fps_lock_tick(void) {
         if (k_locks[k].ptr_off && (!rd((uint64_t)(uintptr_t)(base + k_locks[k].ptr_off), &obj, sizeof obj) || !obj)) continue;   // not created yet
         if (k_locks[k].ptr2 && (!rd(obj + k_locks[k].ptr2, &obj, sizeof obj) || !obj)) continue;   // the class's static fields not allocated yet
         if (k_locks[k].inst && (!rd(obj, &obj, sizeof obj) || !obj)) continue;   // the singleton not made yet
+        if (k_locks[k].kind == UNITY_STEP) { unity_step(obj + k_locks[k].field); continue; }
         for (int c = 0; c < k_locks[k].copies; c++) {
             uint64_t a = obj + k_locks[k].field + 4 * (uint64_t)c; uint32_t cur, want; char was[16];
             if (!rd(a, &cur, sizeof cur)) break;
