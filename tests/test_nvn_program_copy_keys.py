@@ -43,6 +43,8 @@ HARNESS_HEAD = r'''
 #define NVN(name, ret, ...) static ret h_##name(__VA_ARGS__)
 #define LOG(...) (printf(__VA_ARGS__), putchar('\n'))   // on stdout, where the test reads the counter lines
 #define OLOG(...) ((void)0)
+#define DM_GAME_SHADER_KEY_SKIP_OFF 0   // game.tsv shader_key_skip: none here (tests/test_shader_split_frostbite.py checks the masked key)
+#define DM_GAME_SHADER_KEY_SKIP_LEN 0
 uint64_t dm_nvn_frame_count(void) { return 7; }
 uint64_t nvn_new_serial(void) { static uint64_t n; return ++n; }
 static int g_released;
