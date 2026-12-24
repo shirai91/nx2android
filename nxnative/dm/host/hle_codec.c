@@ -3,6 +3,8 @@
 // Basis: both are implementations of nn::codec::IOpusDecoder, with the 10 vtable slots identical one by one in order and signature (destructor×2, GetWorkBufferSize, IsInitialized,
 // Initialize, Finalize, GetSampleRate, GetChannelCount, Reset, DecodeInterleaved); the game allocates 0x40 bytes and the software object is 0x30 bytes.
 #include "hle.h"
+#include <stdatomic.h>
+#include <string.h>
 
 HLE_FORCE("_ZN2nn5codec19HardwareOpusDecoderC1Ei", "hwopus service; replaced by the SDK software OpusDecoder (same IOpusDecoder virtual interface)",
           void, h_codec_HwOpusCtor, void *self, int option) {
@@ -24,6 +26,29 @@ static int opus_inner(const void *hw) {
     return *(uint8_t *const *)((const uint8_t *)hw - 8) == vt;
 }
 static void *opus_soft(const void *hw) { void *s = objmap_get(hw); if (!s && opus_inner(hw)) return (void *)hw; if (!s) die("Opus decoder %p was not initialized by the host", hw); return s; }
+// DM_OPUS_GAME=1 (a game's android.tsv env row): the hardware decoder's single-stream C interface decodes with the game's own libopus instead of the sdk's software decoder.
+// The sdk's libopus (fixed point, functions named nncodecLibopus_*) keeps its tables under libopus's plain names (eMeans, tf_select_table, silk_*) with default visibility,
+// and the loader binds a name to the first module that defines it. Hogwarts Legacy's main links its own libopus 1.1-beta (floating point), so the sdk's decoder read main's
+// float eMeans as bytes and decoded every Opus stream 15-20 dB low with three of four CELT bands nearly gone (voices and music muffled; found by Peanuts Native).
+// It takes effect only when a module other than sdk exports opus_decoder_get_size, opus_decoder_init, opus_decode and opus_decoder_ctl. Off (the default), nothing changes.
+typedef struct { uint32_t magic; int rate, ch; void *st; } popus;
+#define POPUS_MAGIC 0x53554f50u
+static struct { int (*size)(int); int (*init)(void *, int32_t, int); int (*dec)(void *, const uint8_t *, int32_t, int16_t *, int, int); int (*ctl)(void *, int, ...); } g_po;
+static int popus_game(const void *f) { module_t *m = f ? module_of(f) : NULL; return m && strcmp(m->name, "sdk"); }   // a definition in a game module, not the sdk
+static int popus_on(void) {
+    static _Atomic int on = -1; int v = atomic_load(&on); if (v >= 0) return v;
+    const char *e = getenv("DM_OPUS_GAME"); v = 0;
+    if (e && atoi(e)) {
+        g_po.size = guest_sym("opus_decoder_get_size"); g_po.init = guest_sym("opus_decoder_init"); g_po.dec = guest_sym("opus_decode"); g_po.ctl = guest_sym("opus_decoder_ctl");
+        v = popus_game(g_po.size) && popus_game(g_po.init) && popus_game(g_po.dec) && popus_game(g_po.ctl);
+    }
+    if (atomic_exchange(&on, v) < 0 && e && atoi(e)) {
+        module_t *m = g_po.dec ? module_of(g_po.dec) : NULL;
+        LOG("codec: DM_OPUS_GAME: hardware Opus decoder through %s%s%s", v ? "the game's own libopus (opus_decode exported by " : "the sdk's software OpusDecoder (no game module exports libopus)", v && m ? m->name : "", v ? ")" : "");
+    }
+    return v;
+}
+static popus *popus_of(const void *hw) { popus *p = objmap_get(hw); return p && p->magic == POPUS_MAGIC ? p : NULL; }
 HLE_FORCE("_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii", "hwopus service; work buffer computed for the software decoder", size_t, h_codec_HwOpusWorkSize, int rate, int ch, int option) {
     (void)option; size_t (*f)(int, int) = opus_fn("_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii"); return f(rate, ch);
 }
@@ -34,25 +59,47 @@ HLE_FORCE("_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEii", "hwopus servi
 }
 HLE_FORCE("_ZN2nn5codec29InitializeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEiiPvmi", "hwopus service; replaced by the software OpusDecoder", int, h_codec_HwOpusInit,
           void *hw, int rate, int ch, void *buf, size_t size, int option) {
-    (void)option; int (*f)(void *, int, int, void *, size_t) = opus_fn("_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm");
+    (void)option;
+    if (popus_on()) {   // DM_OPUS_GAME (above)
+        popus *p = popus_of(hw); if (!p) { if (objmap_get(hw)) die("Opus decoder %p initialized twice", hw); p = calloc(1, sizeof *p); objmap_put(hw, p); }
+        int n = g_po.size(ch); free(p->st);
+        *p = (popus){POPUS_MAGIC, rate, ch, n > 0 ? calloc(1, (size_t)n) : NULL};
+        int r = p->st && !g_po.init(p->st, rate, ch) ? 0 : 8;   // 8: the sdk's answer to a rate or channel count it does not take
+        if (r) { objmap_del(hw); free(p->st); free(p); }   // no decoder left behind: its calls answer as for one never initialized
+        return r;
+    }
+    int (*f)(void *, int, int, void *, size_t) = opus_fn("_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm");
     void *s = objmap_get(hw); if (!s) { s = calloc(1, SOFT_OPUS_STATE); objmap_put(hw, s); }
     return f(s, rate, ch, buf, size);
 }
 HLE_FORCE("_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", void, h_codec_HwOpusFini, void *hw) {
+    if (popus_of(hw)) { popus *p = objmap_del(hw); free(p->st); free(p); return; }   // DM_OPUS_GAME
     void (*f)(void *) = opus_fn("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE");
     void *s = objmap_del(hw); if (s) { f(s); free(s); } else if (opus_inner(hw)) f(hw);
 }
 HLE_FORCE("_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusRate, const void *hw) {
+    { popus *p = popus_of(hw); if (p) return p->rate; if (popus_on() && !opus_inner(hw)) return 0; }   // DM_OPUS_GAME
     int (*f)(const void *) = opus_fn("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec34GetHardwareOpusDecoderChannelCountEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusCh, const void *hw) {
+    { popus *p = popus_of(hw); if (p) return p->ch; if (popus_on() && !opus_inner(hw)) return 0; }   // DM_OPUS_GAME
     int (*f)(const void *) = opus_fn("_ZN2nn5codec26GetOpusDecoderChannelCountEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec24ResetHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", void, h_codec_HwOpusReset, void *hw) {
+    { popus *p = popus_of(hw); if (p) { g_po.ctl(p->st, 4028); return; } if (popus_on() && !opus_inner(hw)) return; }   // DM_OPUS_GAME: OPUS_RESET_STATE
     void (*f)(void *) = opus_fn("_ZN2nn5codec16ResetOpusDecoderEPNS0_15OpusDecoderTypeE"); f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec33DecodeOpusInterleavedWithHardwareEPNS0_23HardwareOpusDecoderTypeEPmPiPsmPKvm", "hwopus service; software OpusDecoder", int, h_codec_HwOpusDecode,
           void *hw, size_t *consumed, int *samples, int16_t *out, size_t out_size, const void *in, size_t in_size) {
+    popus *p = popus_of(hw);
+    if (p) {   // DM_OPUS_GAME: Nintendo's packet header (big-endian payload size, final range), then the packet, as the sdk's DecodeOpusInterleaved takes it
+        const uint8_t *b = in; uint32_t n = in && in_size >= 8 ? (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3] : 0; int ok = in && in_size >= 8 && n <= in_size - 8;
+        int got = ok ? g_po.dec(p->st, b + 8, (int32_t)n, out, (int)(out_size / 2 / (size_t)p->ch), 0) : -1;
+        int r = !ok ? 6 : got < 0 ? 4 : 0;   // the sdk's codes: 6 a short packet, 4 a decode error
+        if (!r) { if (consumed) *consumed = 8 + (size_t)n; if (samples) *samples = got; }
+        return r;
+    }
+    if (popus_on() && !opus_inner(hw)) return 4;   // DM_OPUS_GAME, a decoder whose initialization failed: a decode error, not a call on no state
     int (*f)(void *, size_t *, int *, int16_t *, size_t, const void *, size_t) = opus_fn("_ZN2nn5codec21DecodeOpusInterleavedEPNS0_15OpusDecoderTypeEPmPiPsmPKvm");
     return f(opus_soft(hw), consumed, samples, out, out_size, in, in_size);
 }

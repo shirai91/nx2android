@@ -129,6 +129,7 @@ struct vkimg {
     int pkg_nohash;                 // pkg_hash is not the storage's last upload: only some levels and layers were uploaded since (pkg_upload_)
     uint64_t pkg_vgen; int pkg_sparse;   // a texture of a sparse virtual pool (read through its page table, nvn_sparse_copy): the mapping generation at its upload
     uint64_t used;                  // the present it was last looked up at (vk_tex: evict_overlaps)
+    uint64_t last_serial;           // the texture it was last looked up for (vk_tex: DM_VK_LOG_REUSE)
     int looked;                     // looked up inside a submission once (vk_tex: its first use, when its content is decided; a lookup outside one records nothing)
     uint64_t rt_last, rt_frames;     // as an attachment: 1 + the present it was last drawn in, and in how many presents in a row up to it (gfx_vk_exec.c async_pipe)
     int rt_left_out;                 // 1: draws into it while young went to the background threads (DM_VK_SYNC_PIPE_MS); 2: drawn in 3 presents in a row since (logged)
@@ -169,6 +170,9 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *v, int dim, int arrayed
 VkImageView vk_img_view(vkimg_t *im, VkFormat fmt, uint32_t lv, uint32_t ly, int attach);   // one level and layer of a colour image in fmt, no swizzle (a host draw's source or target); NULL if the image cannot
 VkFormat vk_int_fmt(uint32_t bytes, int sint);   // the uint (or sint) format of a texel size (1, 2, 4, 8, 16 bytes) that can be stored into; VK_FORMAT_UNDEFINED when none (gfx_vk_tex.c)
 void vk_watch(const vkimg_t *im, const char *what);   // DM_VK_WATCH (gfx_vk_exec.c)
+int vk_log3d(const vkimg_t *im); int vk_log3d_use(const vkimg_t *im);   // (_use: attachment and storage uses, the first 2 of each image)
+   // DM_VK_LOG_3D (gfx_vk_tex.c): 1 when this event on a 3D image is to be logged (and counted)
+void vk_stats3d(VkFormat fmt, const uint8_t *p, size_t n, char *out, size_t on);   // DM_VK_LOG_3D: the texels' statistics (nonzero bytes, hash, channel means)
 vkimg_t *vk_tex_by_id(int tid, const view_t **view_out, const tex_t **tex_out);   // registered texture ID → image (NULL if none)
 VkSampler vk_samp_by_id(int sid);
 extern __thread VkFormat vk_view_fmt; extern __thread uint32_t vk_view_layers, vk_view_lv0, vk_view_nlv, vk_view_ly0; extern __thread VkImageUsageFlags vk_view_usage;   // the format, layer count, first level, level count, first layer and inherited usage of the view vk_tex_view last returned on this thread
@@ -179,6 +183,9 @@ void vk_end_pass_land(void);   // vk_end_pass, then the deferred uniform updates
 void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory barrier (all images stay in GENERAL)
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)
 int vk_bc_seed(VkCommandBuffer cb, vkimg_t *d);   // a stand-in of a BC image the device lacks: every level and layer from guest memory; 0 when not recorded, -1 when scratch memory ran out
+int vk_bc_alias_sync(void);   // DM_VK_BC_ALIAS_SYNC (gfx_vk_tex.c): an uncompressed image's writes are copied into the block-compressed image over the same storage
+void vk_bc_alias_wrote(vkimg_t *u, uint32_t lv, uint32_t ly, int32_t x, int32_t y, int32_t w, int32_t h);   // the GPU wrote u's region (w or h <= 0: all of u)
+void vk_bc_alias_flush(VkCommandBuffer cb);   // the copies the writes since the last flush call for, outside a pass
 
 // ---- shaders (gfx_vk_shader.c) ----
 enum { RK_SUPPORT, RK_CBUF, RK_C1, RK_DRV, RK_SBUF, RK_UBO_PTR, RK_SBUF_UBO, RK_TEX, RK_TBUF, RK_IMG, RK_IMG_TBUF, RK_TEX_C2A, RK_TEX_UBO, RK_TBUF_UBO, RK_IMG_UBO, RK_TEXD, RK_SAMPD, RK_UNKNOWN = 255 };

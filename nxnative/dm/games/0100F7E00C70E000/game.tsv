@@ -1,0 +1,67 @@
+# Game profile of Hogwarts Legacy (Switch, update 1.0.5 = v327680 over the base game 1.0.0 = v0)
+# Format: see dm/games/README.md
+# Avalanche Software / Warner Bros. Games, Unreal Engine 4.27.2 (EpicGames+UnrealEngine-4_27_2 in main; the desktop renderer, SF_GLSL_SWITCH shaders), SDK 17.5.4, NVN, Wwise sound, Bink movies.
+# Status: plays on Android (experimental, android.tsv): from a new save until after the Sorting Ceremony, and the parts of Hogwarts Castle open by then, on an AYN Odin 2. Started from dm/games/profile_guess.py (the survey)
+
+# ---- Identity ----
+title_id	0100F7E00C70E000
+program_id	0100F7E00C70E000
+
+# ---- App ----
+name	Hogwarts Legacy
+ipa	HogwartsLegacy.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+# The shader tables are the update's (v327680); a base game dump has other shader code archives (README.md)
+build	v327680	1.0.5	main=0c00fc37b0610fbdb2cf73aed0cc73e7	subsdk0=d0c48eef6dc2f1e7ac8b8dd5b5b03a60	sdk=1ea0b9fe6cd6867b18e374a5d53d7950
+build	v0	1.0.0	main=70658a5c238d69c24698fded6a34efa6	subsdk0=7c1a58cac01c4aa3935c6243f69cf0d3	sdk=835c229763ce5c1816a70f875bd70ccd
+package	v327680
+shader_versions	v327680
+
+# ---- Files ----
+# subsdk0 is NintendoSDK_movie (main imports from it)
+modules	main subsdk0 sdk
+romfs_marker	Phoenix/Content/Paks/pakchunk0-Switch.pak
+zip_store	.bk2:.pak:.ucas:.utoc:.metallib
+
+# ---- Memory ----
+# Unreal Engine 4.27.2: nninitStartup (main+0x19ecfc4) reserves one address region for the engine (62 GB by default); the rewriter's engine-wide gate on the store of its size
+# (dm/tools/ue_region.py, main+0x19ed298) gives it what the alias region has room for. Its FMallocBinned3 is not cut (dm/tools/ue_malloc.py finds no UTF-16 name: this build's TCHAR is 8-bit,
+# and with an 8-bit name its vtable has the name getter in slot 23, a layout hle_uemalloc.c does not know), so Unreal's own allocator runs and reserves its pools (37 GB of address
+# space) in that region: the survey's 64 GB alias region (address space only on Android, docs/reference/memory.md), 256 MB stacks, 128 MB heap. Not measured
+mem_reserve	0x1028000000
+mem_alias	0x1000000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Input ----
+# A 3D game whose camera the right stick turns: the 3D pad layout
+pad_layout	full
+
+# ---- Shader split ----
+# The shader code archives of the paks (ShaderArchive-Global-SF_GLSL_SWITCH in pakchunk0, ShaderArchive-Phoenix_Chunk0 / _Chunk9 / _Chunk10 in pakchunk0, 9 and 10), stored in the pak, every shader in
+# them Oodle Kraken-compressed (block header 8C 06). Unreal combines vertex and pixel shaders per draw from its pipeline state, so every vertex shader is made to link with any pixel shader
+# (shader_split.py separable_pairs)
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Hogwarts Legacy shaders
+# Unreal's material textures: the texture word in the material's uniform buffer, the separate sampler word in the driver table c2. Without this 139,406 bindings had no slot
+# and read 0 (the character creator's student drawn black, the world black with NaN behind the HUD)
+android_ubo_tex_c2_sampler	on
+# Shadow-map and material arrays indexed per pixel (shader f80a82b5ea3cbaa6): without NonUniform an Adreno wave reads one element for 8x8 pixels, dark blocks on rocks and walls
+android_nonuniform_arrays	on
+# Bindless texture arrays whose handles are in the game's uniform buffers, translated 32 long by default (index clamped to 31); DM_VK_ARRAY_OVER=1 logs a table that reaches past
+# its array. Ambient volumes: 3D textures in a 784-entry table, a stairwell loads 39 (pass shader 2c0708e9517601f7). Reflection captures: cube textures in a 512-entry table,
+# indices up to 152 (deferred lighting and translucency, shaders 96b75049..., 788a6432...). Material textures: 2D tables of 40 entries in the base pass (0f7fdcfbd0b662f4).
+# Read as element 31, walls, robes and brass in the castle stairwells took one capture's light and the screen turned sepia. Four masked depth shaders index a 150-entry 2D table
+android_ubo_tex_array_len	3d=64 2d=64 cube=512 29eb6cfd7d042cd6:2d=160 4ad66b996ddd05c3:2d=160 424f9a1d48b98604:2d=160 767735395d896423:2d=160
+
+# ---- Frame rate ----
+# 30 fps, as on the Switch (the game asks for present interval 2); porter's --fps60 is ignored for this game (fps60 off)
+fps60	off
+# Dynamic resolution: the Switch device profile turns it on (r.DynamicRes.OperationMode=2, FrameTimeBudget 33.33 ms, 50-100% handheld / 50-66.66% docked). The NVN RHI stores
+# 615,384,615 ticks a second as its GPU timestamp frequency (main+0x19e1c20, to main+0xa2a2b50), so with the host's 19.2 MHz counter ticks it reads its GPU time 32 times too short and
+# never lowers the resolution; with 614.4 MHz ticks it reads the real GPU time (the same RHI as DRAGON QUEST XI S, dm/games/01006C300E9F0000/game.tsv)
+gpu_tick_rate	614.4
