@@ -506,7 +506,13 @@ static void clear_tex(const p_clear_tex *c) {
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, im); vk_img_barrier_all(cb); im->gpu_w = 1;
     VkImageSubresourceLayers l = sub_of(im, &c->view, c->has_view, c->r.zoffset);
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
-    if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
+    uint32_t lw = im->w >> l.mipLevel, lh = im->h >> l.mipLevel; if (!lw) lw = 1; if (!lh) lh = 1;
+    // The region cut to the level, as copy_t2t cuts its own: a copy past the edge can fail the whole submission. zn: the layers from l's on, or the slices of a 3D texture
+    int vol = im->layers <= 1 && im->d > 1; int64_t lz = vol ? (im->d >> l.mipLevel ? im->d >> l.mipLevel : 1) : im->layers > 1 ? (int64_t)im->layers - l.baseArrayLayer : 1;
+    int64_t x0 = c->r.xoffset, y0 = c->r.yoffset, z0 = vol ? c->r.zoffset : 0, x1 = x0 + c->r.width, y1 = y0 + (c->r.height ? c->r.height : 1), z1 = z0 + (vol || im->layers > 1 ? c->r.depth ? c->r.depth : 1 : 1);
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (z0 < 0) z0 = 0; if (x1 > lw) x1 = lw; if (y1 > lh) y1 = lh; if (z1 > lz) z1 = lz;
+    int part = x0 || y0 || x1 < lw || y1 < lh || (vol && (z0 || z1 < lz));
+    if (part && (!(im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) || im->samples > 1)) { VKRED_ONCE(71, "partial texture clear: the whole level is cleared"); part = 0; }
     if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
         // ClearColorImage writes every channel: with DM_VK_TEX_CLEAR_MASK=1 (a profile sets it) a clear of some channels only is a masked draw (tex_clear_masked), as seedds
         // nxnative's Metal backend draws it (clear_tex_tri), and skipped only where the draw cannot be done (Persona 5 Royal clears only the alpha of its 1920x1080 scene target after a battle's 3D pass; cleared whole, the battle was black
@@ -531,7 +537,18 @@ static void clear_tex(const p_clear_tex *c) {
             // ClearColorImage encodes only an sRGB image; family backing is UNORM.
             for (int i = 0; i < 3; i++) { float x = fminf(fmaxf(v.float32[i], 0.0f), 1.0f); v.float32[i] = x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1.0f / 2.4f) - 0.055f; }
         }
-        vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg);
+        if (part) {   // Vulkan clears whole levels only: a cleared image of the region's size is copied into it (Tactics Ogre: Reborn clears a part of a texture at its start)
+            if (x1 <= x0 || y1 <= y0 || z1 <= z0) { vk_img_barrier_all(cb); return; }   // nothing of the region is in the level
+            uint32_t w = (uint32_t)(x1 - x0), h = (uint32_t)(y1 - y0), n = (uint32_t)(z1 - z0);
+            VkImage tmp = transfer_image(cb, im->fmt, w, h); if (!tmp) return;
+            VkImageSubresourceRange one = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, tmp, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &one); vk_img_barrier_all(cb);
+            for (uint32_t i = 0; i < n; i++) {   // one copy a layer, or a slice of a 3D texture
+                VkImageSubresourceLayers dl = l; dl.layerCount = 1; if (im->layers > 1) dl.baseArrayLayer += i;
+                VkImageCopy cp = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, dl, {(int32_t)x0, (int32_t)y0, (int32_t)z0 + (vol ? (int32_t)i : 0)}, {w, h, 1}};
+                vkCmdCopyImage(cb, tmp, VK_IMAGE_LAYOUT_GENERAL, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
+            }
+        } else vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg);
     }
     else { VkClearDepthStencilValue v = {c->c.f[0], c->c.u[1]}; rg.aspectMask = im->aspect; vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg); }
     vk_img_barrier_all(cb);
