@@ -1,0 +1,17 @@
+# Saints Row: The Third - The Full Package on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Volition's own engine on SDK 5, NVN; the shaders are in shaders.vpp_nx64 (a Volition
+# packfile of effects, dm/gfx/tools/shader_split.py vpp_effects): 2,741 shaders, all translated. No patch needed.
+# Lenovo Legion Tab TB390FU (Snapdragon 8s Gen 4, Adreno 825, Android 17), update 1.6.1 (v458752), English, the system's Vulkan driver, 2026-12-24:
+# - the intro films, the menus, the "Saints Flow" film, the first mission's cutscenes and its first fights (walking, turning, aiming, shooting) up to "GO UPSTAIRS", over 6 minutes without a crash.
+# - about 40 fps in the mission, 60 fps in the menus; 0 audio underruns.
+# - one [RED] line: a cube view of a 128x32 image refused; nothing wrong was seen on screen.
+# Not tested: saving and loading a campaign, the open city, vehicles, co-op, docked mode, a controller, Turnip.
+status	wip
+tested	1.6.1 Lenovo Legion Tab TB390FU (Snapdragon 8s Gen 4, Adreno 825, Android 17)
+package	org.nx2a.t0100de600beee000
+orientation	landscape
+readme_image	docs/images/saints-row-the-third.jpg
+readme_tag	v0.5.1
+# Gameplay was almost black while menus and cutscenes were right: the game measures the scene's luminance on the GPU (64 -> 16 -> 4 -> 1), copies the 1x1 R32F results into 1x1 textures (not LINEAR) in
+# CPU-visible memory and reads the exposure from their storage on the CPU (main 0xeafac4 .. 0xeafb70), then multiplies every material's Tint_color by it (main 0xecc4b4, 0xee03f0). Without the
+# copy-back (gfx_vk_exec_copies.inc t2t_lin_back) it read 0, so every colour was scaled by 0. Cutscenes set the exposure themselves
+env	DM_VK_LIN_COPY_BACK=1
