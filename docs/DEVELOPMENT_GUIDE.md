@@ -64,6 +64,8 @@ For the card tick **Game data on the SD card** (`--install --romfs-at sd`).
 A custom folder should be empty and dedicated to this image. Enable **Push** on the first install there.
 A folder of loose files from an emulator cannot substitute for an image.
 
+The packer embeds the full-path hash table in the single `.nxrf` file. Install the updated
+`requirements.txt` when running from source. Rebuild and transfer any image made before the hash table was added.
 The device reads the image directly. It needs a filesystem that can hold the entire file (FAT32 stops below 4 GiB).
 Allow room on the computer for one extra copy of the base RomFS and on the device for the new file alongside any earlier copy.
 Porter can resume an interrupted transfer by checking the existing prefix. Replacing any base file can require sending a whole new image.

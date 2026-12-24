@@ -15,18 +15,27 @@ static void label(char *s, unsigned i) { snprintf(s, NAME, "%011u.bin", i); }
 
 static void generate(FILE *f, int tar) {
     nxrf_header h = {{'N','X','R','F'}, 1, N + 1, 1 + NAME * N, 0, 0};
-    h.data = sizeof h + h.count * sizeof(nxrf_entry) + h.strings;
+    h.data = sizeof h + h.count * sizeof(nxrf_entry) + h.strings + 2 * N * sizeof(nxrf_slot) + sizeof(uint64_t);
     h.end = h.data + N * SIZE;
     if (!tar) {
         fwrite(&h, sizeof h, 1, f);
-        nxrf_entry root = {0, 0, 1, N};
-        fwrite(&root, sizeof root, 1, f);
+        size_t bytes = h.data - sizeof h - sizeof(uint64_t);
+        nxrf_entry *entries = calloc(1, bytes); assert(entries);
+        nxrf_slot *slots = (nxrf_slot *)(entries + h.count);
+        char *names = (char *)(slots + 2 * N);
+        entries[0] = (nxrf_entry){0, 0, 1, N};
         for (unsigned i = 0; i < N; i++) {
-            nxrf_entry e = {1 + NAME * i, 1, h.data + i * SIZE, SIZE};
-            fwrite(&e, sizeof e, 1, f);
+            entries[i+1] = (nxrf_entry){1 + NAME * i, 1, h.data + i * SIZE, SIZE};
+            char *name = names + entries[i+1].name;
+            label(name, i);
+            uint64_t hash = XXH3_64bits(name, NAME - 1);
+            unsigned slot = hash % (2 * N);
+            while (slots[slot].node) slot = (slot + 1) % (2 * N);
+            slots[slot] = (nxrf_slot){i + 1, hash >> 32};
         }
-        fputc(0, f);
-        for (unsigned i = 0; i < N; i++) { char name[NAME]; label(name, i); fwrite(name, NAME, 1, f); }
+        uint64_t checksum = XXH3_64bits(entries, bytes);
+        fwrite(entries, bytes, 1, f); fwrite(&checksum, sizeof checksum, 1, f);
+        free(entries);
     }
     for (unsigned i = 0; i < N; i++) {
         if (tar) {
@@ -65,13 +74,13 @@ int main(void) {
     }
     for (int round = 0; round < 6; round++) for (int j = 0; j < 2; j++) {
         int k = (round + j) % 2;
-        nxrf_image im; double start = ms();
+        nxrf_image im = {0}; double start = ms();
         if (k) scan_tar(&im, files[k]); else assert(nxrf_load(&im, files[k]));
         double loaded = ms();
         for (unsigned i = 0; i < SAMPLES; i++) {
             unsigned id = (i * 40507u) % N;
             char name[NAME]; label(name, id);
-            const nxrf_entry *e = nxrf_find(&im, name);
+            const nxrf_entry *e = nxrf_find_tree(&im, name);
             unsigned char b[SIZE]; assert(e && e->size == SIZE && nxrf_read(im.fd, b, SIZE, e->start) && b[0] == (unsigned char)id);
         }
         printf("%s mount_ms %.3f reads_ms %.3f\n", k ? "tar" : "nxrf", loaded-start, ms()-loaded);

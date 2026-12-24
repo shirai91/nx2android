@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
     if (argc == 2) return 0;
     const nxrf_entry *e = nxrf_find(&im, argv[2]);
     char b;
-    return !e || !e->file || !nxrf_read(im.fd, &b, 1, e->start) || b != 'z';
+    return !e || !nxrf_file(e) || !nxrf_read(im.fd, &b, 1, e->start) || b != 'z';
 }
 """, check=True)
         p = self.image()
@@ -116,16 +116,69 @@ int main(int argc, char **argv) {
                        raw[:112] + b'\xff'*8 + raw[120:]):
             p.write_bytes(broken)
             self.assertEqual(subprocess.run([exe, p]).returncode, 1)
-        # A sparse image keeps this test small even with a file beyond the 4 GiB boundary.
+        # Reject a directory cycle even with a matching index checksum.
+        from xxhash import xxh3_64_intdigest
         header, entry = romfs_image.HEADER, romfs_image.ENTRY
+        _, _, count, _, data, _ = header.unpack_from(raw)
+        broken = bytearray(raw)
+        struct.pack_into('<I', broken, header.size + entry.size + 4, 2)  # node 1 claims itself as its parent
+        struct.pack_into('<Q', broken, data - 8, xxh3_64_intdigest(broken[header.size:data-8]))
+        p.write_bytes(broken)
+        self.assertEqual(subprocess.run([exe, p]).returncode, 1)
+        broken = bytearray(raw)
+        broken[header.size + entry.size * count] ^= 1  # corrupt the table alone
+        p.write_bytes(broken)
+        self.assertEqual(subprocess.run([exe, p]).returncode, 1)
+
+        # A sparse image keeps this test small even with a file beyond the 4 GiB boundary.
         names = b'\0file\0z\0'
-        start, length = header.size + 3 * entry.size + len(names), (1 << 32) + 9
+        length = (1 << 32) + 9
+        rows = bytearray(entry.pack(0, 0, 1, 2) + entry.pack(1, 1, 0, length) + entry.pack(6, 1, length, 1))
+        blocks, total = romfs_image.index_blocks(rows, names, length + 1)
         with p.open('wb') as f:
-            f.write(header.pack(b'NXRF', 1, 3, len(names), start, start + length + 1))
-            f.write(entry.pack(0, 0, 1, 2) + entry.pack(1, 1, start, length) + entry.pack(6, 1, start + length, 1) + names)
-            f.seek(start + length)
+            f.writelines(blocks)
+            f.seek(total - 1)
             f.write(b'z')
         subprocess.run([exe, p, 'z'], check=True)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'POSIX pread')
+    def test_hash_collisions_and_exact_paths(self):
+        # Same basename in different parents. Force matching fingerprints and a wrapped
+        # probe chain to exercise the comparison even without a natural XXH3 collision.
+        exe = self.work / 'collisions'
+        subprocess.run(['cc', '-I', HOST, '-o', exe, '-x', 'c', '-'], input=b"""
+#include <assert.h>
+#include "romfs_image.h"
+int main(int argc, char **argv) {
+    nxrf_image im;
+    assert(nxrf_load(&im, argv[1]));
+    assert(nxrf_find(&im, "/") == im.entries);
+    const nxrf_entry *right = nxrf_find(&im, "/D/a"), *other = nxrf_find(&im, "E/a");
+    assert(right && other && right != other);
+    assert(nxrf_find(&im, argv[2]) == nxrf_find_tree(&im, argv[2]) && nxrf_find(&im, argv[2]));
+    assert(!nxrf_find(&im, "d/a") && !nxrf_find(&im, "D/A") && !nxrf_find(&im, "D/a/missing"));
+    nxrf_slot slots[2];
+    im.slots = slots;
+    im.mask = 1;
+    uint64_t hash = XXH3_64bits("D/a", 3);
+    unsigned first = hash & 1;
+    slots[first] = (nxrf_slot){other - im.entries, hash >> 32};
+    slots[first ^ 1] = (nxrf_slot){right - im.entries, hash >> 32};
+    assert(nxrf_find(&im, "D/a") == right);
+    slots[first ^ 1] = (nxrf_slot){0};
+    assert(!nxrf_find(&im, "D/a"));
+    slots[first ^ 1] = slots[first]; // no empty slot: bounded probe, then tree search
+    assert(nxrf_find(&im, "D/a") == right && !nxrf_find(&im, "no such path"));
+    slots[first].node = UINT32_MAX;
+    assert(nxrf_find(&im, "D/a") == right);
+    free(im.entries); close(im.fd);
+}
+""", check=True)
+        (self.src / 'E').mkdir()
+        (self.src / 'E/a').write_bytes(b'other')
+        name = 'E/测试' + 'x' * 230
+        (self.src / name).touch()
+        subprocess.run([exe, self.image(), name], check=True)
 
     @unittest.skipUnless(sys.platform == 'darwin' or (sys.platform.startswith('linux') and shutil.which('sha256sum')), 'POSIX shell, stat and SHA-256')
     def test_stream_resume(self):

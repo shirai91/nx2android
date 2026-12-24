@@ -16,6 +16,48 @@ VERSION = 1
 MAX_INDEX = 256 << 20
 
 
+SLOT = struct.Struct('<II')  # node ID (0 = empty), high 32 bits of the full path hash
+CHECKSUM = struct.Struct('<Q')
+
+
+def index_blocks(rows, names, size):
+    """Finish a BFS index with byte offsets relative to the payload. In each node's
+    second word the low bit is the kind, leaving 31 bits for the direct parent ID."""
+    try:
+        from xxhash import xxh3_64, xxh3_64_intdigest
+    except ImportError as exc:
+        raise BuildError('RomFS containers need xxhash. Install the updated requirements.txt.') from exc
+    count = len(rows) // ENTRY.size
+    capacity = 1
+    while 2 * capacity < 3 * (count - 1):  # load factor at most 2/3
+        capacity *= 2
+    start = HEADER.size + len(rows) + SLOT.size * capacity + len(names) + CHECKSUM.size
+    if start > MAX_INDEX:
+        raise BuildError('RomFS index exceeds 256 MiB')
+    table = bytearray(capacity * SLOT.size)
+    directories = [(0, b'')]
+    for parent, prefix in directories:
+        _, _, first, children = ENTRY.unpack_from(rows, parent * ENTRY.size)
+        for node in range(first, first + children):
+            pos, file, offset, length = ENTRY.unpack_from(rows, node * ENTRY.size)
+            full = prefix + names[pos:names.index(0, pos)]
+            if file:
+                offset += start
+            else:
+                directories.append((node, full + b'/'))
+            ENTRY.pack_into(rows, node * ENTRY.size, pos, parent << 1 | file, offset, length)
+            digest = xxh3_64_intdigest(full)
+            slot = digest & (capacity - 1)
+            while SLOT.unpack_from(table, slot * SLOT.size)[0]:
+                slot = (slot + 1) & (capacity - 1)
+            SLOT.pack_into(table, slot * SLOT.size, node, digest >> 32)
+    checksum = xxh3_64(rows)
+    checksum.update(table)
+    checksum.update(names)
+    header = HEADER.pack(b'NXRF', VERSION, count, len(names), start, start + size)
+    return (header, rows, table, names, CHECKSUM.pack(checksum.intdigest())), start + size
+
+
 def layout(root):
     # For directories start/count refer to direct children, for files to bytes.
     nodes = [(root, None)]
@@ -42,16 +84,10 @@ def layout(root):
             # Removing a previous loose pack drops hard links and changes ctime on the source.
             key.update(f'{st.st_mtime_ns}:{st.st_ino}\n'.encode())
             size += st.st_size
-    start = HEADER.size + len(rows) + len(names)
-    if start > MAX_INDEX:
-        raise BuildError('RomFS index exceeds 256 MiB')
-    for i, (_, st) in enumerate(nodes):
-        if st is not None:
-            offset = i * ENTRY.size + 8
-            struct.pack_into('<Q', rows, offset, start + struct.unpack_from('<Q', rows, offset)[0])
-    header = HEADER.pack(b'NXRF', VERSION, len(nodes), len(names), start, start + size)
-    key.update(header); key.update(rows); key.update(names)
-    return (header, rows, names), sources, start + size, key.hexdigest()
+    blocks, total = index_blocks(rows, names, size)
+    for block in blocks:
+        key.update(block)
+    return blocks, sources, total, key.hexdigest()
 
 
 def build(root, dest, previous, cached, link, progress=None):

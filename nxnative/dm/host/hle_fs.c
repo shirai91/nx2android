@@ -177,7 +177,7 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
             LOG("[RED] fs: invalid or unreadable RomFS image %s/%s", dir, image);
             return RES_FAIL;
         }
-        LOG("fs: indexed RomFS image %s", file);
+        LOG("fs: indexed RomFS image %s (%u hash slots)", file, g_image.mask + 1);
     }
     strlcpy(g_mnt[g_nmnt].name, name, sizeof g_mnt[0].name);
     g_mnt[g_nmnt].ro = ro; g_mnt[g_nmnt].overlay[0] = 0; g_mnt[g_nmnt].commit[0] = 0;
@@ -810,7 +810,7 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
     int fd, dfd = ro && !(mode & (MODE_WRITE | MODE_APPEND)) && ro_dirfd_on() ? hit_dirfd() : -1;
     if (g_image_hit) {
-        if (!g_image_hit->file) return RES_PATH_NOT_FOUND;
+        if (!nxrf_file(g_image_hit)) return RES_PATH_NOT_FOUND;
         fd = fcntl(g_image.fd, F_DUPFD_CLOEXEC, 3);
     } else if (dfd >= 0) fd = openat(dfd, g_hit->phys, O_RDONLY | O_CLOEXEC);   // DM_FS_RO_DIRFD: only the last component is looked up
     else fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
@@ -1011,7 +1011,7 @@ HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { return rename_entry(from, to); }
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) {
     HP(path); struct stat st;
-    if (g_image_hit) { *out = g_image_hit->file ? ENT_FILE : ENT_DIR; return RES_OK; }
+    if (g_image_hit) { *out = nxrf_file(g_image_hit) ? ENT_FILE : ENT_DIR; return RES_OK; }
     if (ro && g_hit && (g_hit->dt == DT_DIR || g_hit->dt == DT_REG) && (g_hit_dir->listed || ro_dirfd_on())) { *out = g_hit->dt == DT_DIR ? ENT_DIR : ENT_FILE; return RES_OK; }   // the RomFS list, or DM_FS_RO_DIRFD: the name index's d_type
     if (stat(hp, &st)) return err_res("stat", hp);
     *out = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; return RES_OK;
@@ -1063,7 +1063,7 @@ static int snap_key(const void *a, const void *b) { return strcmp(a, ((const Dir
 static const nxrf_entry *image_next(const dirh_t *h, uint64_t *at) {
     while (*at < h->image->size) {
         const nxrf_entry *e = g_image.entries + h->image->start + (*at)++;
-        if (!(h->mode & (e->file ? DIRMODE_FILE : DIRMODE_DIR))) continue;
+        if (!(h->mode & (nxrf_file(e) ? DIRMODE_FILE : DIRMODE_DIR))) continue;
         if (h->nsnap && bsearch(g_image.names + e->name, h->snap, h->nsnap, sizeof *h->snap, snap_key)) continue;
         return e;
     }
@@ -1076,14 +1076,14 @@ HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → o
     if (x && x->listed) { dirh_t *h = calloc(1, sizeof *h); strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1; h->ro = 1; h->x = x; *out = (uint64_t)h; return RES_OK; }
     int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
     if (g_image_hit) {
-        if (g_image_hit->file) return RES_PATH_NOT_FOUND;
+        if (nxrf_file(g_image_hit)) return RES_PATH_NOT_FOUND;
     } else if (pdfd >= 0) { int fd = openat(pdfd, g_hit->phys, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0 && !(d = fdopendir(fd))) { int err = errno; close(fd); errno = err; } }   // DM_FS_RO_DIRFD
     else d = opendir(hp);
     if (!d && !g_image_hit) return err_res("opendir", hp);
     dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1;
     if (m) {
         h->ro = m->ro;
-        if (g_image_base && !g_image_base->file) h->image = g_image_base;
+        if (g_image_base && !nxrf_file(g_image_base)) h->image = g_image_base;
         if (m->overlay[0] && !g_image_hit) {
             char norm[1024];
             if (norm_rest(c + 1, norm, sizeof norm)) dir_snapshot(h, m, norm);
@@ -1100,7 +1100,7 @@ HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandl
         while (h->image && n < max && (item = image_next(h, &h->cursor))) {
             DirectoryEntry *o = &ents[n++]; memset(o, 0, sizeof *o);
             strlcpy(o->name, g_image.names + item->name, sizeof o->name);
-            o->type = item->file ? ENT_FILE : ENT_DIR; o->size = item->file ? item->size : 0;
+            o->type = nxrf_file(item) ? ENT_FILE : ENT_DIR; o->size = nxrf_file(item) ? item->size : 0;
         }
         *count = n; return RES_OK;
     }

@@ -1,5 +1,6 @@
 # python -m pip install -r requirements.txt   (Python 3.11 or later)
 lz4
+xxhash>=3.4,<4   # precomputed RomFS path lookup (XXH3-64)
 capstone
 pillow
 fonttools
