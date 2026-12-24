@@ -53,10 +53,11 @@ android_ubo_tex_c2_sampler	on
 # Shadow-map and material arrays indexed per pixel (shader f80a82b5ea3cbaa6): without NonUniform an Adreno wave reads one element for 8x8 pixels, dark blocks on rocks and walls
 android_nonuniform_arrays	on
 # Bindless texture arrays whose handles are in the game's uniform buffers, translated 32 long by default (index clamped to 31); DM_VK_ARRAY_OVER=1 logs a table that reaches past
-# its array. Ambient volumes: 3D textures in a 784-entry table, a stairwell loads 39 (pass shader 2c0708e9517601f7). Reflection captures: cube textures in a 512-entry table,
+# its array. Ambient volumes: 3D textures in a 784-entry table, a stairwell loads 39 (pass shader 2c0708e9517601f7), the Grand Staircase hall 86 (read as element 63, the screen
+# turned red from one camera angle; at 256 long 35 of the 3,559 shaders with such an array pass the 2,048-word descriptor-set key and are no longer memoized, 30 at 128, 120 at 512). Reflection captures: cube textures in a 512-entry table,
 # indices up to 152 (deferred lighting and translucency, shaders 96b75049..., 788a6432...). Material textures: 2D tables of 40 entries in the base pass (0f7fdcfbd0b662f4).
 # Read as element 31, walls, robes and brass in the castle stairwells took one capture's light and the screen turned sepia. Four masked depth shaders index a 150-entry 2D table
-android_ubo_tex_array_len	3d=64 2d=64 cube=512 29eb6cfd7d042cd6:2d=160 4ad66b996ddd05c3:2d=160 424f9a1d48b98604:2d=160 767735395d896423:2d=160
+android_ubo_tex_array_len	3d=256 2d=64 cube=512 29eb6cfd7d042cd6:2d=160 4ad66b996ddd05c3:2d=160 424f9a1d48b98604:2d=160 767735395d896423:2d=160
 
 # ---- Frame rate ----
 # 30 fps, as on the Switch (the game asks for present interval 2); porter's --fps60 is ignored for this game (fps60 off)
