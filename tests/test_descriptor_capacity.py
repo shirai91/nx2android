@@ -81,6 +81,24 @@ static uint64_t vk_tex_slot_handle(const uint64_t *t, const uint64_t *i, unsigne
 static uint32_t ubo_word(int st, int r, int o) { (void)st; (void)r; (void)o; return 11; }
 static int g_x_arrayover;   // DM_VK_ARRAY_OVER: off here, array_over_check is never reached
 #define array_over_check(st, s, b) ((void)0)
+// The texture table path (gfx_vk_exec_descriptors.inc): ubo_table reads no table in one piece here, so the table memo is never reached and tables read word by word
+enum { TBL_MAX = 1024, MEMO_TBL = 16, TM_SLOTS = 1 };
+static int ubo_table(int st, const dmsv_bind *b, int cnt, uint32_t *w) { (void)st; (void)b; (void)cnt; (void)w; return 0; }
+static int g_tracing, g_fb_redirect, g_var_now, g_coll_st = -1, g_x_listpasses, g_order_keep, g_x_setverify;
+static uint64_t g_x_logfs, g_tvc_hit, g_tm_hit, g_tm_bad, g_set_epoch = 1, g_tm_epoch, g_tex_gen, g_samp_gen; static long long g_td_off = -1, g_watch_off = -1; static uint32_t g_tm_used;
+static int fb_copy_on(void) { return 0; }
+typedef struct { uint64_t stamp; int nums; } tm_ent;
+static tm_ent g_tm[TM_SLOTS]; static uint16_t g_tm_last[1];
+static void tm_samp(int st, const dmsv_bind *b, int *sid, uint64_t *seq) { (void)st; (void)b; *sid = 0; *seq = 0; abort(); }
+static unsigned tm_li(const void *s, int bi, int st) { (void)s; (void)bi; (void)st; abort(); }
+static uint64_t fnv(uint64_t h, const void *p, size_t n) { (void)h; (void)p; (void)n; abort(); }
+static tm_ent *tm_match(tm_ent *e, const void *s, int bi, int st, int cnt, const uint32_t *tw, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    (void)e; (void)s; (void)bi; (void)st; (void)cnt; (void)tw; (void)tg; (void)sg; (void)sid; (void)sseq; abort(); }
+static tm_ent *tm_find(uint64_t h, const void *s, int bi, int st, int cnt, const uint32_t *tw, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    (void)h; (void)s; (void)bi; (void)st; (void)cnt; (void)tw; (void)tg; (void)sg; (void)sid; (void)sseq; abort(); }
+static const VkDescriptorImageInfo *tm_ii(const tm_ent *e) { (void)e; abort(); }
+static uint64_t tm_put(uint64_t h, const void *s, int bi, int st, int cnt, const uint32_t *tw, const VkDescriptorImageInfo *ii, int nums, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    (void)h; (void)s; (void)bi; (void)st; (void)cnt; (void)tw; (void)ii; (void)nums; (void)tg; (void)sg; (void)sid; (void)sseq; abort(); }
 ''' + ubo_sampler_merge + ubo_tex_raw + r'''
 static uint64_t mem_handle(uint64_t h) { return h; }
 static uint64_t c2_handle(int st, int o) { (void)st; (void)o; return 11; }
@@ -106,6 +124,7 @@ static VkBufferView vk_tbuf_view(const tex_t *t, int storage) { (void)t; (void)s
 static void collect(dmsv_bind *bindings, int nbind, uint32_t want_count, VkDescriptorType want_type) {
 ''' + declarations + r'''
     (void)bi; (void)bv;
+    const void *s = NULL; int nmt = 0; uint8_t mti[MEMO_TBL]; uint64_t mts[MEMO_TBL]; (void)mti; (void)mts; memset(wst, 0, sizeof wst);   // stage_set's shader and its tables' stamps (no table memo here; stage_set zeroes a write's stamp as it starts it)
     memset(ii, 0xa5, sizeof ii); images = ii; image_capacity = sizeof ii / sizeof *ii; view_mode = 0;
     int st = 0, dynslots = 0;
     for (int i = 0; i < nbind && nw < 96; i++) {
@@ -148,6 +167,7 @@ static void run(int kind, int desc, unsigned count, unsigned before, int refuse,
 static void collect_tbuf(dmsv_bind *bindings, int nbind, uint32_t want_count) {
 ''' + declarations + r'''
     (void)bi;
+    const void *s = NULL; int nmt = 0; uint8_t mti[MEMO_TBL]; uint64_t mts[MEMO_TBL]; (void)mti; (void)mts; memset(wst, 0, sizeof wst);   // as in collect
     memset(bv, 0xa5, sizeof bv); views = bv; view_capacity = sizeof bv / sizeof *bv; view_mode = 1;
     int st = 0, dynslots = 0;
     for (int i = 0; i < nbind && nw < 96; i++) {

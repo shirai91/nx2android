@@ -20,6 +20,9 @@ class DescriptorHash(unittest.TestCase):
         source = csrc.unit((ROOT / 'nxnative/dm/android/gfx_vk_exec.c'))
         fnv = source[source.index('static inline uint64_t fnv('):
                      source.index('static void drv_shared(')]
+        # without the texture table memo (stage_set's table path, not run here): its sampler lookup needs the bindings and state this harness leaves out
+        tm = fnv.index("// A tex_ubo table's descriptors within a submission")
+        fnv = fnv[:tm] + fnv[fnv.index('// Static descriptor content only', tm):]
         cache = csrc.between(source, 'enum { SETC =', 'static struct { uint64_t h, epoch; VkBuffer b;')
         start = source.index('    uint64_t tb1 = tick(); g_ns_set_build += tb1 - tb0;')
         start = source.index('\n', start) + 1
@@ -54,6 +57,7 @@ static VkDescriptorSet cached(VkDescriptorSetLayout layout, VkWriteDescriptorSet
     struct { VkDescriptorSetLayout dsl; } shader = {layout}, *s = &shader;
     VkDescriptorSet set;
     uint64_t tb1 = 0;
+    uint64_t wst[96] = {0};   // no table memoized here: every write keyed by its content
 ''' + block + r'''
     return set;
 }

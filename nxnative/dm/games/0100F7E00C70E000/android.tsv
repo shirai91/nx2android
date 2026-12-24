@@ -16,8 +16,11 @@ env	DM_SHADER_LMEM_HANDLES=1
 # vkQueueSubmit 0.05 ms, GPU p50 18-21 ms, replay 9-14 ms, 1,100-1,200 draws. All six went in together, so this does not say which line did how much:
 # a fence ring in place of the timeline semaphore that Turnip's vkQueueSubmit blocked on (Rune Factory: queue submit 18.3 → 0.2 ms a frame)
 env	DM_VK_X_FENCES=1
-# the GPU held at its high clocks (Rune Factory: a steady 30 fps)
-env	DM_GPU_TURBO=1
+# the GPU at its high clocks only while frames fall below the target or miss the display (Rune Factory: a steady 30 fps with the turbo). Held all the time it
+# cost ~1.1 W outside the castle (Odin 3, the courtyard before Hogsmeade): 4.4 W with it, 3.3 W with the GPU's own clocks (660 MHz, ~50% busy), p95 34 ms both
+env	DM_GPU_TURBO=need
+# Draws with the same texture tables keep their descriptor set (stage memo for tex_ubo table shaders)
+env	DM_VK_TABLE_SETMEMO=1
 # no fragment-depth shader variants, so Adreno's early depth test stays on (Rune Factory's character creator: GPU p50 26.4 → 16.8 ms)
 env	DM_VK_FDZ=0
 # Turnip renders to system memory instead of tiles (Rune Factory: GPU p50 38.4 → 34.5 ms, same picture)
