@@ -1,0 +1,36 @@
+# Hogwarts Legacy on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unreal Engine 4.27.2 on SDK 17.5.4, update 1.0.5 (v327680). Profile migrated from Peanuts Native; being brought up (experimental).
+status	experimental
+package	org.nx2a.hogwartslegacy
+orientation	landscape
+tested	v327680 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip)
+readme_image	docs/images/hogwarts-legacy.jpg
+readme_tag	v0.5.0
+# The sdk's Opus decoder read main's own libopus tables (voices and music muffled): the hardware Opus decoder decodes with main's libopus (dm/host/hle_codec.c)
+env	DM_OPUS_GAME=1
+# Niagara GPU simulation shaders reload texture and image handles from local memory: the translator follows them (BindlessElimination.ForwardLocalHandles)
+env	DM_SHADER_LMEM_HANDLES=1
+# Frame rate, AYN Odin 2 (Turnip): in the first gameplay section, before these four lines, a frame took 45-46 ms (p50, 20-22 fps), of which vkQueueSubmit blocked 22.6 ms; GPU p50 about
+# 30 ms, about 1,100 draws. The lines are Rune Factory: Guardians of Azuma's (dm/games/01003AF0200B0000/android.tsv; DRAGON QUEST XI S also sets DM_VK_X_FENCES and TU_DEBUG=sysmem),
+# and with them, gpu_tick_rate (game.tsv) and the texture pool cut (patches.py), the same section measured frame time p50 30-32 ms (29-30 fps), p95 about 44 ms,
+# vkQueueSubmit 0.05 ms, GPU p50 18-21 ms, replay 9-14 ms, 1,100-1,200 draws. All six went in together, so this does not say which line did how much:
+# a fence ring in place of the timeline semaphore that Turnip's vkQueueSubmit blocked on (Rune Factory: queue submit 18.3 → 0.2 ms a frame)
+env	DM_VK_X_FENCES=1
+# the GPU at its high clocks only while frames fall below the target or miss the display (Rune Factory: a steady 30 fps with the turbo). Held all the time it
+# cost ~1.1 W outside the castle (Odin 3, the courtyard before Hogsmeade): 4.4 W with it, 3.3 W with the GPU's own clocks (660 MHz, ~50% busy), p95 34 ms both
+env	DM_GPU_TURBO=need
+# Draws with the same texture tables keep their descriptor set (stage memo for tex_ubo table shaders)
+env	DM_VK_TABLE_SETMEMO=1
+# no fragment-depth shader variants, so Adreno's early depth test stays on (Rune Factory's character creator: GPU p50 26.4 → 16.8 ms)
+env	DM_VK_FDZ=0
+# Turnip renders to system memory instead of tiles (Rune Factory: GPU p50 38.4 → 34.5 ms, same picture)
+env	TU_DEBUG=sysmem
+# Only the Bink movies use the SDK's audio renderer (opened with 0 effects; the game's own sound goes to an audio output). In 1,840 s of play it had 5 updates; when the
+# first movie cutscene opened ("Bink: Mismatched number of tracks opened"), Bink updated it about 200 times a second and catch-up frames rendered 9 in 10 of its frames
+# (1,800 every 10 s), each update waiting up to 5 ms for the catch-up queue. The cutscene then held a 170 ms and a 385 ms frame every 1.14 s with GPU 0.9 ms and the
+# process mostly idle, and its voices were not heard (70 of 12,000 rendered frames not silent). Catch-up frames are for effects that need an initializing frame; with no
+# effects none are needed (as in 01001DC025BC4000, where they left silent blocks in the movies)
+env	DM_AUDREN_CATCHUP_FRAMES=0
+# The Forbidden Forest ground drew blue in the first cutscenes: its 3960x3960 BC3/BC5 textures (NVN formats 0x48/0x4b, each alone at the start of its memory pool) were
+# never written by the GPU in the port; the game writes them through a separate uncompressed texture over the same storage, whose writes are copied into them here
+env	DM_VK_BC_ALIAS_SYNC=1

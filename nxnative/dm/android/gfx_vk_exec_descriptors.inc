@@ -54,6 +54,48 @@ static uint32_t ubo_word(int st, int reg, int off) {
     if (u && u->addr && off >= 0 && (uint64_t)off + 4 <= (u->size ? u->size : 4) && vk_pool_of(u->addr + off, 4)) vk_ubd_read(u->addr + off, 4, (uint8_t *)&v);   // with the deferred updates
     return v;
 }
+// A tex_ubo array's whole table in one read, the low word of each 8-byte entry into w (stage_set): ubo_word for each entry was a pool lookup, a check for GPU writes
+// and a pass over the deferred updates, for each of up to 784 entries a draw. Hogwarts Legacy outside, 1,800 draws a frame of such arrays: those calls were ~22% of the
+// replay thread (simpleperf on an Odin 3: vk_gpu_pending 6.7%, pool_find 4.9%, vk_ubd_read 3.5%, the sparse pool lookups and their locks). The words are the ones ubo_word
+// reads: vk_ubd_read lays memory, then the in-flight and the deferred updates, over each byte in turn, whatever the range read. 0: read each entry with ubo_word, as before
+// (a table not in one pool, in a pool with another inside it, or partly in a sparse virtual pool: ubo_word looks each word up on its own). Entries past the binding's
+// size read 0, as ubo_word gives them: Hogwarts Legacy's 256-entry arrays (game.tsv android_ubo_tex_array_len) run past the end of most of its material buffers, and
+// those tables were read word by word (~8% of stage_set, and no table memo for them)
+enum { TBL_MAX = 1024 };
+static int ubo_table(int st, const dmsv_bind *b, int cnt, uint32_t *w) {
+    const p_bind_buf *u = b->reg >= 0 && b->reg < 16 ? &S.ubo[st][b->reg] : NULL;
+    if (!u || !u->addr || b->off < 0 || cnt < 2 || cnt > TBL_MAX) return 0;
+    uint64_t size = u->size ? u->size : 4, in = (uint64_t)b->off + 4 > size ? 0 : (size - (uint64_t)b->off - 4) / 8 + 1;   // entries whose word is inside the binding
+    if (in > (uint64_t)cnt) in = (uint64_t)cnt;
+    if (in < (uint64_t)cnt) { memset(w + in, 0, 4 * ((size_t)cnt - (size_t)in)); if (!in) return 1; cnt = (int)in; }
+    uint64_t a = u->addr + (uint64_t)b->off, n = 8ull * (uint64_t)(cnt - 1) + 4;
+    vkpool_t *p = vk_pool_of(a, n); if (!p) return 0; if (__atomic_load_n(&p->has_inner, __ATOMIC_ACQUIRE)) return 0;
+    // a word in a sparse virtual pool is read through its page table: the whole table in one such pool, or no word in any (a virtual pool spans whole pages, at least
+    // 4 KB, so it holds one of these words 4 KB apart if it holds any)
+    if (!nvn_sparse_address_pool(a, n)) for (int k = 0;; k += 512) { if (k > cnt - 1) k = cnt - 1; if (nvn_sparse_address_pool(a + 8ull * (uint64_t)k, 4)) return 0; if (k == cnt - 1) break; }
+    static uint8_t buf[8 * TBL_MAX]; vk_ubd_read(a, n, buf);
+    for (int k = 0; k < cnt; k++) memcpy(&w[k], buf + 8 * k, 4);
+    return 1;
+}
+// DM_VK_ARRAY_OVER=1 (debug): a bindless texture array read from a game uniform buffer (tex_ubo) whose table holds textures past the array's end. The translator clamps the
+// shader's index to the last element (shader_vk.py TEX_ARRAY_LEN), so those textures are never read and the last element is read in their place. The table's last word is
+// taken as its filler (Hogwarts Legacy fills unused entries with one 1x1 texture). One line per shader binding, again when the highest index found grows
+static void array_over_check(int st, const vkshader_t *s, const dmsv_bind *b) {
+    static unsigned calls; if (++calls & 7) return;   // every 8th array collected: the scan reads up to 1024 words
+    const p_bind_buf *u = b->reg >= 0 && b->reg < 16 ? &S.ubo[st][b->reg] : NULL;
+    if (!u || !u->addr || !u->size || b->off < 0 || (uint64_t)b->off >= u->size) return;
+    int n = (int)((u->size - (uint64_t)b->off) / 8); if (n > 1024) n = 1024;
+    if (n <= b->count) return;
+    uint32_t fill = ubo_word(st, b->reg, b->off + 8 * (n - 1)) & 0xfffff; int top = -1, used = 0;
+    for (int k = 0; k < n; k++) { uint32_t id = ubo_word(st, b->reg, b->off + 8 * k) & 0xfffff; if (id && id != fill) { used++; if (k >= b->count) top = k; } }
+    if (top < 0) return;
+    static struct { uint64_t key; uint16_t binding; int16_t top; } seen[256]; static int nseen;
+    int j = 0; while (j < nseen && !(seen[j].key == s->key && seen[j].binding == b->binding)) j++;
+    if (j < nseen && seen[j].top >= top) return;
+    if (j == nseen) { if (nseen == 256) return; seen[nseen++] = (typeof(seen[0])){s->key, b->binding, (int16_t)top}; } else seen[j].top = (int16_t)top;
+    VKLOG("[array over] stage %d shader %016llx binding %u (dim %u, uniform buffer %d +%d, %u long): a texture at index %d, %d of %d table entries used (filler texture %u)",
+          st, (unsigned long long)s->key, b->binding, b->dim, b->reg, b->off, b->count, top, used, n, fill);
+}
 static int ubo_sampler_merge(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("DM_VK_UBO_SAMPLER_MERGE"); on = e && atoi(e) != 0; }
@@ -124,7 +166,8 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int nearest
     VkSampler vk_samp_by_id_nearest(int sid), vk_samp_at(int sid, uint64_t seq, int nearest); uint64_t mtl_samp_seq(void);
     if (!g_samp_snap || seq >= mtl_samp_seq()) seq = 0;   // no registration since the bind: the newest (the cached lookups)
     VkSampler s = !sid ? VK_NULL_HANDLE : seq ? vk_samp_at(sid, seq, nearest) : nearest ? vk_samp_by_id_nearest(sid) : samp_cached(sid);
-    static int nsl; if (g_tracing || (g_x_logfs && S.sh[1] && S.sh[1]->key == g_x_logfs && nsl++ < 60)) { char d[256]; void vk_samp_describe_at(int sid, uint64_t seq, char *out, size_t n); vk_samp_describe_at(sid, seq, d, sizeof d); VKLOG("  %sbinding %d: %s (texture handle %#llx, present %llu, pass %d, thread %d)", g_tracing ? "" : "logfs ", b->binding, d, (unsigned long long)texh, (unsigned long long)g_tex_frame, g_sub_pass - 1, (int)gettid()); }
+    static int nsl; static uint64_t nsl_k; if (g_x_logfs != nsl_k) { nsl_k = g_x_logfs; nsl = 0; }   // (a new DM_VK_LOG_FS key starts the count again)
+    if (g_tracing || (g_x_logfs && S.sh[1] && S.sh[1]->key == g_x_logfs && nsl++ < 60)) { char d[256]; void vk_samp_describe_at(int sid, uint64_t seq, char *out, size_t n); vk_samp_describe_at(sid, seq, d, sizeof d); VKLOG("  %sbinding %d: %s (texture handle %#llx, present %llu, pass %d, thread %d)", g_tracing ? "" : "logfs ", b->binding, d, (unsigned long long)texh, (unsigned long long)g_tex_frame, g_sub_pass - 1, (int)gettid()); }
     return s ? s : vk_dummy_sampler();
 }
 // texture views by ID within a submission: a draw's texture arrays (32 slots) looked every slot up again, each through the registry's and the view table's
@@ -158,11 +201,12 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
     ii->imageLayout = VK_IMAGE_LAYOUT_GENERAL; ii->sampler = storage ? VK_NULL_HANDLE : samp_for(st, b, h, 0); ii->imageView = VK_NULL_HANDLE;
     int sc = storage ? img_fmt_cls(b->fmt) : 0;   // FINAL FANTASY TACTICS' UI composite declares its window image r32ui over an RGBA8 texture: the view is in the shader's class
     unsigned ck = ((unsigned)tid * 2654435761u ^ (unsigned)b->dim * 97u ^ (unsigned)(b->flags & 1) ^ (unsigned)sc * 0x9E37u) % TVC;
-    int logfs = g_x_logfs && S.sh[1] && S.sh[1]->key == g_x_logfs && st == 1; static int nlogfs; if (logfs && nlogfs >= 60) logfs = 0;
+    int logfs = g_x_logfs && S.sh[1] && S.sh[1]->key == g_x_logfs && st == 1; static int nlogfs; static uint64_t nlogfs_k; if (g_x_logfs != nlogfs_k) { nlogfs_k = g_x_logfs; nlogfs = 0; } if (logfs && nlogfs >= 200) logfs = 0;
     if (tid && g_var_now != 3 && !g_tracing && !logfs && !g_fb_redirect && g_tvc[ck].epoch == g_set_epoch && g_tvc[ck].gen == g_tex_gen && g_tvc[ck].tid == tid && g_tvc[ck].dim == b->dim && g_tvc[ck].arr == (b->flags & 1) && g_tvc[ck].sc == sc) {
         // (no last_use here: the entry was made in this submission, whose fence the miss below already gave the image; the fence changes only at the commit.
         // Writing it again touched a scattered image record per binding, ~77,000 a frame in Sifu)
         ii->imageView = g_tvc[ck].v; vk_texdump_note(g_tvc[ck].im); g_tvc_hit++; fb_note(g_tvc[ck].im, g_tvc[ck].lv0, g_tvc[ck].nlv, g_tvc[ck].ly0, g_tvc[ck].nly, storage);
+        if (storage && g_tvc[ck].im && g_tvc[ck].im->novl) vk_bc_alias_wrote(g_tvc[ck].im, 0, 0, 0, 0, 0, 0);   // DM_VK_BC_ALIAS_SYNC
         if (g_tvc[ck].num && !storage) ii->sampler = samp_for(st, b, h, 1);
         return g_tvc[ck].num;
     }
@@ -175,7 +219,14 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
         extern __thread VkFormat vk_view_fmt;
         VkFormat vf = 0; const vkfmt_t *tf = sc && !view_num(t, v) ? vk_fmt(v && v->set_format ? v->format : t->d.format) : NULL;
         if (tf && !tf->compressed && !tf->dec && !tf->depth && !tf->stencil) vf = vk_int_fmt(tf->bpb, sc == 2);
-        vkimg_t *im = NULL; ii->imageView = vf ? vk_tex_view_as(t, v, b->dim, b->flags & 1, 0, &im, vf) : vk_tex_view(t, v, b->dim, b->flags & 1, 0, &im); if (storage && im) im->gpu_w = 1;
+        vkimg_t *im = NULL; ii->imageView = vf ? vk_tex_view_as(t, v, b->dim, b->flags & 1, 0, &im, vf) : vk_tex_view(t, v, b->dim, b->flags & 1, 0, &im); if (storage && im) { im->gpu_w = 1; if (im->novl) vk_bc_alias_wrote(im, 0, 0, 0, 0, 0, 0); }
+        if (storage && vk_log3d_use(im)) VKLOG("[3d] storage image: present %llu %ux%ux%u nvn format %#x pool %#llx+%#llx, shader %016llx binding %d", (unsigned long long)g_tex_frame, im->w, im->h, im->d, im->nvn_format,   // DM_VK_LOG_3D
+            (unsigned long long)im->pool, (unsigned long long)im->off, S.sh[st] ? (unsigned long long)S.sh[st]->key : 0ull, (int)b->binding);
+        if (storage && im && vk_bc_alias_sync()) {   // DM_VK_BC_ALIAS_SYNC: the 64- and 128-bit integer storage images (what a GPU block encoder writes)
+            const vkfmt_t *f = vk_fmt(im->nvn_format);
+            static int nl; if (f && !f->compressed && f->is_int && f->bpb >= 8 && nl++ < 24) VKLOG("[bc alias] storage %ux%u nvn format %#x levels %u in pool %#llx at %+lld size %#llx, overlaps %d, present %llu",
+                im->w, im->h, im->nvn_format, im->levels, (unsigned long long)im->pool, (long long)im->off, (unsigned long long)im->size, im->novl, (unsigned long long)g_tex_frame);
+        }
         if (vf && ii->imageView && vk_view_fmt == vf) { static int once; if (!once++) VKLOG("storage image: nvn format %#x viewed as vk %d for a %s image binding", t->d.format, vf, sc == 1 ? "uint" : "int"); }
         // DM_VK_BIND_DUMP=<pixel shader key hex>:<binding>: write the storage of the texture that binding really resolved to (slots alone are polluted by stale
         // entries from earlier draws and say nothing about which binding reads which); deswizzle it offline with the dimensions in the line
@@ -197,7 +248,7 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
               }
           } }
         if (logfs) nlogfs++;
-        if (g_tracing || logfs) VKLOG("  %stexture binding %d handle %#llx id %d: %ux%u nvn format %#x target %d serial %llu pool %p+%#llx size %#llx (mem %p, flags %#x, pool flags %#x, packaged layout %d) → image %p (%ux%u fmt %d layers %u levels %u, gpu-written %d) view %p", logfs ? "logfs " : "", b->binding, (unsigned long long)h, tid, t->d.width, t->d.height, t->d.format, t->d.target,
+        if (g_tracing || logfs) VKLOG("  %stexture binding %d handle %#llx id %d: %ux%ux%u levels %u nvn format %#x target %d serial %llu pool %p+%#llx size %#llx (mem %p, flags %#x, pool flags %#x, packaged layout %d) → image %p (%ux%u fmt %d layers %u levels %u, gpu-written %d) view %p", logfs ? "logfs " : "", b->binding, (unsigned long long)h, tid, t->d.width, t->d.height, t->d.depth, t->d.levels, t->d.format, t->d.target,
                              (unsigned long long)t->serial, (const void *)t->pool, (unsigned long long)t->off, (unsigned long long)t->L.size, (const void *)t->mem, (unsigned)t->d.flags, t->pool ? (unsigned)t->pool->flags : 0u, (int)t->has_layout, (void *)im, im ? im->w : 0, im ? im->h : 0, im ? im->fmt : 0, im ? im->layers : 0, im ? im->levels : 0, im ? (int)im->gpu_w : -1, (void *)ii->imageView);
         if (im) im->last_use = mtl_last_fence() + 1;
         if (ii->imageView) num = view_num(t, v);
@@ -260,12 +311,59 @@ static inline uint64_t fnv(uint64_t h, const void *p, size_t n) {
     for (; i < n; i++) { h ^= b[i]; h *= 0x100000001b3ull; }
     return h;
 }
+// A tex_ubo table's descriptors within a submission, by the table's words (ubo_table): Hogwarts Legacy draws with tables of 256 to 1,436 entries, most of them the
+// same table again (its scene's bindless textures), and each entry was looked up again (tex_desc_for, ~22 ns an entry: ~70% of collecting on an Odin 3 outside).
+// An entry holds what tex_desc_for gave each word, for the same shader, binding and stage, while no texture ID is registered again and no view is dropped (g_tex_gen),
+// no sampler ID is registered with other parameters (g_samp_gen) and the descriptor pool bases are the same (mem_handle): within a submission the view cache
+// answers the same (g_tvc), and the image fence a miss stamps changes only at the commit. Only where an entry's lookup has no other effect: stage_set's repeat
+// condition (no lookup logs, framebuffer notes or redirects), the binding's one sampler (from a slot or the buffer: tm_samp) part of the key, no texture dump, image watch,
+// pass list or order check (vk_watch notes). Its stamp (unique, never reused) stands for the table's descriptors in the set key: one key word pair instead of three
+// words an entry. DM_VK_X_SETVERIFY=1 looks every hit up again and compares ([RED] on a difference)
+enum { TM_SLOTS = 4096, TM_ARENA = 8 << 20 };
+typedef struct { uint64_t epoch, tgen, sgen, h, stamp, sseq; const void *s; int bi, st, cnt, pt, ps, nums, sid; uint32_t off; } tm_ent;
+static tm_ent g_tm[TM_SLOTS]; static uint8_t g_tm_arena[TM_ARENA] __attribute__((aligned(16))); static uint64_t g_tm_epoch, g_tm_stamp; static uint32_t g_tm_used;
+uint64_t g_tm_hit, g_tm_miss, g_tm_full, g_tm_bad;   // table memo hits, fills, tables left out because the submission's arena is full, verify differences
+static size_t tm_bytes(int cnt) { return ((4 * (size_t)cnt + 15) & ~(size_t)15) + sizeof(VkDescriptorImageInfo) * (size_t)cnt; }
+// The entry a binding of a shader and stage last found or filled (its slot + 1, 0 none): a draw with that binding's table again finds it without hashing the
+// table (~14% of stage_set's own time in Hogwarts Legacy outside), the same checks as tm_find but the hash (which the words and the key fields make the same)
+enum { TM_LAST = 1024 };
+static uint16_t g_tm_last[TM_LAST];
+static unsigned tm_li(const void *s, int bi, int st) { uint64_t k = ((uint64_t)(uintptr_t)s ^ (uint64_t)bi << 48 ^ (uint64_t)st << 58) * 0x9E3779B97F4A7C15ull; return (unsigned)(k >> 54) % TM_LAST; }
+static tm_ent *tm_match(tm_ent *e, const void *s, int bi, int st, int cnt, const uint32_t *tw, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    return e->epoch == g_set_epoch && e->tgen == tg && e->sgen == sg && e->s == s && e->bi == bi && e->st == st && e->cnt == cnt &&
+           e->pt == g_pool_tex_base && e->ps == g_pool_samp_base && e->sid == sid && e->sseq == sseq && !memcmp(g_tm_arena + e->off, tw, 4 * (size_t)cnt) ? e : NULL;
+}
+static tm_ent *tm_find(uint64_t h, const void *s, int bi, int st, int cnt, const uint32_t *tw, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    tm_ent *e = &g_tm[h % TM_SLOTS];
+    return e->epoch == g_set_epoch && e->h == h && e->tgen == tg && e->sgen == sg && e->s == s && e->bi == bi && e->st == st && e->cnt == cnt &&
+           e->pt == g_pool_tex_base && e->ps == g_pool_samp_base && e->sid == sid && e->sseq == sseq && !memcmp(g_tm_arena + e->off, tw, 4 * (size_t)cnt) ? e : NULL;
+}
+static const VkDescriptorImageInfo *tm_ii(const tm_ent *e) { return (const VkDescriptorImageInfo *)(g_tm_arena + e->off + ((4 * (size_t)e->cnt + 15) & ~(size_t)15)); }
+static uint64_t tm_put(uint64_t h, const void *s, int bi, int st, int cnt, const uint32_t *tw, const VkDescriptorImageInfo *ii, int nums, uint64_t tg, uint64_t sg, int sid, uint64_t sseq) {
+    size_t need = tm_bytes(cnt); if (need > TM_ARENA - g_tm_used) { g_tm_full++; return 0; }
+    tm_ent *e = &g_tm[h % TM_SLOTS]; uint32_t off = g_tm_used; g_tm_used += (uint32_t)need;
+    memcpy(g_tm_arena + off, tw, 4 * (size_t)cnt);
+    *e = (tm_ent){g_set_epoch, tg, sg, h, ++g_tm_stamp, sseq, s, bi, st, cnt, g_pool_tex_base, g_pool_samp_base, nums, sid, off};
+    memcpy((void *)tm_ii(e), ii, sizeof *ii * (size_t)cnt); g_tm_miss++;
+    return e->stamp;
+}
+// The sampler ID and bind count samp_for takes for every entry of a table whose sampler is the binding's (RS_SLOT, RS_UBO of an array), 0 for the others (from each
+// handle or a fixed ID: the words and g_samp_gen cover them); the bind count as samp_for keeps it
+static void tm_samp(int st, const dmsv_bind *b, int *sid, uint64_t *seq) {
+    uint64_t mtl_samp_seq(void); *sid = 0; *seq = 0;
+    if (b->samp == RS_SLOT && b->samp_arg >= 0 && b->samp_arg < 128) { *sid = (int)(S.samp[st][b->samp_arg] >> 20); *seq = *sid ? S.samp_sseq[st][b->samp_arg] : 0; }
+    else if (b->samp == RS_UBO) *sid = (int)(mem_handle(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) & ~0xfffffull) >> 20);
+    if (!g_samp_snap || *seq >= mtl_samp_seq()) *seq = 0;
+}
 // Static descriptor content only: stage_set has already moved dynamic buffer offsets to the bind.
 // 2048 words cover its 96 writes, 384 image entries and 96 buffer/texel entries; larger keys bypass caching.
-static size_t set_key(uint64_t key[SET_KEY_WORDS], VkDescriptorSetLayout layout, const VkWriteDescriptorSet *w, uint32_t nw) {
+static size_t set_key(uint64_t key[SET_KEY_WORDS], VkDescriptorSetLayout layout, const VkWriteDescriptorSet *w, uint32_t nw, const uint64_t *wst) {   // wst: a write's table memo stamp, or 0
     size_t n = 0; key[n++] = (uint64_t)layout; key[n++] = nw;
     for (uint32_t i = 0; i < nw; i++) {
         const VkWriteDescriptorSet *x = &w[i]; unsigned kind = x->pBufferInfo ? 1 : x->pImageInfo ? 2 : x->pTexelBufferView ? 3 : 0;
+        if (kind == 2 && wst[i]) {   // a memoized table: its stamp names its descriptors (kind 4: never equal to a key with them written out)
+            if (SET_KEY_WORDS - n < 6) return 0;
+            key[n++] = x->dstBinding; key[n++] = x->dstArrayElement; key[n++] = (uint64_t)x->descriptorType; key[n++] = x->descriptorCount; key[n++] = 4; key[n++] = wst[i]; continue; }
         size_t stride = kind == 3 ? 1 : kind ? 3 : 0;
         if (!kind || SET_KEY_WORDS - n < 5 || x->descriptorCount > (SET_KEY_WORDS - n - 5) / stride) return 0;
         key[n++] = x->dstBinding; key[n++] = x->dstArrayElement; key[n++] = (uint64_t)x->descriptorType; key[n++] = x->descriptorCount; key[n++] = kind;
@@ -294,6 +392,18 @@ static void drv_shared(int st, int bank, VkBuffer *buf, VkDeviceSize *off, int d
         }
         uint8_t *p = vk_scratch(0x1000, V.props.limits.minUniformBufferOffsetAlignment, buf, off); drv_segment(st, bank, p, 0);
         g_c2c[k].h = h; g_c2c[k].epoch = g_set_epoch; g_c2c[k].b = *buf; g_c2c[k].o = *off; g_c2c[k].p = p; g_c2_put++; return;
+    }
+    if (!bank && st != 5) {
+        // A graphics stage's bank 0 by what drv_segment builds it from: the stage, its storage bindings and the base instance, compared in full. Built in 4 KB and hashed
+        // over 0x648 bytes for each stage of each draw, it was ~7% of stage_set (Hogwarts Legacy outside, 1,850 draws a frame on an Odin 3).
+        // DM_VK_X_NODRVC: a copy every time, kept as the content path keeps its own (the next lookup finds the newest)
+        static struct { uint64_t epoch; VkBuffer b; VkDeviceSize o; uint64_t k[33]; } g_b0c[512];
+        uint64_t key[33]; key[0] = (uint64_t)st | (uint64_t)g_draw_binst << 8;
+        for (int r = 0; r < 16; r++) { key[1 + 2 * r] = S.ssbo[st][r].addr; key[2 + 2 * r] = (uint32_t)S.ssbo[st][r].size; }
+        unsigned k = (unsigned)(fnv(0x0b0b0b0b0b0b0b0bull, key, sizeof key) % 512);
+        if (!g_x_nodrvc && g_b0c[k].epoch == g_set_epoch && !memcmp(g_b0c[k].k, key, sizeof key)) { *buf = g_b0c[k].b; *off = g_b0c[k].o; return; }
+        uint8_t *p = vk_scratch(0x1000, V.props.limits.minUniformBufferOffsetAlignment, buf, off); drv_segment(st, 0, p, 0); g_drv_content++;
+        g_b0c[k].epoch = g_set_epoch; g_b0c[k].b = *buf; g_b0c[k].o = *off; memcpy(g_b0c[k].k, key, sizeof key); return;
     }
     uint8_t d[0x1000]; drv_segment(st, bank, d, dyn); g_drv_content++;
     // only the bytes drv_segment can write are hashed (bank 0 ends at 0x648, the c2 table at 0x968; the rest is always zero): 4 KB was 512 hash steps a segment
@@ -366,9 +476,9 @@ static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescrip
 // first build gave them: the fence it names is the same for the whole submission. Not for compute (its driver segment holds the dispatch size and its storage
 // buffers are marked written), nor for a shader that reads handles or addresses from uniform buffer memory (that memory changes under the same bindings).
 // DM_VK_X_NOSETMEMO=1 (live): always collected. DM_VK_X_SETVERIFY=1 (live): one hit in 64 is collected anyway and compared, [RED] on a difference
-enum { MEMO_CB = 16 };
+enum { MEMO_CB = 16, MEMO_TBL = 16 };
 typedef struct { vkshader_t *s; uint64_t epoch, bind, ubo, ubd, tex, samp, h, h2, um, im; uint32_t pool, binst, dofs[96]; int ncb; uint8_t ci[MEMO_CB], cpos[MEMO_CB]; VkDescriptorBufferInfo cd[MEMO_CB]; VkDescriptorSet set;
-                 int fbn; fbimg_t fb[FB_MAX]; } set_memo_t;   // (fb: the render targets the set binds, g_fbimg)
+                 int fbn; fbimg_t fb[FB_MAX]; int nt; uint8_t ti[MEMO_TBL]; uint64_t tst[MEMO_TBL]; } set_memo_t;   // (nt ti tst: the tables' bindings and table memo stamps; nt -1 none kept)   // (fb: the render targets the set binds, g_fbimg)
 static set_memo_t g_smemo_own[3], *g_smemo[3] = {&g_smemo_own[0], &g_smemo_own[1], &g_smemo_own[2]};   // each stage's last set: an entry of g_rmemo (rmemo_entry; its own without the table)
 static uint64_t g_bind_gen[6], g_ubo_gen[6];   // a stage's handles or storage buffers changed (bind_handles_rec, OP_BIND_SSBO), its uniform buffers (OP_BIND_UBO)
 uint64_t g_set_memo, g_set_memo_bad;   // memo hits, and differences the verify mode found
@@ -377,14 +487,16 @@ extern uint64_t g_ubd_gen; uint32_t vk_pool_gen(void);
 // images, samplers and texel buffers; 1 uniform and storage buffers; 2 the driver segments, c1 and the support buffer), and per call 0 kept by the memo,
 // 1 another shader on the stage, 2 a binding of the stage changed, 3 the texture, sampler or pool tables changed, 4 its constant buffers moved, 5 other
 // (another submission, base instance, a stage or shader the memo does not take)
-uint64_t g_memo_why[6], g_cbmiss[3], g_cbpath[3];   // g_cbpath: cbuf_desc's answers from the pool's buffer, a copy across chunks, a deferred update's shadow   // g_cbmiss: constant buffer misses by cause (another buffer, another range, a static one's offset)
+uint64_t g_memo_why[7], g_cbmiss[3], g_cbpath[3];   // g_cbpath: cbuf_desc's answers from the pool's buffer, a copy across chunks, a deferred update's shadow   // g_cbmiss: constant buffer misses by cause (another buffer, another range, a static one's offset)
 static inline int ss_kind(int k) { return k == RK_CBUF || k == RK_SBUF || k == RK_UBO_PTR || k == RK_SBUF_UBO ? 1 : k == RK_SUPPORT || k == RK_C1 || k == RK_DRV ? 2 : 0; }
 static int set_memo_ok(vkshader_t *s) {
-    if (!s->setmemo) { int ok = 1, ncb = 0;
-        for (int i = 0; i < s->nbind; i++) { const dmsv_bind *b = &s->b[i]; ncb += b->kind == RK_CBUF;
-            ok &= b->kind != RK_TEXD && b->kind != RK_SAMPD && b->kind != RK_SBUF_UBO && b->kind != RK_UBO_PTR && b->kind != RK_TEX_UBO && b->kind != RK_IMG_UBO && b->kind != RK_TBUF_UBO && b->samp != RS_UBO && i < 256; }
-        s->setmemo = ok && ncb <= MEMO_CB ? 1 : 2; }
-    return s->setmemo == 1;
+    if (!s->setmemo) { int ok = 1, ncb = 0, ntb = 0;
+        for (int i = 0; i < s->nbind; i++) { const dmsv_bind *b = &s->b[i]; ncb += b->kind == RK_CBUF; int tb = b->kind == RK_TEX_UBO && b->count > 1; ntb += tb;
+            ok &= b->kind != RK_TEXD && b->kind != RK_SAMPD && b->kind != RK_SBUF_UBO && b->kind != RK_UBO_PTR && (b->kind != RK_TEX_UBO || tb) && b->kind != RK_IMG_UBO && b->kind != RK_TBUF_UBO && b->samp != RS_UBO && i < 256; }
+        s->setmemo = ok && ncb <= MEMO_CB ? (!ntb ? 1 : ntb <= MEMO_TBL ? 3 : 2) : 2; }
+    // DM_VK_TABLE_SETMEMO=1 (live, profile): a shader whose only uniform-memory reads are texture tables (tex_ubo arrays) too, its tables checked by the table memo
+    // (set_memo_get), whenever a table of it would take the table memo (stage_set: rep and tmo)
+    return s->setmemo == 1 || (s->setmemo == 3 && g_tblmemo && !g_x_logfs && !(g_coll_st >= 0 && fb_copy_on()) && g_watch_off < 0 && !g_x_listpasses && !g_order_keep);
 }
 static int shader_wmem(vkshader_t *s);
 enum { SPARSE_SBUF_CACHE = 32, SPARSE_SBUF_COPY_CAP = 32 * 1024 * 1024 };   // AA456's exhibit shader reads a 24 MiB sparse SSBO; larger snapshots fall back to the zero buffer
@@ -410,6 +522,19 @@ static int sparse_sbuf_desc(uint64_t a, uint64_t n, VkDescriptorBufferInfo *bi) 
     g_sparse_sbuf[k] = (typeof(g_sparse_sbuf[0])){base, size, g_set_epoch, gen, buf, off};
     *bi = (VkDescriptorBufferInfo){buf, off, size}; return 1;
 }
+// A memo of a shader with texture tables (set_memo_ok, DM_VK_TABLE_SETMEMO): each table's words again, found in the table memo as the entry the set was made with
+// (its stamp, unique: the same words, texture and sampler generations, pools, sampler slot and binding as then, in this submission)
+static int tbl_memo_same(int st, const vkshader_t *s, const set_memo_t *m) {
+    if (m->nt < 0) return 0;
+    static uint32_t tw[TBL_MAX]; uint64_t tg = g_tex_gen, sg = __atomic_load_n(&g_samp_gen, __ATOMIC_ACQUIRE);
+    for (int t = 0; t < m->nt; t++) { int i = m->ti[t]; const dmsv_bind *b = &s->b[i]; int cnt = b->count, sid; uint64_t sq;
+        if (!ubo_table(st, b, cnt, tw)) return 0;
+        tm_samp(st, b, &sid, &sq); unsigned li = tm_li(s, i, st); const tm_ent *te = g_tm_last[li] ? tm_match(&g_tm[g_tm_last[li] - 1], s, i, st, cnt, tw, tg, sg, sid, sq) : NULL;
+        if (!te) { uint64_t h = fnv(0x9ae16a3b2f90404full ^ (uint64_t)(uintptr_t)s ^ (uint64_t)i << 40 ^ (uint64_t)st << 56, tw, 4 * (size_t)cnt);
+            if ((te = tm_find(h, s, i, st, cnt, tw, tg, sg, sid, sq))) g_tm_last[li] = (uint16_t)(te - g_tm + 1); }
+        if (!te || te->stamp != m->tst[t]) return 0; }
+    return 1;
+}
 static uint64_t g_verify_n, g_verify_slot_bad, g_verify_bad;   // DM_VK_X_SETVERIFY checks: made, slot descriptors differing, anything differing
 static uint64_t g_verify_dofs[8];   // DM_VK_X_SETVERIFY: dynamic offsets that differ from the memo's, by binding kind (1 constant buffer, 3 driver segment)
 static int set_memo_get(int st, vkshader_t *s, uint32_t *dofs, const VkDescriptorBufferInfo *cbd) {   // cbd: the stage's constant buffer descriptors by binding (stage_set), or NULL
@@ -424,6 +549,7 @@ static int set_memo_get(int st, vkshader_t *s, uint32_t *dofs, const VkDescripto
                 g_cbmiss[d.buffer != m->cd[c].buffer ? 0 : d.range != m->cd[c].range ? 1 : 2]++; return 0; }
             if (m->cpos[c] != 0xff) m->dofs[m->cpos[c]] = (uint32_t)d.offset; }
         m->ubo = g_ubo_gen[st]; m->ubd = g_ubd_gen; }
+    if (m->nt && !tbl_memo_same(st, s, m)) { g_memo_why[6]++; return 0; }
     memcpy(dofs, m->dofs, sizeof *dofs * (size_t)s->ndyn); g_num_um = m->um; g_num_im = m->im;
     g_memo_why[0]++; return 1;
 }
@@ -538,15 +664,16 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
     g_c2_check = g_x_setverify;   // (DM_VK_X_SETVERIFY: every c2 segment found by its slots' hash built again and compared, drv_shared; not only in the
     // 1-in-64 memo checks, whose collections found none by hash in Super Mario Odyssey: 111,500 of them, 0 c2 checks)
     VkDescriptorSet set = VK_NULL_HANDLE; struct { uint32_t b, o; int i; } dp[96]; int nd = 0; uint64_t tb0 = tick();
-    VkWriteDescriptorSet w[96]; VkDescriptorBufferInfo bi[96]; VkDescriptorImageInfo ii[96 * 4]; VkBufferView bv[128]; uint32_t nw = 0, nii = 0, nbv = 0;
+    VkWriteDescriptorSet w[96]; uint64_t wst[96]; VkDescriptorBufferInfo bi[96]; VkDescriptorImageInfo ii[96 * 16]; VkBufferView bv[128]; uint32_t nw = 0, nii = 0, nbv = 0;
     int ncb = 0; uint8_t mci[MEMO_CB]; VkDescriptorBufferInfo mcd[MEMO_CB];   // the constant buffers, for the memo
+    int nmt = 0; uint8_t mti[MEMO_TBL]; uint64_t mts[MEMO_TBL];   // the tables' table memo stamps, for the memo (nmt -1: a table not in the table memo)
     g_num_um = g_num_im = 0;
     int dynslots = 0;
     if (DM_GAME_TEX_DYN_SLOTS) for (int j = 0; j < s->nbind; j++)
         if (s->b[j].kind == RK_TEXD || s->b[j].kind == RK_SAMPD) dynslots = 1;
     for (int i = 0; i < s->nbind && nw < 96; i++) {
         const dmsv_bind *b = &s->b[i];
-        VkWriteDescriptorSet *wr = &w[nw]; memset(wr, 0, sizeof *wr);
+        VkWriteDescriptorSet *wr = &w[nw]; memset(wr, 0, sizeof *wr); wst[nw] = 0;
         wr->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; wr->dstSet = set; wr->dstBinding = b->binding; wr->descriptorCount = 1;
         VkBuffer buf; VkDeviceSize off, len;
         switch (b->kind) {
@@ -591,15 +718,45 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
             break; }
         case RK_TEX: case RK_TEX_UBO: case RK_TEX_C2A: {
             int cnt = b->count ? b->count : 32;
-            // Twelve 32-entry arrays fill ii; even a scalar after them needs a capacity check, never a truncated write.
+            // Hogwarts Legacy's largest stage: fourteen 64-entry 2D arrays, a 512-entry cube array and its scalars (1436, game.tsv android_ubo_tex_array_len); even a scalar after them needs a capacity check, never a truncated write.
             if (nii + (uint32_t)cnt > sizeof ii / sizeof *ii) die("[RED] [vk] image descriptor array exceeds capacity");
+            if (g_x_arrayover && b->kind == RK_TEX_UBO && b->count > 1) array_over_check(st, s, b);
+            static uint32_t tw[TBL_MAX]; int tbl = b->kind == RK_TEX_UBO && b->count > 1 && ubo_table(st, b, cnt, tw);
+            // An entry with the handle of the one before it gets that entry's descriptor: tex_desc_for answers a handle the same way twice in a row (its view cache, the
+            // sampler of the handle or of the binding). Unused entries of Hogwarts Legacy's tables all hold one 1x1 filler texture: each looked the view and the sampler
+            // up again (tex_desc_for and samp_for, ~19% of its replay thread). Not while a lookup logs (DM_VK_TRACE, DM_VK_LOG_FS), notes framebuffer reads
+            // (DM_VK_FEEDBACK_COPY, one note per entry) or redirects them, or in variant 3 (no textures)
+            int rep = b->kind == RK_TEX_UBO && b->count > 1 && !g_tracing && !g_x_logfs && !g_fb_redirect && g_var_now != 3 && !(g_coll_st >= 0 && fb_copy_on());
+            int tmo = tbl && rep && g_td_off < 0 && g_watch_off < 0 && !g_x_listpasses && !g_order_keep;   // (the table memo above)
+            uint64_t tmh = 0, tg = 0, sg = 0, tsq = 0; int tsid = 0; const tm_ent *te = NULL;
+            if (tmo) { if (g_tm_epoch != g_set_epoch) { g_tm_used = 0; g_tm_epoch = g_set_epoch; }
+                tg = g_tex_gen; sg = __atomic_load_n(&g_samp_gen, __ATOMIC_ACQUIRE);   // before the lookups: a change racing them leaves the entry outdated
+                tm_samp(st, b, &tsid, &tsq); unsigned li = tm_li(s, i, st); te = g_tm_last[li] ? tm_match(&g_tm[g_tm_last[li] - 1], s, i, st, cnt, tw, tg, sg, tsid, tsq) : NULL;
+                if (!te) { tmh = fnv(0x9ae16a3b2f90404full ^ (uint64_t)(uintptr_t)s ^ (uint64_t)i << 40 ^ (uint64_t)st << 56, tw, 4 * (size_t)cnt);
+                    te = tm_find(tmh, s, i, st, cnt, tw, tg, sg, tsid, tsq); if (te) g_tm_last[li] = (uint16_t)(te - g_tm + 1); } }
+            // A hit's write reads its descriptors from the memo itself (the arena is only appended to in a submission): copied out (256 entries of 24 bytes for
+            // Hogwarts Legacy's tables) they were read only when the set was not found below, and the copies were ~3% of the replay thread
+            if (b->count > 1 && b->kind == RK_TEX_UBO && nmt >= 0) nmt = nmt < MEMO_TBL ? nmt : -1;   // (its stamp below, once known)
+            if (te && !g_x_setverify) { wst[nw] = te->stamp; g_tm_hit++; if (nmt >= 0 && b->kind == RK_TEX_UBO && b->count > 1) { mti[nmt] = (uint8_t)i; mts[nmt++] = te->stamp; }
+                if (i < 64) { if (te->nums & 1) g_num_um |= 1ull << i; if (te->nums & 2) g_num_im |= 1ull << i; }
+                wr->pImageInfo = tm_ii(te); wr->descriptorCount = (uint32_t)cnt; wr->descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; nw++; continue; }
+            else { uint64_t ph = 0; int pnum = 0, nums = 0;
             for (int k = 0; k < cnt; k++) {
                 uint64_t h = b->kind == RK_TEX ? vk_tex_slot_handle(S.tex[st], S.img[st], (unsigned)b->reg) :
-                             b->kind == RK_TEX_UBO ? mem_handle(b->count == 1 ? ubo_tex_raw(st, b) : ubo_word(st, b->reg, b->off + 8 * k)) : (b->off >= 0 ? c2_handle(st, b->off + 8 * k) : 0);
+                             b->kind == RK_TEX_UBO ? mem_handle(b->count == 1 ? ubo_tex_raw(st, b) : tbl ? tw[k] : ubo_word(st, b->reg, b->off + 8 * k)) : (b->off >= 0 ? c2_handle(st, b->off + 8 * k) : 0);
                 g_tex_sseq = b->kind == RK_TEX && b->reg >= 0 && b->reg < 256 ? S.tex_sseq[st][b->reg] : 0;
-                int num = tex_desc_for(st, b, h, &ii[nii + k], 0);
+                int num;
+                if (rep && k && h == ph) { ii[nii + k] = ii[nii + k - 1]; num = pnum; g_tvc_hit++; }
+                else { num = tex_desc_for(st, b, h, &ii[nii + k], 0); ph = h; pnum = num; }
+                if (num) nums |= num == 1 ? 1 : 2;
                 if (num && i < 64) { if (num == 1) g_num_um |= 1ull << i; else g_num_im |= 1ull << i; }
             }
+            if (te) { g_tm_hit++; wst[nw] = te->stamp;   // (DM_VK_X_SETVERIFY) the hit looked up again, keyed by its stamp as a hit is (written out, its key would
+                // never equal the memo's: every verified table stage set read as differing)
+                if (te->nums != nums || memcmp(tm_ii(te), &ii[nii], sizeof *ii * (size_t)cnt)) { static int nl; g_tm_bad++;
+                    if (nl++ < 20) VKLOG("[RED] table memo verify: stage %d shader %016llx binding %u (%d entries) differs from its memo", st, (unsigned long long)s->key, b->binding, cnt); } }
+            if (!te && tmo && (wst[nw] = tm_put(tmh, s, i, st, cnt, tw, &ii[nii], nums, tg, sg, tsid, tsq))) g_tm_last[tm_li(s, i, st)] = (uint16_t)(tmh % TM_SLOTS + 1);
+            if (b->kind == RK_TEX_UBO && b->count > 1 && nmt >= 0) { uint64_t sp = te ? te->stamp : wst[nw]; if (sp) { mti[nmt] = (uint8_t)i; mts[nmt++] = sp; } else nmt = -1; } }
             wr->pImageInfo = &ii[nii]; nii += (uint32_t)cnt; wr->descriptorCount = (uint32_t)cnt; wr->descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; nw++;
             continue; }
         case RK_TEXD: case RK_SAMPD: {
@@ -707,7 +864,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
     g_c2_check = 0;
     // the set's content, then an earlier identical set of this submission or a new one
     uint64_t tb1 = tick(); g_ns_set_build += tb1 - tb0;
-    uint64_t key[SET_KEY_WORDS]; size_t nk = set_key(key, s->dsl, w, nw);
+    uint64_t key[SET_KEY_WORDS]; size_t nk = set_key(key, s->dsl, w, nw, wst);
     uint64_t h = fnv(0xcbf29ce484222325ull, key, nk * sizeof *key);
     if (g_set_key_epoch != g_set_epoch) { g_set_key_used = 0; g_set_key_epoch = g_set_epoch; }
     unsigned k = (unsigned)(h % SETC); uint64_t tb2 = tick(); g_ns_set_hash += tb2 - tb1;
@@ -755,6 +912,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
         { memo_slots_t *ms = memo_slots(m, g_x_setverify); if (ms) ms->nwh = g_x_setverify ? slot_desc_list(w, nw, ms->wbind, ms->wtype, ms->wh, ms->wa) : 0; }   // (verify only)
         if (g_coll_st == st) { m->fbn = g_fbn[st]; memcpy(m->fb, g_fbimg[st], sizeof *m->fb * (size_t)fb_list_len(m->fbn)); } else m->fbn = FB_MAX + 1;
         m->h = h; m->h2 = h2; m->um = g_num_um; m->im = g_num_im; m->set = set; memcpy(m->dofs, dofs, sizeof *dofs * (size_t)s->ndyn); m->ncb = ncb; memcpy(m->ci, mci, (size_t)ncb); memcpy(m->cd, mcd, sizeof *mcd * (size_t)ncb);
+        m->nt = s->setmemo == 3 ? (nmt > 0 ? nmt : -1) : 0; if (nmt > 0) { memcpy(m->ti, mti, (size_t)nmt); memcpy(m->tst, mts, sizeof *mts * (size_t)nmt); }
         for (int c = 0; c < ncb; c++) { m->cpos[c] = 0xff; for (int j = 0; j < nd; j++) if (dp[j].i == mci[c]) m->cpos[c] = (uint8_t)j; } }
     return set;
 }

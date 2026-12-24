@@ -204,7 +204,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     handleIndex = 0;
                 }
 
-                int length = Math.Max(MinimumArrayLength, gpuAccessor.QueryTextureArrayLengthFromBuffer(src0CbufSlot));
+                int length = Math.Max(MinimumArrayLength, gpuAccessor.QueryTextureArrayLengthFromBuffer(src0CbufSlot, texOp.Type));
 
                 // nxnative: images and buffer textures keep 32 elements at most (the host binds those slots one by one); c[2]'s texture table keeps the length the query answers (32 in dmsh_xlate)
                 if (src0CbufSlot != NvnTextureBufferIndex && (texOp.Inst.IsImage() || (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer))

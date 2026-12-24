@@ -453,6 +453,18 @@ namespace Ryujinx.Graphics.Shader
         int QueryTextureArrayLengthFromBuffer(int slot);
 
         /// <summary>
+        /// nxnative: the length of a bindless texture array whose handles are in constant buffer <paramref name="slot"/>, for a texture of that type.
+        /// The translator clamps the shader's index to this length.
+        /// </summary>
+        /// <param name="slot">The number of the constant buffer with the handles</param>
+        /// <param name="type">The texture's type</param>
+        /// <returns>Number of array elements</returns>
+        int QueryTextureArrayLengthFromBuffer(int slot, SamplerType type)
+        {
+            return QueryTextureArrayLengthFromBuffer(slot);
+        }
+
+        /// <summary>
         /// Gets the maximum number of textures that the bound texture pool may have.
         /// </summary>
         /// <returns>Maximum amount of textures that the pool may have</returns>

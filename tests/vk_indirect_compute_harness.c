@@ -21,9 +21,15 @@ VK_FNS(DEFINE) VK_DEV_FNS(DEFINE)
 static vkpool_t g_pool[MAXPOOL]; static int g_npool, g_pool_ord[MAXPOOL]; static uint32_t g_pool_gen;
 static pthread_rwlock_t g_pool_mu = PTHREAD_RWLOCK_INITIALIZER;
 static uint64_t g_set_epoch = 1, g_tex_gen, g_samp_gen, g_num_um, g_num_im, g_ubolog_key, g_tex_sseq;
+static int g_pool_tex_base, g_pool_samp_base;   // the texture and sampler pool bases (gfx_vk_exec_walker.inc): 0 here
 static uint64_t g_c2h[6], g_sseqh[6], g_ssboh[6]; static int g_c2fast; static int g_c2_check; static uint64_t g_c2_checked, g_c2_bad;
 unsigned g_tbuf_copies;   /* (gfx_vk_tex.c: per-bind texel buffer copies) */
-static int g_x_nosetmemo, g_tracing, g_var_now, g_x_nosetc, g_x_nodrvc, g_x_setverify, g_x_nodispbar;
+static int g_x_nosetmemo, g_tracing, g_var_now, g_x_nosetc, g_x_nodrvc, g_x_setverify, g_x_nodispbar, g_x_arrayover;
+static void array_over_check(int st, const vkshader_t *s, const dmsv_bind *b) { (void)st; (void)s; (void)b; }   // gfx_vk_exec_descriptors.inc (DM_VK_ARRAY_OVER, off here)
+enum { TBL_MAX = 1024 };
+static int ubo_table(int st, const dmsv_bind *b, int cnt, uint32_t *w) { (void)st; (void)b; (void)cnt; (void)w; return 0; }   // gfx_vk_exec_descriptors.inc: no table read in one piece here
+static int fb_copy_on(void) { return 0; }   // gfx_vk_exec_state.inc (DM_VK_FEEDBACK_COPY, off here)
+static int g_tblmemo, g_x_listpasses, g_order_keep, g_samp_snap = 1; static uint64_t g_x_logfs, g_tvc_hit; static long long g_watch_off = -1;   // gfx_vk_exec_state.inc switches, as by default
 int g_x_inflkeep;   // gfx_vk_exec.c's (vk_ubd_land reads it)
 int g_ubd_heap = 1;   // gfx_vk_exec.c's (vk_sub_update reads it)
 int g_pool_slots = 1;   // gfx_vk_exec.c's (vk_pool_of reads it)
@@ -51,6 +57,7 @@ int vk_readback_ranges(void) { return 0; }
 void vk_readback_unknown(void) { abort(); }
 void vk_gpu_wrote(uint64_t a, uint64_t n) {}
 void vk_cross_invalidate(uint64_t a, uint64_t n) { (void)a; (void)n; }
+void vk_bc_alias_flush(VkCommandBuffer cb) { (void)cb; }   // gfx_vk_tex.c (DM_VK_BC_ALIAS_SYNC): no block-compressed aliases here
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {}
 uint64_t vk_fence_done(void) { return 0; }
 static uint64_t mem_handle(uint64_t h) { abort(); }
@@ -198,6 +205,7 @@ static void run_gpu(void) {
 static int waited;
 static void wait_fence(uint64_t fence) { assert(g_slot[0].blk[0].used != 0); run_gpu(); waited++; }
 int mtl_wait(uint64_t fence, uint64_t timeout) { wait_fence(fence); return 1; }
+uint64_t mtl_samp_seq(void) { return 0; }   // hle_nvn.c: no sampler registered here
 static void make_pool(uint64_t lo, uint64_t hi, uint64_t base, uint64_t end, uint64_t boff) {
     int i = g_npool++; assert(i < MAXPOOL); VkBuffer b = make_buffer(boff + hi - lo, POOL_USAGE); buffers[nbuffer++] = buffer(b);
     g_pool[i] = (vkpool_t){.lo=lo,.hi=hi,.base=base,.end=end,.boff=boff,.buf=b}; g_pool_ord[i]=i; g_pool_gen++;
