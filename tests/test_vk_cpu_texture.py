@@ -20,12 +20,13 @@ enum { NVN_TEXTURE_TARGET_2D=1 };
 enum { NVN_TEXTURE_FLAGS_IMAGE=1, NVN_TEXTURE_FLAGS_COMPRESSIBLE=2, NVN_TEXTURE_FLAGS_LINEAR=4,
  NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET=8, NVN_TEXTURE_FLAGS_SPARSE=16,
  NVN_TEXTURE_FLAGS_DISPLAY=32, NVN_TEXTURE_FLAGS_VIDEO_DECODE=64 };
-typedef struct { unsigned flags; } pool_t;
+typedef struct { unsigned flags; int sparse; } pool_t;
 typedef struct { const pool_t *pool; const uint8_t *mem; int has_layout; int64_t off; struct { unsigned target,samples,flags,width,height,depth,format; } d; struct { uint64_t size; } L; } tex_t;
 typedef struct { int compressed,depth,stencil,dec; } vkfmt_t;
 typedef struct { int gpu_w; uint64_t pool; int64_t off,size; } vkimg_t;
 static struct { uint32_t cap; void *vals[4]; } g_by_key={.cap=4};
 static int g_img_mu, marked;
+static int sparse_tex(const tex_t *t) { return t->pool->sparse; }
 #define pthread_mutex_lock(p) ((void)(p))
 #define pthread_mutex_unlock(p) ((void)(p))
 static void mtl_tex_cpu_written(const tex_t *t) { (void)t; marked++; }
@@ -62,6 +63,10 @@ int main(void) {
     on first use, and the CPU_NO_ACCESS gate above (about who may write the storage) does not apply to it */
  t.d.flags=NVN_TEXTURE_FLAGS_IMAGE; pool.flags=0; assert(cpu_content_tex(&t,&dec_bc)==1);
  pool.flags=NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS; assert(cpu_content_tex(&t,&dec_bc)==1); pool.flags=0;
+ /* a virtual pool aliased whole onto a physical one: its textures are that memory's, and its own CPU_NO_ACCESS flag says nothing about who fills it; a sparse one is read through its page table */
+ pool.flags=NVN_MEMORY_POOL_FLAGS_VIRTUAL|NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS; t.d.flags=0;
+ assert(cpu_content_tex(&t,&bc)==1); assert(cpu_content_tex(&t,&rgba)==TEX2D_ON);
+ pool.sparse=1; assert(cpu_content_tex(&t,&bc)==0); assert(cpu_content_tex(&t,&rgba)==0); pool.sparse=0; pool.flags=0;
  t.d.flags=0; marked=0;
  if (!TEX2D_ON) {   /* without the profile switch an uncompressed 2D texture keeps its old path; compressed ones are still uploaded */
   assert(cpu_content_tex(&t,&rgba)==0 && marked==0); assert(cpu_content_tex(&t,&bc)==1);
