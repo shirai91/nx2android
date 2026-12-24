@@ -45,6 +45,8 @@
 #       code offset, ?, control length, code length, ?, ?} (offsets from the entry); an 'NMPL_DXC' entry of the PC build sits before each. Vertex / pixel alternate, paired in order, see nmpl_shaders
 #   · Falcom packs (Ys VIII: data.dat, 14.6 GB, 'FAFULLFS', stored): whole GLSLC outputs as members (nxshader/*.nvn), read through the pack's own table, see falcom_members
 #   · REDengine 3 (The Witcher 3): GLSLC outputs in RDHS material caches and FZLC static caches, see rdhs_shaders and fzlc_shaders
+#   · Volition packfiles (Saints Row: The Third - The Full Package: shaders.vpp_nx64, version 6): the effects (*.fxo_nx64) hold each NVN stage as its code area immediately followed by its control
+#       section; vertex and pixel stages of an effect combine per draw, so each is a program of one stage, see vpp_effects and fxo_shaders
 # Code area: 0x30 header + (graphics) 0x50 SPH + instructions; header magic 0x12345678 for graphics, 0x12345679 for compute. The control section starts with 0x98761234, +0x704 = code area length,
 #   +0x700 = start of the c1 constant segment within the code area; for compute +0x748 thread group xyz (u32 ×3), +0x754 shared memory bytes (checked one by one against PC reflection on D2R's 22 compute shaders).
 # Stage: BNSH uses the stage slot; BAHS uses bits 10..13 of SPH word 0 (1 vertex 2 hull 3 domain 4 geometry 5 pixel), and a compute header means compute.
@@ -202,6 +204,50 @@ def falcom_members(path):
             f.seek(off)
             if ln >= 0x48 and f.read(4) == b'\x91\x68\x86\x19': out.append((names[nm:names.find(b'\0', nm)].decode('utf-8', 'replace'), off, ln))
     return out or None
+
+VPP6 = b'\xce\x0a\x89\x51\6\0\0\0'
+
+def vpp_effects(path):
+    """The effects of a Volition packfile, version 6 (Saints Row: The Third: 844 in shaders.vpp_nx64) → (name, bytes) of each *.fxo_* member. Header (u32): +0x14c flags (1 compressed, 2 condensed),
+    +0x154 member count, +0x15c directory length, +0x160 name block length; at 0x800 a 0x20-byte entry per member {name offset, 0, 0, offset, length, packed length, 0, 0}, then the name block, then the
+    data, each part and each member at a multiple of 0x800. A packed member is a zlib stream that ends in a sync flush, with no final block, so only its length tells it is whole. The other members are
+    never read: the packfiles are up to 1.3 GB, and only the name block says whether one holds effects"""
+    up, size = lambda n: (n + 0x7ff) & ~0x7ff, os.path.getsize(path)
+    with open(path, 'rb') as f:
+        h = f.read(0x800)
+        if len(h) < 0x800: red(f'{path}: a Volition packfile cut short')
+        flags, (n, _, dlen, nlen) = struct.unpack_from('<I', h, 0x14c)[0], struct.unpack_from('<4I', h, 0x154)
+        names_at = up(0x800 + dlen); at = up(names_at + nlen)
+        if n * 0x20 > dlen or names_at + nlen > size: red(f'{path}: the Volition packfile directory runs past the file')
+        t = f.read(dlen); f.seek(names_at); names = f.read(nlen)
+        ents = [(names[e[0]:names.find(b'\0', e[0])].decode('utf-8', 'replace'), *e[3:6]) for e in struct.iter_unpack('<8I', t[:n * 0x20])]
+        if not any('.fxo_' in nm for nm, *_ in ents): return
+        if flags & 2: red(f'{path}: effects in a condensed Volition packfile (flags {flags:#x}), only separate members are known')
+        for nm, off, ln, packed in ents:
+            p = at if flags & 1 else up(names_at + nlen) + off
+            if flags & 1: at = up(at + packed)
+            if '.fxo_' not in nm: continue
+            f.seek(p); d = f.read(packed if flags & 1 else ln)
+            if flags & 1:
+                try: d = zlib.decompressobj().decompress(d)
+                except zlib.error as e: red(f'{path}/{nm}: {e}')
+            if len(d) != ln: red(f'{path}/{nm}: the member is {len(d)} bytes, the entry says {ln}')
+            yield nm, d
+
+def fxo_shaders(d, label):
+    """The NVN stages of a Volition effect: a code area followed at once by its control section, which has both lengths (+0x704 code, +0x20 its own). The stage's header holds the same two
+    (u32 code, u32 control) 0x4c bytes before the code area, in all 7,293 stages of Saints Row: The Third"""
+    out, c = [], d.find(CTL_MAGIC)
+    while c >= 0:
+        if c + 0x708 > len(d): red(f'{label} control section @{c:#x} runs past the effect')
+        nctl, ncode = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
+        ctl, code = d[c:c + nctl], d[max(0, c - ncode):c]
+        st = glslc_stage(ctl, code); why = 'no code area before it' if not st else check(label, st, ctl, code)
+        if not why and (c - ncode < 0x4c or struct.unpack_from('<2I', d, c - ncode - 0x4c) != (ncode, nctl)): why = 'the stage header has other lengths'
+        if why: red(f'{label} control section @{c:#x}: {why}')
+        out.append((f'{label}#FXO@{c - ncode:#x}', st, ctl, code)); c = d.find(CTL_MAGIC, c + nctl)
+    if not out: red(f'{label}: a Volition effect with no shaders')
+    return out
 
 def lcd1_inflate(path):
     """A Lancarse LCD1 file ('LCD1', u32 inflated length, one zlib stream; Cardfight!! Vanguard Dear Days 2's *.lgx) → its inflated bytes; None when the stream does not inflate to that length
@@ -1787,7 +1833,7 @@ def ps_inputs(code):
     """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
     return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
 
-SINGLE_STAGE = ('#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#FXO@', '#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); and control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs
@@ -2363,6 +2409,9 @@ def scan_file(args):
     if head[:4] == b'LCD1' and (z := lcd1_inflate(path)) is not None:   # a Lancarse LCD1 file: the GLSLC outputs in its zlib stream; a file that only starts with the same 4 bytes goes on below
         found += glslc_shaders(z, '/' + rel, need=False)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:8] == VPP6:   # a Volition packfile: the shaders are in its effects
+        for nm, d in vpp_effects(path): found += fxo_shaders(d, f'/{rel}/{nm}')
+        return rel, uniq_keys(found), var_pairs(found), trees
     if head[:8] == FAFULL and (members := falcom_members(path)) is not None:   # a Falcom pack: the GLSLC outputs among its members
         with open(path, 'rb') as f:
             for nm, off, n in members: f.seek(off); found += glslc_shaders(f.read(n), f'/{rel}/{nm}')
@@ -2641,7 +2690,7 @@ def main():
                                             ('MSHD', any('#MSHD#' in r[4] for r in rows)), ('DrinkBox SHADERS', any('#SHDR#' in r[4] for r in rows)), ('GLSLC', any('#GLSLC@' in r[4] for r in rows)), ('RE Engine SDF', any('#SDF#' in r[4] for r in rows)),
                                             ('MT Framework SPK', any('#MTSPK@' in r[4] for r in rows)), ('MonoGame MGFX', any('#MGFX@' in r[4] for r in rows)),
                                             ('PlatinumGames shader objects', any('#PGSO' in r[4] for r in rows)), ('Monolith SLCT', any('#HCPS@' in r[4] or '#SLCT@' in r[4] for r in rows)),
-                                            ('Unreal Engine shader code archives', any('#UE' in r[4] for r in rows)), ('Octane effects', any('#OCT@' in r[4] for r in rows))) if hit)
+                                            ('Unreal Engine shader code archives', any('#UE' in r[4] for r in rows)), ('Octane effects', any('#OCT@' in r[4] for r in rows)), ('Volition effects', any('#FXO@' in r[4] for r in rows))) if hit)
         f.write(f'# kind: evidence  {NOTE} ({kinds} in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)\n')
         f.write('# column 5 records where each key first appears; this game has no PC version to pair with\n')
         f.write('package\tindex\tstage\tdm_ctl_sha16\tsource\n')
