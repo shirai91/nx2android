@@ -1,6 +1,7 @@
 """Descriptor collection rejects a full image array before writing past it."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ class DescriptorCapacity(unittest.TestCase):
         ubo_tex_raw = csrc.function(source, 'static uint32_t ubo_tex_raw(')
         declarations = next(line for line in stage.splitlines()
                             if line.strip().startswith('VkWriteDescriptorSet w[96];'))
+        capacity = re.search(r'VkDescriptorImageInfo ii\[([^\]]+)\]', declarations).group(1)   # stage_set's image capacity
         cases = between(stage, '        case RK_TEX: case RK_TEX_UBO:',
                         '        case RK_TBUF: case RK_TBUF_UBO:')
         fallback = between(stage, '        default: {   // unknown:',
@@ -58,6 +60,7 @@ static VkDescriptorImageInfo *images;
 static uint32_t image_capacity, prefix;
 static int expect_reject, rejected;
 static jmp_buf rejected_jump;
+#define CAP (''' + capacity + r''')   // entries in stage_set's ii
 static void untouched_tail(void) {
     const unsigned char *p = (const unsigned char *)(images + prefix);
     for (size_t i = 0; i < (image_capacity - prefix) * sizeof *images; i++) assert(p[i] == 0xa5);
@@ -76,6 +79,8 @@ static uint64_t vk_tex_slot_handle(const uint64_t *t, const uint64_t *i, unsigne
     (void)t; (void)i; (void)n; return 11;
 }
 static uint32_t ubo_word(int st, int r, int o) { (void)st; (void)r; (void)o; return 11; }
+static int g_x_arrayover;   // DM_VK_ARRAY_OVER: off here, array_over_check is never reached
+#define array_over_check(st, s, b) ((void)0)
 ''' + ubo_sampler_merge + ubo_tex_raw + r'''
 static uint64_t mem_handle(uint64_t h) { return h; }
 static uint64_t c2_handle(int st, int o) { (void)st; (void)o; return 11; }
@@ -131,6 +136,7 @@ static void run(int kind, int desc, unsigned count, unsigned before, int refuse,
     dmsv_bind b[96]; int n = 0;
     for (unsigned left = before; left;) {
         unsigned take = left > 32 ? 32 : left;
+        assert(n < 95);
         b[n++] = (dmsv_bind){.kind=RK_TEX_C2A, .desc=RD_SAMPLED, .count=(uint16_t)take, .off=-1};
         left -= take;
     }
@@ -182,20 +188,20 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; i++) {
         int scalar = i == 5 || i == 6;
         if (mode == 0) { // Exact boundary and non-full arrays preserve their full contents.
-            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? 383 : 352, 0, scalar ? 1 : 32, types[i]);
+            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? CAP - 1 : CAP - 32, 0, scalar ? 1 : 32, types[i]);
             run(kinds[i], descs[i], 1, 0, 0, 1, types[i]);
-            if (!scalar) run(kinds[i], descs[i], 0, 352, 0, 32, types[i]);
+            if (!scalar) run(kinds[i], descs[i], 0, CAP - 32, 0, 32, types[i]);
         } else if (mode == 1 && i < 3) { // No count-to-one truncation, including implicit count 32.
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 0, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, CAP - 1, 1, 0, types[i]);
+            run(kinds[i], descs[i], 0, CAP - 1, 1, 0, types[i]);
+            run(kinds[i], descs[i], 1, CAP, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
-        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, CAP, 1, 0, types[i]);
         else if (mode == 3 && i >= 7) {
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, CAP - 1, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
         } else if (mode == 4 && (i == 3 || i == 4)) {
-            run(kinds[i], descs[i], 32, 353, 1, 0, types[i]);
+            run(kinds[i], descs[i], 32, CAP - 31, 1, 0, types[i]);
             run(kinds[i], descs[i], 33, 0, 1, 0, types[i]);
         }
     }

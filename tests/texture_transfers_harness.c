@@ -51,6 +51,11 @@ static const vkfmt_t *vk_fmt(int n) {
 static vkimg_t *vk_tex(const tex_t *t) { return &images[same_image || t==&src?0:1]; }
 static void vk_end_pass(void) {}
 static void vk_watch(const vkimg_t *im,const char *why) {(void)im;(void)why;}
+static int g_x_tracepass=-1;   // DM_VK_TRACE_PASS: off
+static int vk_log3d(const vkimg_t *im) {(void)im;return 0;}   // DM_VK_LOG_3D: nothing logged
+static int vk_bc_alias_sync(void) {return 0;}   // DM_VK_BC_ALIAS_SYNC: off
+static void vk_bc_alias_wrote(vkimg_t *u,uint32_t lv,uint32_t ly,int32_t x,int32_t y,int32_t w,int32_t h) {(void)u;(void)lv;(void)ly;(void)x;(void)y;(void)w;(void)h;abort();}
+static void vk_bc_alias_flush(VkCommandBuffer cb) {(void)cb;abort();}
 static VkCommandBuffer vk_cmd(void) {return (VkCommandBuffer)(uintptr_t)1;}
 static void vk_tex_prepare(VkCommandBuffer cb,vkimg_t *im) {(void)cb;(void)im;}
 static void vk_img_barrier_all(VkCommandBuffer cb) {(void)cb;barriers++;}
