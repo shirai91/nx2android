@@ -4,7 +4,7 @@ The translator marks such an index only when its host says it indexes non-unifor
 IGpuAccessor.QueryHostSupportsShaderNonUniformIndexing), which is left at the default, no. Vulkan takes an index without
 NonUniform to be the same in every invocation of a subgroup. An Adreno fragment wave covers 8x8 pixels, so where neighbouring
 pixels pick different array elements (Unreal Engine 4's forward lighting choosing a light's shadow map, a material table
-indexed by the primitive) the whole block reads one pixel's descriptor: dark 8x8 blocks on Hogwarts Legacy's rock and walls.
+indexed by the primitive) the whole block reads one pixel's descriptor: dark 8x8 blocks on rock and walls.
 
 lower(data): every access chain into an image, sampler or sampled-image array at an index that is not a constant, its load
 and what is made of it (OpCopyObject, OpImage, OpSampledImage) are decorated NonUniform, with the capabilities and, before
