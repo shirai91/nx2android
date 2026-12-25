@@ -157,6 +157,9 @@ class RomfsAt(unittest.TestCase):
         env = install.env_with_romfs('DM_FS_RO_DIRFD=0\n# DM_FS_RO_DIRCOUNT_ONCE=0\n', card, card=True)   # the profile's 0 stays; a comment is no value
         self.assertEqual(env.count('DM_FS_RO_DIRFD='), 1); self.assertTrue(env.endswith('\nDM_FS_RO_DIRCOUNT_ONCE=1\n'))
         self.assertTrue(install.env_with_romfs('DM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n', card, card=True).endswith(f'DM_ROMFS={card}\n'))   # nothing to add
+        lst = f'{FILES}/{datapack.ROMFS_LIST}'   # the RomFS list goes with them, and only with them
+        self.assertTrue(install.env_with_romfs('DM_LANG=en-US\n', card, card=True, romfs_list=lst).endswith(f'\nDM_FS_RO_DIRCOUNT_ONCE=1\nDM_ROMFS_LIST={lst}\n'))
+        self.assertNotIn('DM_ROMFS_LIST', install.env_with_romfs('DM_LANG=en-US\n', DUMP, romfs_list=lst))
 
     def test_mismatch(self):   # the first differences of each kind, with sizes; nothing for the same listing
         self.assertEqual(install.romfs_mismatch(DUMP, ROM, dict(ROM)), '')
@@ -216,6 +219,18 @@ class RomfsAt(unittest.TestCase):
         self.assertNotIn('DM_FS_RO_', back.text[f'{FILES}/env.txt'])   # back in internal storage: the pack's env.txt, without them
         env = {f'{FILES}/env.txt': install.env_with_romfs('DM_LANG=en-US\n', DUMP)}
         with self.assertRaisesRegex(BuildError, 'earlier install'): self.run_on(Device({f'{DUMP}/c.bin': 5}, text=env, access='allow'), romfs_at='no-sd')   # another folder: kept, checked as without --romfs-at
+
+    def test_romfs_list_only_on_the_card(self):   # the pack's romfs.lst and its env.txt row are on the device only with the RomFS in the card folder
+        (self.data / datapack.ROMFS_LIST).write_text('NXRL 1\nD\t\nE\t1\n', encoding='utf-8', newline='\n')
+        lst = f'{FILES}/{datapack.ROMFS_LIST}'; row = f'\nDM_ROMFS_LIST={lst}\n'; has = lambda d: (lst in d.fs, row in d.text[f'{FILES}/env.txt'])
+        self.assertEqual(has(self.run_on(Device(access='allow'))), (False, False))   # internal storage
+        self.assertEqual(has(self.run_on(Device({f'{DUMP}/{r}': n for r, n in ROM.items()}, access='allow'), romfs_at=DUMP)), (False, False))   # a folder the user chose
+        dev = self.run_on(Device(access='allow'), romfs_at='sd'); self.assertEqual(has(dev), (True, True))
+        self.assertEqual(has(self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'))), (True, True))   # a plain reinstall keeps it
+        back = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'), romfs_at='no-sd')
+        self.assertFalse(has(back)[1]); self.assertNotEqual(back.step('shell', f'cd {FILES} && rm -f {datapack.ROMFS_LIST}'), -1)   # back in internal storage: removed
+        (self.data / datapack.ROMFS_LIST).unlink()   # a pack without a list (android.tsv romfs_list no)
+        self.assertNotIn('DM_ROMFS_LIST', self.run_on(Device(access='allow'), romfs_at='sd').text[f'{FILES}/env.txt'])
 
     def test_card_folder(self):   # only the app's own folder on a portable volume, normalised; not internal storage's, another app's, or a folder a user chose
         sd = '/storage/ABCD-1234/Android/data/org.nx2a.test/files/RomFS'

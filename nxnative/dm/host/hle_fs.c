@@ -230,16 +230,59 @@ static int guest_name(const char *parent, const char *physical, char *out, size_
 // so each directory's index is built once at its first lookup and stays valid. The entry-by-entry comparison below calls getxattr on every entry of the parent directory for each path component:
 // Engage's voice bank directories have 38,000 entries, and walking the whole RomFS at boot (9,680 directories) took about 17 s of black screen on the Mac and longer on the phone;
 // in play every audio file Wwise opened also took tens of milliseconds, all while holding the global path lock. Callers all hold PATH_LOCK (like host_path_ex), so the index takes no lock of its own.
-typedef struct { const char *guest, *phys; unsigned char dt; } name_ent;   // dt: readdir's d_type (DT_UNKNOWN when the host file system does not give one)
-typedef struct dir_index { struct dir_index *next; uint64_t hash; char *path; size_t n; name_ent *e; char *pool; int fd; } dir_index;   // fd: the directory opened for DM_FS_RO_DIRFD (-1 = not yet, -2 = not available)
+typedef struct { const char *guest, *phys; unsigned char dt; int64_t size; } name_ent;   // dt: readdir's d_type (DT_UNKNOWN when the host file system does not give one); size: from the RomFS list only (romfs_list_load)
+typedef struct dir_index { struct dir_index *next; uint64_t hash; char *path; size_t n; name_ent *e; char *pool; int fd, listed; } dir_index;   // fd: the directory opened for DM_FS_RO_DIRFD (-1 = not yet, -2 = not available); listed: made from the RomFS list, with file sizes
 #define DIR_INDEX_SLOTS 8192
 static dir_index *g_dir_index[DIR_INDEX_SLOTS];
 static uint64_t fnv1a(const char *s) { uint64_t h = 1469598103934665603ull; while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ull; } return h; }
 static int name_ent_cmp(const void *a, const void *b) { return strcmp(((const name_ent *)a)->guest, ((const name_ent *)b)->guest); }
+static dir_index *dir_index_find(const char *dir, uint64_t h) {
+    for (dir_index *x = g_dir_index[h % DIR_INDEX_SLOTS]; x; x = x->next) if (x->hash == h && !strcmp(x->path, dir)) return x;
+    return NULL;
+}
+// The RomFS list (DM_ROMFS_LIST, set by porter install --romfs-at sd; the data pack's romfs.lst, porter/romfs_list.py): every directory of the RomFS with its entries' names, types and sizes (the
+// original's for a packed file), so that the name index and the directory listings of the RomFS mount ask the file system nothing. Rune Factory 5 lists a folder of 43,697 files at boot (Unity
+// Addressables); from an SD card (FUSE over exFAT) that was a readdir of 4 s and a stat a file, 10 s in all, and with a packed RomFS (each file opened for its original size) over 40 s.
+// Text, one entry a line: "NXRL 1", then for each directory "D<tab>path from the root" followed by its "S<tab>name" (a directory) and "F<tab>size<tab>name" (a file), at the end
+// "E<tab>number of directories". A list that does not read to its end is left alone as a whole, and the directories are read as without one. The caller holds PATH_LOCK
+static char *list_field(char **p) { char *s = *p, *e = strchr(s, '\t'); if (!e) return NULL; *e = 0; *p = e + 1; return s; }
+static void romfs_list_load(const char *root) {
+    static int done; const char *f = getenv("DM_ROMFS_LIST"); if (done || !f || !*f) return;
+    done = 1;
+    if (access(root, R_OK | X_OK)) { LOG("fs: RomFS list not used: %s cannot be read (errno=%d)", root, errno); return; }
+    int fd = open(f, O_RDONLY | O_CLOEXEC); struct stat st;
+    if (fd < 0 || fstat(fd, &st)) { LOG("[RED] fs: RomFS list %s cannot be read (errno=%d): directories are read from the file system", f, errno); if (fd >= 0) close(fd); return; }
+    char *buf = malloc((size_t)st.st_size + 1); if (!buf) die("RomFS list allocation failed");
+    size_t got = 0; ssize_t k; while (got < (size_t)st.st_size && (k = read(fd, buf + got, (size_t)st.st_size - got)) > 0) got += (size_t)k;
+    close(fd); buf[got] = 0;
+    dir_index *all = NULL, *x = NULL; size_t cap = 0, nd = 0, nf = 0; int ok = 0;   // all: linked by next until the whole list has been read
+    char *p = buf, *nl = strchr(p, '\n');
+    if (nl && !strncmp(p, "NXRL 1\n", 7)) for (p = nl + 1; (nl = strchr(p, '\n')); p = nl + 1) {
+        *nl = 0; char *kind = list_field(&p); if (!kind) break;
+        if (*kind == 'E') { ok = nd && strtoull(p, NULL, 10) == nd; break; }
+        if (*kind == 'D') {
+            char path[1024]; int n = snprintf(path, sizeof path, "%s%s%s", root, *p ? "/" : "", p); if (n < 0 || (size_t)n >= sizeof path) break;
+            if (!(x = calloc(1, sizeof *x)) || !(x->path = strdup(path))) die("RomFS list allocation failed");
+            x->hash = fnv1a(path); x->fd = -1; x->listed = 1; x->next = all; all = x; cap = 0; nd++; continue;
+        }
+        int file = *kind == 'F'; char *size = file ? list_field(&p) : NULL;
+        if (!x || !*p || (file ? !size : *kind != 'S')) break;
+        if (x->n == cap && !(x->e = realloc(x->e, (cap = cap ? cap * 2 : 16) * sizeof *x->e))) die("RomFS list allocation failed");
+        x->e[x->n++] = (name_ent){p, p, file ? DT_REG : DT_DIR, file ? strtoll(size, NULL, 10) : 0}; nf += (size_t)file;
+    }
+    for (dir_index *next; all; all = next) {
+        next = all->next;
+        if (!ok || dir_index_find(all->path, all->hash)) { free(all->path); free(all->e); free(all); continue; }
+        qsort(all->e, all->n, sizeof *all->e, name_ent_cmp);
+        dir_index **slot = &g_dir_index[all->hash % DIR_INDEX_SLOTS]; all->next = *slot; *slot = all;
+    }
+    if (!ok) { free(buf); LOG("[RED] fs: RomFS list %s is damaged: directories are read from the file system", f); return; }   // else buf stays: the names point into it
+    LOG("fs: RomFS list: %zu directories, %zu files (DM_ROMFS_LIST)", nd, nf);
+}
 // Returns NULL when it cannot be built (the directory cannot be opened, reading an entry's xattr fails); the caller then takes the original path
 static const dir_index *dir_index_get(const char *dir) {
-    uint64_t h = fnv1a(dir); dir_index **slot = &g_dir_index[h % DIR_INDEX_SLOTS];
-    for (dir_index *x = *slot; x; x = x->next) if (x->hash == h && !strcmp(x->path, dir)) return x;
+    uint64_t h = fnv1a(dir); dir_index **slot = &g_dir_index[h % DIR_INDEX_SLOTS], *have = dir_index_find(dir, h);
+    if (have) return have;
     DIR *d = opendir(dir); if (!d) return NULL;
     // First gather the names into one pool (a physical name is stored separately only when it differs from the guest name), with offsets in off[]; they become pointers once the pool stops growing
     size_t n = 0, cap = 64, plen = 0, pcap = 4096; size_t (*off)[3] = malloc(cap * sizeof *off); char *pool = malloc(pcap);
@@ -259,7 +302,7 @@ static const dir_index *dir_index_get(const char *dir) {
     closedir(d);
     if (!ok) { free(off); free(pool); return NULL; }
     dir_index *x = calloc(1, sizeof *x); if (!x || !(x->path = strdup(dir)) || !(x->e = malloc((n ? n : 1) * sizeof *x->e))) die("directory index allocation failed");
-    for (size_t i = 0; i < n; i++) { x->e[i].guest = pool + off[i][0]; x->e[i].phys = pool + off[i][1]; x->e[i].dt = (unsigned char)off[i][2]; }
+    for (size_t i = 0; i < n; i++) { x->e[i].guest = pool + off[i][0]; x->e[i].phys = pool + off[i][1]; x->e[i].dt = (unsigned char)off[i][2]; x->e[i].size = -1; }
     free(off); qsort(x->e, n, sizeof *x->e, name_ent_cmp);
     x->hash = h; x->n = n; x->pool = pool; x->fd = -1; x->next = *slot; *slot = x;
     return x;
@@ -446,6 +489,7 @@ HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPmi", "fsp-srv; the (size_t*, int) 
 static Result mount_rom_host(const char *name) {
     char b[1024];
     Result r = mount(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1);
+    if (r == RES_OK) { PATH_LOCK(); for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) { romfs_list_load(g_mnt[i].dir); break; } }
     if (r == RES_OK && getenv("DM_ROMFS_OVERLAY")) {
         PATH_LOCK();
         for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) {
@@ -921,13 +965,13 @@ HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { return rename_entry(from, to); }
 HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) {
     HP(path); struct stat st;
-    if (ro && g_hit && (g_hit->dt == DT_DIR || g_hit->dt == DT_REG) && ro_dirfd_on()) { *out = g_hit->dt == DT_DIR ? ENT_DIR : ENT_FILE; return RES_OK; }   // DM_FS_RO_DIRFD: the name index's d_type
+    if (ro && g_hit && (g_hit->dt == DT_DIR || g_hit->dt == DT_REG) && (g_hit_dir->listed || ro_dirfd_on())) { *out = g_hit->dt == DT_DIR ? ENT_DIR : ENT_FILE; return RES_OK; }   // the RomFS list, or DM_FS_RO_DIRFD: the name index's d_type
     if (stat(hp, &st)) return err_res("stat", hp);
     *out = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; return RES_OK;
 }
 
 // ---------- Directories ----------
-typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; } dirh_t;   // ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
+typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; const dir_index *x; size_t xi; } dirh_t;   // x: the directory in the RomFS list, read from there (d is NULL then), xi: the next entry; ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     char *roots = strdup(m->overlay);
     char (*names)[0x301] = calloc(2048, sizeof *names);
@@ -962,23 +1006,29 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     free(resolved); free(rel); free(guest); free(parent); free(all); free(names); free(roots);
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
-    HP(path); DIR *d = NULL; int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
+    HP(path); DIR *d = NULL; const char *c = strchr(path, ':'); const mount_t *m = NULL;
+    if (c) for (int i = 0; i < g_nmnt; i++) if (strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, (size_t)(c - path))) { m = &g_mnt[i]; break; }
+    const dir_index *x = ro && m && !m->overlay[0] ? dir_index_find(hp, fnv1a(hp)) : NULL;
+    if (x && x->listed) { dirh_t *h = calloc(1, sizeof *h); strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1; h->ro = 1; h->x = x; *out = (uint64_t)h; return RES_OK; }
+    int pdfd = ro && ro_dirfd_on() ? hit_dirfd() : -1;
     if (pdfd >= 0) { int fd = openat(pdfd, g_hit->phys, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd >= 0 && !(d = fdopendir(fd))) { int err = errno; close(fd); errno = err; } }   // DM_FS_RO_DIRFD
     else d = opendir(hp);
     if (!d) return err_res("opendir", hp);
     dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1;
-    const char *c = strchr(path, ':');
-    if (c) for (int i = 0; i < g_nmnt; i++) if (strlen(g_mnt[i].name) == (size_t)(c - path) && !strncmp(g_mnt[i].name, path, (size_t)(c - path))) {
-        h->ro = g_mnt[i].ro;
-        if (g_mnt[i].overlay[0]) dir_snapshot(h, &g_mnt[i], c + 1);
-        break;
-    }
+    if (m) { h->ro = m->ro; if (m->overlay[0]) dir_snapshot(h, m, c + 1); }
     *out = (uint64_t)h; return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl", "fsp-srv → readdir(3)", Result, h_fs_ReadDirectory, int64_t *count, DirectoryEntry *ents, uint64_t hh, int64_t max) {
     if (!hh) { *count = 0; return RES_FAIL; }
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0; struct dirent *e;
     if (h->snap) { while (n < max && h->psnap < h->nsnap) { DirectoryEntry *src = &h->snap[h->psnap++]; if (!(h->mode & (src->type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE))) continue; ents[n++] = *src; } *count = n; return RES_OK; }
+    if (h->x) {   // the RomFS list
+        while (n < max && h->xi < h->x->n) {
+            const name_ent *s = &h->x->e[h->xi++]; int isdir = s->dt == DT_DIR; if (!(h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE))) continue;
+            DirectoryEntry *o = &ents[n++]; memset(o, 0, sizeof *o); strlcpy(o->name, s->guest, sizeof o->name); o->type = isdir ? ENT_DIR : ENT_FILE; o->size = s->size;
+        }
+        *count = n; return RES_OK;
+    }
     int dfd = dirfd(h->d);
     while (n < max && (e = readdir(h->d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -995,7 +1045,7 @@ HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandl
 }
 HLE_FORCE("_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE", "fsp-srv → closedir(3)", void, h_fs_CloseDirectory, uint64_t hh) {
     if (!hh) return;   // the game also closes after a failed open (handle 0): nothing to do in the original either
-    dirh_t *h = (dirh_t *)hh; closedir(h->d); if (h->od) closedir(h->od); free(h->snap); free(h);
+    dirh_t *h = (dirh_t *)hh; if (h->d) closedir(h->d); if (h->od) closedir(h->od); free(h->snap); free(h);
 }
 
 // ---------- Overloads from newer SDKs (SDK 16: MountRom without a cache, ReadFile without the bytes-read output / with read options, directory entry count) ----------
@@ -1012,6 +1062,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) {
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
+    if (h->x) { for (size_t i = 0; i < h->x->n; i++) if (h->mode & (h->x->e[i].dt == DT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
     // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
     // Atelier Ryza 2 asks for the count before every entry it reads (its Data/NX/Character walk at "Now Processing..."); each count is an opendir and a stat per entry, so a directory of
     // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Unset or 0, every call counts again as before
