@@ -155,6 +155,51 @@ def subst(ins, S):
     raise RuntimeError(f'subst fail {ins.address:x} {ins.mnemonic} {ins.op_str}')
 
 # ---- Rewrite blocks of each kind ----
+# A block keeps the registers it borrows below sp, where the guest has nothing, with one exception: code that has given its frame back and still reads it through a copy of sp. Horizon never
+# writes there, so clang may put the add sp, sp, #n before the last loop. Super Mario Sunshine main+0x75290 (the voice resampler of its sound chip) gives 160 bytes back at 0x75328 and then
+# reads its table of 80 filter indexes there; the block of the csel x11, x11, x18 in that loop stored x0 / x1 over the last 8 of them, so every 2.5 ms of sound ended in wrong samples
+# (AYN Odin 3, 2026-12-25: a kink at the block edge in 28 to 100 % of the 60 ms windows of 22 recordings, in none of 229 with the registers kept lower).
+# FREED = the bytes given back on a path to the site (freed_below): its block keeps everything below them. It is 0 at every other site, whose block is byte-identical
+FREED = 0
+def below(enc, *a):
+    """The words of the load / store enc(..., offset from sp), moved below the freed bytes: one word, or three with sp lowered around it where the offset does not reach"""
+    if not FREED: return [enc(*a)]
+    if a[-1] - FREED >= (-512 if enc in (STP, LDP) else -256): return [enc(*a[:-1], a[-1] - FREED)]
+    n, sh = (FREED, 0) if FREED < 4096 else ((FREED + 4095) >> 12, 1)
+    return [SUBI(31, 31, n, sh), enc(*a), ADDI(31, 31, n, sh)]
+def emit_below(enc, *a):
+    for w in below(enc, *a): emit(w)
+
+def freed_bytes(x):
+    """The bytes of stack the instruction word x gives back: add sp, sp, #n or a post-index [sp], #n"""
+    if x & 0xFF8003FF == 0x910003FF: return ((x >> 10) & 0xFFF) << (12 if x >> 22 & 1 else 0)
+    if x & 0x3B8003E0 == 0x288003E0:   # ldp / stp
+        d = (x >> 15) & 0x7F; d -= (d & 0x40) << 1
+        return d * (4 << (x >> 30) if x >> 26 & 1 else 8 if x >> 31 else 4)
+    if x & 0x3B200FE0 == 0x380007E0: d = (x >> 12) & 0x1FF; return d - ((d & 0x100) << 1)   # ldr / str
+    return 0
+def freed_below(w, sites):
+    """{site: bytes given back on a path to it} for the sites (word indexes) reached from a freed_bytes instruction without a call, a return or a new frame in between: a call may write below
+    sp, so past one the guest needs nothing there. w = the text's words. Direct branches are followed wherever they go: a site found without need only keeps its registers lower.
+    Not seen: a frame given back with mov sp, x29, and code after a jump table's br"""
+    best, out, n = {}, {}, len(w)
+    for a in [i for i, x in enumerate(w) if x & 0xFF8003FF == 0x910003FF or x & 0x3B8003E0 == 0x288003E0 or x & 0x3B200FE0 == 0x380007E0]:
+        r = freed_bytes(w[a])
+        if r <= 0: continue
+        todo = [(a + 1, r)]
+        while todo:
+            i, r = todo.pop()
+            while 0 <= i < n and best.get(i, 0) < r:
+                best[i] = r; x = w[i]; t = x >> 24
+                if i in sites: out[i] = r
+                if x & 0xFE000000 == 0xD6000000 or x & 0xFC000000 == 0x94000000 or t == 0xD4 or not x: break             # br / blr / ret, bl, svc / brk, no code
+                if x & 0xFF8003FF == 0xD10003FF or x & 0x3B8003E0 == 0x298003E0 or x & 0x3B200FE0 == 0x38000FE0 or x & 0xFF80001F == 0x9100001F and x & 0x3E0 != 0x3E0: break   # a new frame, or sp from elsewhere
+                if x & 0xFC000000 == 0x14000000: d = x & 0x3FFFFFF; i += d - ((d & 0x2000000) << 1); continue
+                if t == 0x54 or t & 0x7E == 0x34: d = (x >> 5) & 0x7FFFF; todo.append((i + d - ((d & 0x40000) << 1), r))
+                elif t & 0x7E == 0x36: d = (x >> 5) & 0x3FFF; todo.append((i + d - ((d & 0x2000) << 1), r))
+                r += max(freed_bytes(x), 0); i += 1
+    return {i: (r + 15) & ~15 for i, r in out.items()}
+
 def sp_delta(ins):
     """The amount an instruction writes back to sp (pre-index [sp, #i]! / post-index [sp], #i); returns 0 if sp is not written back."""
     m = re.search(r'\[sp, #(-?(?:0x)?[0-9a-f]+)\]!', ins.op_str)
@@ -170,10 +215,10 @@ def site_plain(ins):
     save = -16 if dlt == 0 else -112          # Instructions that modify sp write below sp, so the scratch save is placed deep in the reserved area
     assert dlt == 0 or dlt >= -96, f'sp delta {dlt} at {ins.address:x}'
     start = here()
-    emit(STP(S, T, 31, save)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
+    emit_below(STP, S, T, 31, save); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
     emit(subst(ins, S))
     emit(STRX(S, T))                 # Always write back: capstone can miss reporting a write (the adds w18 instance)
-    emit(LDP(S, T, 31, save - dlt)); emit(B(here(), ins.address + 4))
+    emit_below(LDP, S, T, 31, save - dlt); emit(B(here(), ins.address + 4))
     return start
 
 def site_sp(ins):
@@ -202,35 +247,35 @@ def site_cond(ins):
     S, T = pick(regs_in(ins))
     tgt = ins.operands[-1].imm
     start = here()
-    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
+    emit_below(STP, S, T, 31, -16); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
     m = ins.mnemonic
-    taken = here() + 4 * 3
+    taken = here() + 4 * (2 + len(below(LDP, S, T, 31, -16)))
     off = (taken - here()) >> 2
     nw = ((w & 0xFF000000) | ((off & 0x7FFFF) << 5) | S) if m in ('cbz', 'cbnz') else ((w & 0xFFF80000) | ((off & 0x3FFF) << 5) | S)
     pc = here(); emit(nw)
     dd = dis(nw, pc); assert dd.mnemonic == m and dd.operands[-1].imm == taken
-    emit(LDP(S, T, 31, -16)); emit(B(here(), ins.address + 4))
+    emit_below(LDP, S, T, 31, -16); emit(B(here(), ins.address + 4))
     assert here() == taken
-    emit(LDP(S, T, 31, -16)); emit(B(here(), tgt))
+    emit_below(LDP, S, T, 31, -16); emit(B(here(), tgt))
     return start
 
 def site_pcrel(ins):
     tgt = ins.operands[1].imm
     S, T = pick(set())
     start = here()
-    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, 'K18')   # S first serves as a temporary for the key page offset; the next instruction then loads the target value
+    emit_below(STP, S, T, 31, -16); emit_tp(T); emit_slot_addr(T, S, 'K18')   # S first serves as a temporary for the key page offset; the next instruction then loads the target value
     pc = here(); emit(ADRP(S, pc, tgt))
     if ins.mnemonic == 'adr': emit(ADDI(S, S, tgt & 0xFFF))
     emit(STRX(S, T))
-    emit(LDP(S, T, 31, -16)); emit(B(here(), ins.address + 4))
+    emit_below(LDP, S, T, 31, -16); emit(B(here(), ins.address + 4))
     return start
 
 def site_br(ins, base, count):
     """Jump table br x18: target = base + 4i. Stash x16 in the red zone → equally spaced landing pads → restore x16 → original target."""
     start = here()
-    emit(STUR(16, 31, -16)); emit(STUR(17, 31, -24))   # x16 / x17 are temporary registers that can stay live within a function; save them to the red zone before borrowing
-    emit_tp(16); emit_slot_addr(16, 17, 'K18'); emit(LDRX(16, 16)); emit(LDUR(17, 31, -24))
-    padbase = start + 4 * 24
+    emit_below(STUR, 16, 31, -16); emit_below(STUR, 17, 31, -24)   # x16 / x17 are temporary registers that can stay live within a function; save them to the red zone before borrowing
+    emit_tp(16); emit_slot_addr(16, 17, 'K18'); emit(LDRX(16, 16)); emit_below(LDUR, 17, 31, -24)
+    padbase = start + 4 * (24 if not FREED else 32)
     delta = padbase - base
     op = ADDI if delta >= 0 else SUBI; dl = abs(delta)
     ops = []; hi, lo = dl >> 12, dl & 0xFFF
@@ -238,12 +283,13 @@ def site_br(ins, base, count):
     if lo: ops.append(op(16, 16, lo, 0))
     assert len(ops) <= 12
     for o in ops: emit(o)
-    emit(BR(16))
+    emit(BR(16)); assert here() <= padbase, f'br x18 stub {ins.address:x}'
     while here() < padbase: emit(NOP)
     tails = padbase + 4 * count
-    for i in range(count): emit(B(here(), tails + 8 * i))
+    tail = 4 * (1 + len(below(LDUR, 16, 31, -16)))
+    for i in range(count): emit(B(here(), tails + tail * i))
     for i in range(count):
-        emit(0xF85F0000 | (31 << 5) | 16)      # ldur x16,[sp,#-16]
+        emit_below(LDUR, 16, 31, -16)
         emit(B(here(), base + 4 * i))
     return start
 
@@ -251,15 +297,15 @@ def site_br_tab(ins, targets):
     """Offset-table br x18 (ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB): target = table base + signed entry; the table is constant, so all targets are read at rewrite time.
     x16 = guest x18, compared with each target in turn (adrp + add put the target address in x17); on a match restore x16 / x17 and jump to the original target; no match → brk (the original bounds check already stops out-of-range indices)"""
     start = here()
-    emit(STUR(16, 31, -16)); emit(STUR(17, 31, -24))   # as in site_br: save x16 / x17 to the red zone before borrowing
+    emit_below(STUR, 16, 31, -16); emit_below(STUR, 17, 31, -24)   # as in site_br: save x16 / x17 to the red zone before borrowing
     emit_tp(16); emit_slot_addr(16, 17, 'K18'); emit(LDRX(16, 16))
     uniq = sorted(set(targets))
-    pads = here() + 4 * (4 * len(uniq) + 1)
+    pads = here() + 4 * (4 * len(uniq) + 1); pad = 4 * (1 + len(below(LDUR, 16, 31, -16)) + len(below(LDUR, 17, 31, -24)))
     for k, t in enumerate(uniq):
-        emit(ADRP(17, here(), t)); emit(ADDI(17, 17, t & 0xFFF)); emit(CMPR(16, 17)); emit(BEQ(here(), pads + 12 * k))
+        emit(ADRP(17, here(), t)); emit(ADDI(17, 17, t & 0xFFF)); emit(CMPR(16, 17)); emit(BEQ(here(), pads + pad * k))
     emit(BRK(0x18))
     for t in uniq:
-        emit(LDUR(16, 31, -16)); emit(LDUR(17, 31, -24)); emit(B(here(), t))
+        emit_below(LDUR, 16, 31, -16); emit_below(LDUR, 17, 31, -24); emit(B(here(), t))
     return start
 
 def site_blr(ins):
@@ -283,7 +329,7 @@ def site_sysreg_read(ins, kind):
     if N == 18: return site_slot_copy(ins, kind, 'K18')
     tmp = 16 if N != 16 else 17
     start = here()
-    emit(STUR(tmp, 31, -16)); emit_tp(N); emit_slot_addr(N, tmp, kind); emit(LDRX(N, N)); emit(LDUR(tmp, 31, -16))   # tmp is saved by borrowing the red zone
+    emit_below(STUR, tmp, 31, -16); emit_tp(N); emit_slot_addr(N, tmp, kind); emit(LDRX(N, N)); emit_below(LDUR, tmp, 31, -16)   # tmp is saved by borrowing the red zone
     emit(B(here(), ins.address + 4))
     return start
 
@@ -294,9 +340,9 @@ def site_slot_copy(ins, src, dst):
     x18 (on Android bionic's shadow call stack pointer), and the load after it took the K18 slot's old value as its base and faulted (GitHub issue #176)"""
     S, T = pick(set())
     start = here()
-    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, src); emit(LDRX(S, T)); emit(STUR(S, 31, -24))
-    emit_tp(T); emit_slot_addr(T, S, dst); emit(LDUR(S, 31, -24)); emit(STRX(S, T))
-    emit(LDP(S, T, 31, -16)); emit(B(here(), ins.address + 4))
+    emit_below(STP, S, T, 31, -16); emit_tp(T); emit_slot_addr(T, S, src); emit(LDRX(S, T)); emit_below(STUR, S, 31, -24)
+    emit_tp(T); emit_slot_addr(T, S, dst); emit_below(LDUR, S, 31, -24); emit(STRX(S, T))
+    emit_below(LDP, S, T, 31, -16); emit(B(here(), ins.address + 4))
     return start
 
 def site_tpidr_write(ins):
@@ -304,10 +350,10 @@ def site_tpidr_write(ins):
     if N == 18: return site_slot_copy(ins, 'K18', 'KTLS')
     (T,) = pick({N}, 1)
     start = here()
-    emit(0xF81F0000 | (31 << 5) | T)           # stur xT,[sp,#-16]
+    emit_below(STUR, T, 31, -16)
     tmp = next(x for x in (16, 17) if x not in (N, T))
-    emit(STUR(tmp, 31, -24)); emit_tp(T); emit_slot_addr(T, tmp, 'KTLS'); emit(STRX(N, T)); emit(LDUR(tmp, 31, -24))
-    emit(0xF85F0000 | (31 << 5) | T)           # ldur xT,[sp,#-16]
+    emit_below(STUR, tmp, 31, -24); emit_tp(T); emit_slot_addr(T, tmp, 'KTLS'); emit(STRX(N, T)); emit_below(LDUR, tmp, 31, -24)
+    emit_below(LDUR, T, 31, -16)
     emit(B(here(), ins.address + 4))
     return start
 
@@ -370,12 +416,13 @@ def site_window(seg):
     S, T = pick(used)
     lo, hi = seg[0].address, seg[-1].address + 4
     start = here()
-    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
+    emit_below(STP, S, T, 31, -16); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
     copy0 = here(); n = len(seg)
     # Exit stubs: the first stub right after the window must be the fall-through one (after the last window instruction, hi); targets of branches leaving the window come after it.
     # Previously the fall-through stub came last: as soon as a window contains a conditional branch out (e.g. ldxr; cmp; b.ne out; stxr; cbnz), a successful stxr fell into the
     # first branch-out stub, i.e. took the "compare not equal" path (SMBW main 0x81c40: the enqueue retried forever, the tail index filled up without storing a single task, and the job system hung). D2R's windows had no branch out, so it never hit this.
-    exits = copy0 + 4 * n + 16
+    stub = 4 * (3 + len(below(LDP, S, T, 31, -16)))
+    exits = copy0 + 4 * n + stub
     ex_targets = []; words = []
     for k, x in enumerate(seg):
         w = struct.unpack('<I', x.bytes)[0]
@@ -384,7 +431,7 @@ def site_window(seg):
         if m in ('cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
             tgt = x.operands[-1].imm
             if lo <= tgt < hi: newt = copy0 + (tgt - lo)
-            else: ex_targets.append(tgt); newt = exits + 16 * (len(ex_targets) - 1)
+            else: ex_targets.append(tgt); newt = exits + stub * (len(ex_targets) - 1)
             pc = copy0 + 4 * k; off = (newt - pc) >> 2
             if m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
             else: w = (w & 0xFF00001F) | ((off & 0x7FFFF) << 5)
@@ -392,12 +439,12 @@ def site_window(seg):
         elif m == 'b':   # an unconditional branch inside a CAS window (e.g. ldaxrb; cbz <store>; clrex; b <after>; stlxrb; cbz)
             tgt = x.operands[-1].imm
             if lo <= tgt < hi: newt = copy0 + (tgt - lo)
-            elif tgt == hi: newt = exits - 16   # the fall-through stub, which is the first one (exits is the first branch-out stub). It took exits: with ldaxrb; cbz <store>; clrex; b <after>;
+            elif tgt == hi: newt = exits - stub   # the fall-through stub, which is the first one (exits is the first branch-out stub). It took exits: with ldaxrb; cbz <store>; clrex; b <after>;
                                                 # stlxrb; cbz <claimed>, a slot found in use left by the stub of <claimed> (Trails in the Sky 1st Chapter main+0x2cdeb4, its material table's
                                                 # slot search: two materials got one slot, and the one drawn with the other's entry took its glow, AYN Odin 3, 2026-11-17)
             else:
                 if tgt not in ex_targets: ex_targets.append(tgt)
-                newt = exits + 16 * ex_targets.index(tgt)
+                newt = exits + stub * ex_targets.index(tgt)
             pc = copy0 + 4 * k; w = B(pc, newt)
             dd = dis(w, pc); assert dd.operands[-1].imm == newt and dd.mnemonic == m
         else:
@@ -405,7 +452,7 @@ def site_window(seg):
         words.append(w)
     for w in words: emit(w)
     for t in [hi] + ex_targets:   # fall-through first
-        emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(B(here(), t)); emit(NOP)
+        emit(STRX(S, T)); emit_below(LDP, S, T, 31, -16); emit(B(here(), t)); emit(NOP)
     return start, lo, hi
 
 def retry_block(insl, k, wseg):
@@ -432,11 +479,11 @@ def site_retry_window(parts):
         for x in seg: used |= regs_in(x)
     S, T = pick(used)
     start = here()
-    emit(STP(S, T, 31, -16)); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
-    pos, at = {}, here()
+    emit_below(STP, S, T, 31, -16); emit_tp(T); emit_slot_addr(T, S, 'K18'); emit(LDRX(S, T))
+    pos, at, stub = {}, here(), 4 * (3 + len(below(LDP, S, T, 31, -16)))
     for seg, _ in parts:
         for x in seg: pos[x.address] = at; at += 4
-        at += 16
+        at += stub
     exits, ex_targets = at, []
     for seg, ft in parts:
         for x in seg:
@@ -446,7 +493,7 @@ def site_retry_window(parts):
             if m in ('cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
                 tgt = x.operands[-1].imm
                 if tgt not in pos and tgt not in ex_targets: ex_targets.append(tgt)
-                newt = pos[tgt] if tgt in pos else exits + 16 * ex_targets.index(tgt)
+                newt = pos[tgt] if tgt in pos else exits + stub * ex_targets.index(tgt)
                 off = (newt - pc) >> 2
                 if m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
                 else: w = (w & 0xFF00001F) | ((off & 0x7FFFF) << 5)
@@ -454,9 +501,9 @@ def site_retry_window(parts):
             else:
                 assert m not in ('adr', 'adrp', 'b', 'bl', 'br', 'blr', 'ret') and not (m == 'ldr' and '[' not in x.op_str), hex(x.address)
             emit(w)
-        emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(B(here(), ft)); emit(NOP)
+        emit(STRX(S, T)); emit_below(LDP, S, T, 31, -16); emit(B(here(), ft)); emit(NOP)
     for t in ex_targets:
-        emit(STRX(S, T)); emit(LDP(S, T, 31, -16)); emit(B(here(), t)); emit(NOP)
+        emit(STRX(S, T)); emit_below(LDP, S, T, 31, -16); emit(B(here(), t)); emit(NOP)
     return start
 
 # ---- Function boundaries (eh_frame_hdr) ----
@@ -1069,14 +1116,20 @@ if far_into:   # functions analysed in pieces (pieces above): their far b / bl, 
     for at, tgt in tabjumps.items(): assert not any(t in win_mid or t in rmid_all for t in tgt), f'jump table target into a window or retry block {at:x}'
 
 def put_branch(at, to): struct.pack_into('<I', IMG, at, B(at, to))
+freed = {4 * i: r for i, r in freed_below(memoryview(bytes(IMG[:TEXT_END & ~3])).cast('I'), {a // 4 for a, (k, _) in kinds.items() if k in ('x18', 'tpidr_r', 'tpidrro_r', 'tpidr_w')}).items()}
+def freed_at(insl):
+    """FREED for a block that stands for these instructions"""
+    r = max(freed.get(x.address, 0) for x in insl)
+    if r: stat('below_freed')
+    return r
 for wseg in windows:
-    st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
+    FREED = freed_at(wseg); st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
 for parts in retries:
-    st = site_retry_window(parts); stat('retry_window'); put_branch(parts[0][0][0].address, st)
+    FREED = freed_at([x for seg, _ in parts for x in seg]); st = site_retry_window(parts); stat('retry_window'); put_branch(parts[0][0][0].address, st)
 for a in sorted(kinds):
     if a in done: continue
     k, arg = kinds[a]
-    ins = dis(struct.unpack_from('<I', IMG, a)[0], a)
+    ins = dis(struct.unpack_from('<I', IMG, a)[0], a); FREED = freed_at([ins])
     if k == 'x18':
         m = ins.mnemonic
         if m == 'br' and a in tailcalls: st = site_br_call(ins); stat('br_call')
@@ -1097,6 +1150,7 @@ for a in sorted(kinds):
         assert arg != 18, f'{a:x} mrs x18, ctr_el0'
         struct.pack_into('<I', IMG, a, 0xD2A00080 | arg); stat(k); continue
     put_branch(a, st)
+FREED = 0
 
 def scratch_dead(off):
     """x9–x17 carry nothing at off: from off on, every one of them is written before it is read, up to a bl (a call clobbers them all; DRAGON QUEST VII Reimagined's gate sits on the

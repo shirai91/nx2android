@@ -290,6 +290,11 @@ module at a time. Direct callers that omit `J` retain the CPU-based default
 concurrent processes, not the memory used by one module. Changing the count
 does not invalidate completed rewrite outputs.
 
+A rewritten instruction borrows registers and keeps them below `sp` while its block runs. Code that has
+given its frame back but still reads it is found (`freed_below` in `patch_nso.py`), and its blocks keep
+the registers below those bytes too. Super Mario Sunshine's sound chip does this. A change here reaches a
+game only with a new port: `python -m porter host` does not rewrite the modules.
+
 The shared rewriter recognizes indirect `br x18` tail calls after fixed-size
 stack frames as well as the existing terminal and post-index frame-pop forms.
 The fixed-frame form requires matching stack allocation/deallocation and saved
