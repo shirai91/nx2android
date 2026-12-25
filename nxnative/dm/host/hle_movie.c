@@ -79,6 +79,7 @@ typedef struct {
     int job; const uint8_t *jp; int jn, jslot, jgot; int64_t jpts, jpts_out; int jflush;
     mavc *avc; int avc_drain;                    // H.264 (hle_movie_avc.c); avc_drain: the end-of-stream packet came with pictures still queued, they leave one per free slot; 2: only the empty end-of-stream output is left (md_eos_empty)
     vpx_codec_ctx_t vpx; int vpx_on, red_dec, red_img;
+    uint8_t *bgra; size_t bgra_cap;   // a picture in B G R A order, for a client texture of that format (md_out_tex)
     // Vorbis: the identification and setup headers from Configure's MediaData ("csd-0", "csd-1", as with Android's MediaCodec), the decoder (opened at the first packet), channels / rate, Ogg page sequence
     uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb;
     // AAC (Monster Hunter Rise's movies): AudioToolbox's converter, opened at the first packet from the AudioSpecificConfig (Configure's csd-0, kept in vhdr[0]); the packet being fed
@@ -415,7 +416,8 @@ __attribute__((weak)) size_t dm_aac_tail(AudioConverterRef c, void *dst, size_t 
 __attribute__((weak)) int mavc_held(const mavc *a) { (void)a; return 0; }
 // DM_MOVIE_EOS_EMPTY=1 (profile, start-up; default 0): an H.264 stream's end-of-stream flag comes back on an empty output of its own after the last picture, not on the last picture.
 // Unreal 4's Electra player (FNAF: Security Breach, main+0x19cc14) releases any output with the flag unread and counts its film as decoded only when every packet it sent came back as a
-// picture (matched by time): with the flag on the last picture (time 97.125 s of the intro film) that packet stayed pending, the film never ended and the game stayed on its black last frame
+// picture (matched by time): with the flag on the last picture (time 97.125 s of the intro film) that packet stayed pending, the film never ended and the game stayed on its black last frame.
+// CRIWARE's player (SWORD ART ONLINE: FATAL BULLET, main+0x36ece68) counts pictures the same way: 2,731 packets in, 2,730 pictures out
 static int md_eos_empty(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_MOVIE_EOS_EMPTY"); on = e && atoi(e) != 0; } return on; }
 static int md_held(mdec_t *d) { return d->type == MD_TYPE_AAC ? d->aac_npts : d->type == MD_TYPE_AVC && d->avc ? mavc_held(d->avc) : 0; }
 static uint64_t md_idle_ns(mdec_t *d) { return d->type == MD_TYPE_AVC ? 500000000ull : 200000000ull; }   // a picture longer: a missing one shows, cut short it would restart the codec mid-stream
@@ -572,6 +574,7 @@ static void md_free(void **self) {
     pthread_join(d->wk, NULL);
     for (int i = 0; i < MD_NIN; i++) free(d->in[i]);
     for (int k = 0; k < MD_NOUT; k++) free(d->out[k].frm);
+    free(d->bgra);
     free(d->vhdr[0]); free(d->vhdr[1]);
     pthread_mutex_destroy(&d->mu); pthread_mutex_destroy(&d->dmu); pthread_mutex_destroy(&d->wmu); pthread_cond_destroy(&d->wcv); free(d);
 }
@@ -820,6 +823,11 @@ HLE_FORCE("_ZN5movie7Decoder19GetOutputBufferSizeEPiS1_", "movie decoder: output
 // In the SDK, NnCodecConsumer draws the decoded frame into that texture on the GPU and signals the sync when done; the host writes the texture storage on the CPU (as WriteTexels; the replay layer re-uploads dirty pages), and the sync counts as done once written
 int nvn_host_write_texture(const void *nvntex, const void *src, int w, int h, size_t row, int *tw, int *th);
 int nvn_host_signal_sync(void *nvnsync);
+// NVN's BGRX8 / BGRA8 and their sRGB forms keep blue in the first byte. The SDK draws the frame, so the GPU puts each channel where the texture's format has it; the host copies bytes and has to swap red and blue
+static int md_fmt_bgr(int f) { return f >= 0x99 && f <= 0x9c; }
+static void md_swap_rb(uint8_t *dst, const uint8_t *src, size_t px) {
+    for (size_t k = 0; k < px; k++, dst += 4, src += 4) { dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3]; }
+}
 static int md_out_tex(mdec_t *d, int i, void *buf) {
     // SDK 4's Buffer has no sync object (Dark Souls Remastered's subsdk0 exports no GetNvnSync): the game reads the texture once GetOutputBuffer returns, which the CPU write already satisfies
     static int sync_looked; if (!sync_looked) { G.nvn_sync = guest_sym("_ZNK5movie6Buffer10GetNvnSyncEv"); sync_looked = 1; }
@@ -830,11 +838,18 @@ static int md_out_tex(mdec_t *d, int i, void *buf) {
     if (!p || (cap < 8 && !(zero_cap && cap == 0))) { LOG("[RED] movie: client buffer in native-texture mode is %zu bytes, needs 8 (a texture object)", cap); return 0x100b; }
     void *tex = p; int tw = 0, th = 0, f = nvn_host_write_texture(tex, NULL, 0, 0, 0, &tw, &th);
     if (f < 0) { LOG("[RED] movie: buffer data %p in native-texture mode is not a texture object", tex); return 0x100b; }
-    if (f != 0x25 && f != 0x38 && f != 0x6d && f != 0x37 && !d->red_img++) LOG("[RED] movie: client texture format %#x is not RGBA8 / RGBX8 (sRGB included), writing in RGBA byte order", f);   // Metroid Dread: RGBX8_SRGB
+    if (f != 0x25 && f != 0x38 && f != 0x6d && f != 0x37 && !md_fmt_bgr(f) && !d->red_img++) LOG("[RED] movie: client texture format %#x is not RGBA8 / RGBX8 / BGRA8 / BGRX8 (sRGB included), writing in RGBA byte order", f);   // Metroid Dread: RGBX8_SRGB
     int w = d->w < tw ? d->w : tw, h = d->h < th ? d->h : th;
     // No picture (an end-of-stream output): nothing is drawn and the texture keeps the last frame, as the SDK's consumer has no frame to draw. A black frame here flashed at the
     // end of every loop of Big Brain Academy: Brain vs. Brain's activity previews, which read the end-of-stream output's buffer
-    if (d->out[i].pic && d->out[i].frm) nvn_host_write_texture(tex, d->out[i].frm, w, h, (size_t)d->w * 4, NULL, NULL);
+    if (d->out[i].pic && d->out[i].frm) {
+        const uint8_t *px = d->out[i].frm; size_t n = (size_t)d->w * h;
+        if (md_fmt_bgr(f)) {   // Sword Art Online: Fatal Bullet (CRIWARE's player in Unreal): BGRA8. Into a buffer of its own: the game may ask for the same output again
+            if (d->bgra_cap < n * 4) { free(d->bgra); d->bgra = malloc(n * 4); d->bgra_cap = d->bgra ? n * 4 : 0; }
+            if (d->bgra) { md_swap_rb(d->bgra, px, n); px = d->bgra; }
+        }
+        nvn_host_write_texture(tex, px, w, h, (size_t)d->w * 4, NULL, NULL);
+    }
     void *sy = G.nvn_sync ? G.nvn_sync(buf) : NULL; if (sy && nvn_host_signal_sync(sy) && !d->red_dec++) LOG("[RED] movie: the buffer's sync object %p is not an NVNsync", sy);
     MD_TRACE(d, 12, "GetOutputBuffer index %d → texture %p (%d×%d format %#x)%s", i, tex, tw, th, f, d->out[i].pic ? "" : " (no picture: the texture keeps its last frame)");
     return 0;

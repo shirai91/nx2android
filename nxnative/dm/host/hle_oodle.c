@@ -162,7 +162,7 @@ static int ue_has_shader(const uint8_t *d, size_t n) {
     }
     return 0;
 }
-// DM_OODLE_JOB with a grouped job ("DMOG", the porter's device_ue_legacy; DRAGON QUEST XI S only, profile key ue_legacy_decode device): u32 group count, then per group (one file of a legacy
+// DM_OODLE_JOB with a grouped job ("DMOG", the porter's device_ue_legacy, profile key ue_legacy_decode device): u32 group count, then per group (one file of a legacy
 // Unreal pak) u32 record count and its blocks as records (u32 compressed, u32 raw, bytes). Out: "DMOR", u32 group count, then per group u32 length (0 = a block failed, 0xffffffff = no shader
 // in the file, ue_has_shader) and the file's decoded bytes. Only the files that can hold a shader come back: the paks decode to 24 GB
 static void ue_group_job(FILE *in, const char *job) {

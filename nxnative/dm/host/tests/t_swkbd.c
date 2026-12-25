@@ -6,6 +6,10 @@
 Result swkbd_show(void *out, const void *arg, int (*input)(const char *, const char *, const char *, const char *, int, char *, int));
 int front_text_input(const char *t, const char *s, const char *g, const char *i, int m, char *o, int c) { (void)t; (void)s; (void)g; (void)i; (void)m; (void)o; (void)c; return -1; }
 
+static int g_sdk = 20;   // the SDK major version the host reads from the game
+int dm_sdk_major(void) { return g_sdk; }
+double dm_log_elapsed(void) { return 0; }   // dm.h, main.c: the LOG() prefix
+
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  ✗ "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -26,7 +30,9 @@ static void mkarg(int utf8, int maxlen, const uint16_t *init, int ilen) {
     memcpy(arg + 0x3ac, &maxlen, 4); arg[0x3bd] = (uint8_t)utf8;
     int off = 0x14; memcpy(arg + 0x3c0, &off, 4); memcpy(arg + 0x3c4, &ilen, 4);   // the way SetInitialTextUtf8 writes it
     memcpy(work + off, init, (size_t)ilen * 2);
-    uint8_t *w = work; memcpy(arg + 0x4d0, &w, 8);
+    uint8_t *w = work; int old = g_sdk > 0 && g_sdk <= 5;   // SDK 5 and older: the work buffer follows the 0x400-byte configuration, and nothing is laid out past it
+    if (old) memset(arg + 0x408, 0xEE, sizeof arg - 0x408);
+    memcpy(arg + (old ? 0x400 : 0x4d0), &w, 8);
     g_called = 0;
 }
 static int bytes_eq(const uint8_t *want, size_t n) {   // the first n bytes equal the expectation, and everything after to the end of the buffer is 0
@@ -86,6 +92,14 @@ int main(void) {
     static const uint8_t w7[] = {'K', 'b', 'd', 0};
     CHECK(r == 0 && bytes_eq(w7, sizeof w7) && g_called == 0, "DM_KBD path differs (input box called %d times)", g_called);
     unsetenv("DM_KBD");
+
+    printf("8 the work buffer is found at each SDK's own offset (5: +0x400, 6 and unknown: +0x4d0)\n");
+    static const int sdks[] = {4, 5, 6, 0};
+    for (unsigned i = 0; i < sizeof sdks / sizeof *sdks; i++) {
+        g_sdk = sdks[i]; mkarg(1, 16, hero, 4); g_ret = 1; g_reply = "A";
+        CHECK(swkbd_show(&str, arg, stub) == 0 && !strcmp(g_init, "Hero"), "SDK %d: initial text decoded as '%s', expected Hero", g_sdk, g_init);
+    }
+    g_sdk = 20;
 
     printf("%s: %d/%d\n", fails ? "FAILED" : "all passed", checks - fails, checks);
     return fails != 0;

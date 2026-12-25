@@ -538,10 +538,24 @@ static vkimg_t *vk_tex_(const tex_t *t) {
     // otherwise only a later nvn_ft_poll pass finds it, and its first draws read zeros
     int nvn_ft_written(const tex_t *);
     if (t->mem && lin_copy(im, t, f)) return im;
+    // DM_VK_GPU_TEX_KEEP (start-up, profile env row): what the GPU wrote into a texture stays when the CPU-written marks (tex_flush_upload, tex_dirty_upload) find its pages
+    // written. Sword Art Online: Fatal Bullet (Unreal) makes its sky light's 128x128 RGBA16F cube in memory it used before and copies the six faces and eight levels into it on
+    // the GPU; marked CPU-written after those copies, the cube was uploaded from the old bytes, and every wall and floor reflected saturated colours. A newer texture over the
+    // same storage (a larger serial) may be filled by the CPU again: its content is decided as at a first use, and the older one's GPU writes (gpu_w 2) no longer count
+    static int keep_on = -1; if (keep_on < 0) { const char *e = getenv("DM_VK_GPU_TEX_KEEP"); keep_on = e && atoi(e) != 0; }
+    int newer = 0;
+    if (keep_on && t->serial > im->newest) { newer = im->newest != 0; if (newer && im->gpu_w) im->gpu_w = 2; im->newest = t->serial; }
+    int kept = keep_on && im->gpu_w == 1;
+    if (kept && !im->keep_said && t->mem) {   // logged once an image: what an upload would have replaced (an image uploaded before: once its pages are written again)
+        uint64_t now = nvn_dirty_now(); int again = im->packaged && !im->pkg_sparse && now != im->keep_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp);
+        im->keep_seen = now;
+        if (again || (!im->packaged && packaged_tex(t))) { im->keep_said = 1; static int nk;
+            if (nk++ < 64) VKLOG("texture %llu %ux%u nvn format %#x target %d at %p: %s after the GPU wrote it: kept", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.format, t->d.target, (const void *)t->mem, again ? "pages written again" : "marked CPU-written"); }
+    }
     int content = TEX_CONTENT_NONE;
-    if (t->mem) {
+    if (t->mem && !kept) {
         // A key hit can reuse a packaged image for another texture over the same storage. Refresh it only before GPU writes have made the image authoritative.
-        if (packaged_tex(t) || (im->packaged && !im->gpu_w) || (first && nvn_ft_written(t))) content = TEX_CONTENT_TRACKED;
+        if (packaged_tex(t) || (im->packaged && !im->gpu_w) || ((first || newer) && nvn_ft_written(t))) content = TEX_CONTENT_TRACKED;
         else if (first) content = cpu_content_tex(t, f);
     }
     if (content == TEX_CONTENT_INITIAL) pkg_upload(im, t, f, 0, NULL);

@@ -665,10 +665,16 @@ static void copy_guest(uint8_t *dst, const uint8_t *src, uint64_t n) {
 }
 // Pages that were a hardware buffer's put back on anonymous memory with their contents, before the buffer is dropped (a lazy pool's swap that failed part way, or an import
 // that failed after the copy): left on the dropped buffer, they would stay pinned and, on a Retroid Pocket 5, uncached for the CPU while the game goes on using the memory
+// From COPY_BACK_MOVE up they are copied once, into new pages that then take the old ones' place: a level change drops hundreds of MB of pools, and copying out and in again
+// took twice as long. Smaller ones are copied twice: that costs no more there, and moved pages stay a mapping of their own, which many small pools would run out of
+enum { COPY_BACK_MOVE = 1 << 20 };
 static void copy_back(uint8_t *mem, uint64_t size) {   // no game write under it: a pool being made, or one the game has removed
-    uint8_t *save = calloc(size, 1); if (save) copy_guest(save, mem, size);   // (calloc: a page left out reads zero back)
+    int move = size >= COPY_BACK_MOVE;   // (both start as zeros: a page copy_guest leaves out reads zero back)
+    uint8_t *save = move ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : calloc(size, 1); if (move && save == MAP_FAILED) save = NULL;
+    if (save) copy_guest(save, mem, size);
+    if (save && move && mremap(save, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, mem) == (void *)mem) return;
     mmap(mem, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    if (save) { memcpy(mem, save, size); free(save); }
+    if (save) { memcpy(mem, save, size); if (move) munmap(save, size); else free(save); }
 }
 // nvn_dirty_swap's fill: anonymous pages, filled, then moved over [at, at+n) read-only in one call per piece between the pools inside it (ctx: zcin_t, or NULL for none)
 static int zc_anon_fill(void *at, size_t n, size_t off, void *ctx) {
@@ -1475,7 +1481,7 @@ enum { OQ_N = 8192, OQ_DEFAULT = 1 };   // on by default: the counter exists for
 static VkQueryPool g_oqpool; static int g_oq_precise;   // precise: exact sample counts, else a query answers only zero / nonzero (what a visibility test reads)
 #define SCRATCH_BLOCK (8u << 20)
 typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used; } scratch_blk;
-typedef struct { int kind; void *a; void *b; } dfree_t;   // 0 buffer+memory, 1 image+memory, 2 view
+typedef struct { int kind; void *a; void *b; } dfree_t;   // 0 buffer+memory, 1 image+memory, 2 image view, 3 buffer view, 4 image in a block's slot
 typedef struct { int kind; volatile uint32_t *val; uint32_t mode, v; uint64_t addr; uint32_t type; int q; uint64_t oq0; uint32_t oqn, oql; } post_op;   // q: a timestamp counter's query in g_cq, or -1
 // kind 3: a samples-passed report's segment (oq0/oqn its queries by sequence number, oql the draws of it that count one sample without a query, mode a reset
 // since the last report), added to the running count and written at its submission's completion; kind 4: a samples-passed reset's queries, given back unread
@@ -1631,18 +1637,12 @@ static void wait_fence(uint64_t f) {
 // replay ~3,000 draws a frame on a thread that is the frame's limit). The slot is then taken only after the completion thread has passed it (mtl_wait, g_done)
 // rather than as soon as the GPU has. DM_VK_X_NOPRERESET=1 (start-up): reset as they are begun
 static int g_prereset = -1;
+static void df_free(const dfree_t *d); static void df_open(int slot);   // (below)
 static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last submission: free what it held, rewind its allocators
     if (g_prereset < 0) { const char *e = getenv("DM_VK_X_NOPRERESET"); g_prereset = !(e && atoi(e)); }
     if (g_prereset) mtl_wait(s->fence, ~0ull); else wait_fence(s->fence);
     pthread_mutex_lock(&g_df_mu); dfree_t *df = s->df; int ndf = s->ndf; s->df = NULL; s->ndf = s->capdf = 0; pthread_mutex_unlock(&g_df_mu);   // the list taken whole: a game thread may add to it meanwhile
-    for (int i = 0; i < ndf; i++) {
-        dfree_t *d = &df[i];
-        if (d->kind == 0) { vkDestroyBuffer(V.dev, (VkBuffer)d->a, NULL); if (d->b) vkFreeMemory(V.dev, (VkDeviceMemory)d->b, NULL); }
-        else if (d->kind == 1) { vkDestroyImage(V.dev, (VkImage)d->a, NULL); if (d->b) vkFreeMemory(V.dev, (VkDeviceMemory)d->b, NULL); }
-        else if (d->kind == 4) { void img_sub_free_(void *); vkDestroyImage(V.dev, (VkImage)d->a, NULL); img_sub_free_(d->b); }
-        else if (d->kind == 2) vkDestroyImageView(V.dev, (VkImageView)d->a, NULL);
-        else if (d->kind == 3) vkDestroyBufferView(V.dev, (VkBufferView)d->a, NULL);
-    }
+    for (int i = 0; i < ndf; i++) df_free(&df[i]);
     free(df);
     for (int i = 0; i < s->nblk; i++) s->blk[i].used = 0;
     for (int i = 0; i < s->ndp; i++) vkResetDescriptorPool(V.dev, s->dp[i], 0);
@@ -1717,25 +1717,46 @@ void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize
 // The deferred frees have a lock of their own: the replay thread adds to its slot's list while it records (holding g_sub_lock for the whole submission), and a game
 // thread that finalizes a pool (nvnMemoryPoolFinalize → mtl_pool_del) adds to the same list without g_sub_lock. Unlocked, two first adds to a recycled slot crashed
 // Animal Crossing: New Horizons' release build (SIGSEGV in df_add: one thread had set capdf, the other wrote through the df still NULL). g_df_mu is above slot_recycle
+// Views freed outside a submission wait in g_dfo for the next one, whose list takes them (df_open): waiting for the GPU there instead held SWORD ART ONLINE: FATAL BULLET's
+// render thread for ~18 ms at each pool it finalized (its texel buffer views, vk_tbuf_drop_pool), several times a second, in frames of 50-60 ms. Objects that hold memory are
+// still destroyed at once after the wait, so a load that drops many without submitting does not grow
+enum { DFO_MAX = 4096 };
+static dfree_t *g_dfo; static int g_ndfo, g_capdfo;   // under g_df_mu
+static void df_free(const dfree_t *d) {   // the GPU is past every submission that names it
+    if (d->kind == 0) { vkDestroyBuffer(V.dev, (VkBuffer)d->a, NULL); if (d->b) vkFreeMemory(V.dev, (VkDeviceMemory)d->b, NULL); }
+    else if (d->kind == 1) { vkDestroyImage(V.dev, (VkImage)d->a, NULL); if (d->b) vkFreeMemory(V.dev, (VkDeviceMemory)d->b, NULL); }
+    else if (d->kind == 4) { void img_sub_free_(void *); vkDestroyImage(V.dev, (VkImage)d->a, NULL); img_sub_free_(d->b); }
+    else if (d->kind == 2) vkDestroyImageView(V.dev, (VkImageView)d->a, NULL);
+    else if (d->kind == 3) vkDestroyBufferView(V.dev, (VkBufferView)d->a, NULL);
+}
+static int df_push(dfree_t **l, int *n, int *cap, dfree_t d) {   // 0: no memory for it, the list as it was
+    if (*n == *cap) { int c = *cap ? 2 * *cap : 64; dfree_t *t = realloc(*l, (size_t)c * sizeof *t); if (!t) return 0; *l = t; *cap = c; }
+    (*l)[(*n)++] = d; return 1;
+}
+// A submission opens in its recycled slot: the views freed since the last one are destroyed once it completes. g_cur is set here, under g_df_mu, not before the slot is
+// recycled: a buffer freed meanwhile would be destroyed with what the slot held before, while a later submission may still read it, and ahead of its views in g_dfo
+static void df_open(int slot) {
+    pthread_mutex_lock(&g_df_mu); vksub_t *s = &g_slot[slot]; g_cur = slot;
+    int k = 0; while (k < g_ndfo && df_push(&s->df, &s->ndf, &s->capdf, g_dfo[k])) k++;
+    if (k) { memmove(g_dfo, g_dfo + k, (size_t)(g_ndfo - k) * sizeof *g_dfo); g_ndfo -= k; }
+    pthread_mutex_unlock(&g_df_mu);
+}
 static void df_add(int kind, void *a, void *b) {
     // DM_VK_X_LEAK=<mask> (live, debugging): the kinds whose bit is set (1 buffers, 2 images, 4 image views, 8 buffer views, 16 images in a block's slot) are never destroyed,
     // so no handle value is used twice (a cache keyed by a handle cannot meet a new object at an old address). Memory grows: for A/B runs only
     { const char *e = getenv("DM_VK_X_LEAK"); if (e && (atoi(e) >> kind & 1)) { static int n; if (!n++) VKLOG("[RED] DM_VK_X_LEAK=%s: freed Vulkan objects of those kinds are leaked", e); return; } }
+    dfree_t d = {kind, a, b}, *old = NULL; int nold = 0;
     pthread_mutex_lock(&g_df_mu);
-    if (g_cur >= 0) {
-        vksub_t *s = &g_slot[g_cur]; if (s->ndf == s->capdf) { s->capdf = s->capdf ? 2 * s->capdf : 64; s->df = realloc(s->df, s->capdf * sizeof *s->df); }
-        s->df[s->ndf++] = (dfree_t){kind, a, b};
-        pthread_mutex_unlock(&g_df_mu); return;
-    }
+    int cur = g_cur, kept = 0;
+    if (cur >= 0) kept = df_push(&g_slot[cur].df, &g_slot[cur].ndf, &g_slot[cur].capdf, d);
+    else if ((kind == 2 || kind == 3) && g_ndfo < DFO_MAX) kept = df_push(&g_dfo, &g_ndfo, &g_capdfo, d);
+    else { old = g_dfo; nold = g_ndfo; g_dfo = NULL; g_ndfo = g_capdfo = 0; }   // (the views go first: one of them may be over this buffer)
     pthread_mutex_unlock(&g_df_mu);
-    {   // outside a submission (a pool finalized between frames): after everything submitted so far
-        wait_fence(g_fence);
-        if (kind == 0) { vkDestroyBuffer(V.dev, (VkBuffer)a, NULL); if (b) vkFreeMemory(V.dev, (VkDeviceMemory)b, NULL); }
-        else if (kind == 1) { vkDestroyImage(V.dev, (VkImage)a, NULL); if (b) vkFreeMemory(V.dev, (VkDeviceMemory)b, NULL); }
-        else if (kind == 4) { void img_sub_free_(void *); vkDestroyImage(V.dev, (VkImage)a, NULL); img_sub_free_(b); }
-        else if (kind == 2) vkDestroyImageView(V.dev, (VkImageView)a, NULL);
-        else vkDestroyBufferView(V.dev, (VkBufferView)a, NULL);
-    }
+    if (kept) return;
+    if (cur >= 0) die("[vk] no memory for the deferred frees");
+    wait_fence(g_fence);   // outside a submission (a pool finalized between frames): after everything submitted so far
+    for (int i = 0; i < nold; i++) df_free(&old[i]);
+    free(old); df_free(&d);
 }
 // Image memory. Small images share blocks: each allocation the driver makes is a mapping of the process (Adreno maps them all), and a game with thousands of textures
 // ran towards the kernel's per-process mapping limit (Xenoblade Chronicles 3: about 9,400 driver mappings in its first area, 2,216 of them 172 KB). Images up to
@@ -1831,8 +1852,8 @@ static void begin_segment(int continuing) {
     pthread_mutex_lock(&g_sub_lock);
     // the next slot of the ring (g_cur is -1 between submissions, so it cannot say where the ring is: every submission took slot 0 and waited in slot_recycle
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
-    static int next; g_cur = next; next = (next + 1) % NSLOT; vksub_t *s = &g_slot[g_cur];
-    slot_recycle(s);
+    static int next; int slot = next; next = (next + 1) % NSLOT; vksub_t *s = &g_slot[slot];
+    slot_recycle(s); df_open(slot);
     s->npost = 0; s->up_used = 0; s->ngw = 0;
     { const char *e = getenv("DM_VK_POOL_READBACK_RANGES"); s->readback_ranges = e && atoi(e); }
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};

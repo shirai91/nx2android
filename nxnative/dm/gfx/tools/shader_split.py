@@ -1512,10 +1512,10 @@ def ue_legacy_shaders(path, rel, names, out):
 
 _UEL_DEC = {}
 def ue_legacy_decoded(path, rel):
-    """A legacy Unreal pak's LZ5 files decoded already, on the Android device (the porter's device_ue_legacy; DRAGON QUEST XI S, profile key ue_legacy_decode device): the files that can hold a
+    """A legacy Unreal pak's LZ5 or Oodle files decoded already, on the Android device (the porter's device_ue_legacy; DRAGON QUEST XI S, SWORD ART ONLINE: FATAL BULLET, profile key ue_legacy_decode device): the files that can hold a
     shader record, in <version dir>/ue_legacy/<rel with / as __>.dec = 'DULD', u64 the pak's size, u32 count, then per file u16 name length, the name (UTF-8), u32 length and the bytes.
     A DLC pak (rel aoc/<index>/…, DM_SPLIT_AOC) has its file in <id>_build/aoc_ue_legacy/<rel after aoc/ with / as __>.dec (porter device_ue_legacy).
-    An LZ5 file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
+    An LZ5 or Oodle file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
     if path in _UEL_DEC: return _UEL_DEC[path]
     ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\\/')
     if rel.startswith('aoc/'): p = os.path.join(romfs, 'aoc_ue_legacy', rel[len('aoc/'):].replace('/', '__') + '.dec')
