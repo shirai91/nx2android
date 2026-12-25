@@ -65,7 +65,7 @@ class Options:
     program: int = 0                   # --program N: program N of a multi-program application, its own app (title ID + N; inputs)
     experimental: bool = False         # a game not ported to Android yet: a provisional profile from upstream's survey (or a copy of its iOS profile), status experimental
     package: str = ''                  # the app's package instead of the profile's (a test install beside another build of the game)
-    fps60: bool = False                # 60 fps: the profile's own frame-rate cap, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
+    fps60: bool = False                # 60 fps: the profile's own frame-rate cap or patch, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
     mods: list = None                  # the player's mods (--mod, once each): code patches and RomFS files (porter/mods.py)
     aspect: str = ''                   # the picture's aspect, W:H, when a mod makes the game draw a wider scene into its 16:9 frame (DM_PRESENT_ASPECT)
     vulkan_driver: Path = None         # an arm64 Vulkan driver (Mesa's Turnip) packed in the APK and used instead of the system's (DM_VK_DRIVER, dm/android/gfx_vk_core.c)
@@ -251,6 +251,15 @@ def registered_patches():
         for kind in ('CUTS', 'OBS', 'FRAME_STEP'):
             for bid, v in getattr(m, kind, {}).items(): out.setdefault(bid, (rel, []))[1].extend(['frame step stubs'] if kind == 'FRAME_STEP' else [x[3] for x in v])
     return out
+
+
+def profile_fps60(title_id, build):
+    """The code cuts that take a build of the game's main from 30 to 60 fps, applied with --fps60 only: FPS60 = {build ID: [(offset, original bytes, new bytes, reason)]} of the
+    repository profile's patches.py, applied after its CUTS (the original bytes are those the CUTS left); [] without any"""
+    p = DM / 'games' / title_id / 'patches.py'
+    if not p.is_file(): return []
+    spec = importlib.util.spec_from_file_location('porter_fps60', p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, 'FPS60', {}).get(build, [])
 
 
 def lost_patches(builds, exefs, mods, table=None):
@@ -1133,7 +1142,7 @@ class Port:
             nsp.swap_in(out, dest); nsp.rmtree(tmp)
             say(f'{v}: decoded {len(files):,} UE3 packages')
 
-    # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
+    # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows) or code cuts (FPS60 in its patches.py), else the community's FPSLocker config of the build ----
     def fps_unlock(self):
         self.fps_env, self.fps_files = [], {}
         self.env.pop('DM_PATCHES_EXTRA', None)
@@ -1144,7 +1153,13 @@ class Port:
         if self.g.get('fps_target', '0') != '0':
             self.fps_env = ['DM_FPS_TARGET=60']; PROG.end('the game profile\'s own frame-rate cap (fps_target), at 60'); return
         img, bid = fpslocker.nso_image(self.game / 'ExeFS/main')
-        src = fpslocker.url(self.g.id, bid); d = self.aw / 'fpslock'; d.mkdir(exist_ok=True); cache = d / f'{bid[:16].upper()}.yaml'
+        d = self.aw / 'fpslock'; d.mkdir(exist_ok=True)
+        cuts = profile_fps60(self.g.id, bid)
+        if cuts:   # the profile's own code bytes for 60 (FPS60 in its patches.py): the rewriter's cuts, as an FPSLocker config's below. The game itself then asks for 60 and one vsync a frame
+            (d / 'patches.py').write_text(fpslocker.cuts_file(bid, cuts, f'the game profile\'s FPS60 table (dm/games/{self.g.id}/patches.py)'), encoding='utf-8', newline='\n')
+            self.env['DM_PATCHES_EXTRA'] = str(d / 'patches.py')
+            PROG.end(f'the game profile\'s own 60 fps patch, {len(cuts)} code cut(s)'); return
+        src = fpslocker.url(self.g.id, bid); cache = d / f'{bid[:16].upper()}.yaml'
         PROG.set(step='fetching the FPSLocker-Warehouse config')
         try: text = fpslocker.fetch(self.g.id, bid)
         except OSError as e:

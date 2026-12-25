@@ -752,6 +752,21 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
         from porter import fpslocker
         ns = {}; exec(fpslocker.patches_py(self.BID, cuts), ns); self.assertEqual(ns['CUTS'][self.BID][0][:3], (0x10, '101112', '1f2003'))
 
+    def test_the_profiles_own_60_fps_cuts(self):   # FPS60 in a profile's patches.py: the cuts of --fps60, without a fetch; nothing of them without the switch
+        import types
+        from porter import fpslocker, pipeline
+        gid, bid = '01002F7013224000', '54de72afb1afcc43a0f47e831bbfbf1f'   # Rune Factory 5 1.0.2
+        cuts = pipeline.profile_fps60(gid, bid)
+        self.assertTrue(cuts); self.assertEqual(pipeline.profile_fps60(gid, self.BID), []); self.assertEqual(pipeline.profile_fps60('0' * 16, bid), [])
+        for on in (True, False):
+            with tempfile.TemporaryDirectory() as t, mock.patch.object(fpslocker, 'nso_image', return_value=(b'', bid)), mock.patch.object(fpslocker, 'fetch', side_effect=AssertionError('fetched')):
+                g = types.SimpleNamespace(id=gid, get=lambda k, d=None: d)
+                b = types.SimpleNamespace(o=types.SimpleNamespace(fps60=on), g=g, env={'DM_PATCHES_EXTRA': 'an earlier run'}, aw=Path(t), game=Path(t), package='org.nx2a.x')
+                pipeline.Port.fps_unlock(b)
+                self.assertEqual((b.fps_env, b.fps_files), ([], {}))
+                if not on: self.assertNotIn('DM_PATCHES_EXTRA', b.env); continue
+                ns = {}; exec(Path(b.env['DM_PATCHES_EXTRA']).read_text(encoding='utf-8'), ns); self.assertEqual(ns['CUTS'], {bid: cuts})
+
     def test_url(self):
         from porter import fpslocker
         self.assertTrue(fpslocker.url('0100fd501f95a000', self.BID).endswith('/patches/0100FD501F95A000/D49165C05EAD8AE1.yaml'))

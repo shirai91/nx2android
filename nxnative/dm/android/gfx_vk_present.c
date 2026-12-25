@@ -1175,6 +1175,33 @@ static uint64_t pace_cadence(pace_cad *c, uint64_t now, uint64_t per, uint64_t r
     c->target = t;
     return t;
 }
+// DM_VK_PACE_MEASURE=1 (start-up, default off): the panel's vsync measured from the frames' actual present times, and the frames paced on it. The AYN Odin 3's
+// 60 Hz mode reports 16.667 ms and shows a vsync every 16.758 (59.67 Hz). Rune Factory 5, paced at 33.333 ms, made 300 frames in the time the panel showed
+// 298.4: the frames piled up in front of the display and one was never shown every ~6 s, a visible jump in a steady camera turn, with no long frame in the log.
+// The first window is 4 s, each next one twice as long (up to 64 s); a gap that is no whole number of vsyncs starts it again
+typedef struct { uint64_t t0, last, n, span, per; } vsync_est;   // per: the measured vsync (ns), 0 = not known
+static void vsync_est_add(vsync_est *e, uint64_t t, uint64_t nominal) {   // t: a frame's actual present time; nominal: the refresh the driver reports
+    if (!nominal || t <= e->last) return;
+    if (e->per && (e->per > nominal ? e->per - nominal : nominal - e->per) * 50 > nominal) *e = (vsync_est){0};   // another display mode
+    uint64_t r = e->per ? e->per : nominal, gap = t - e->last, k = (gap + r / 2) / r, off = gap > k * r ? gap - k * r : k * r - gap;
+    e->last = t;
+    if (!e->t0 || !k || k > 30 || off > r / 4) { e->t0 = t; e->n = 0; if (!e->span) e->span = 4000000000ull; return; }
+    e->n += k;
+    if (t - e->t0 < e->span) return;
+    uint64_t m = (t - e->t0 + e->n / 2) / e->n, d = m > e->per ? m - e->per : e->per - m;
+    if ((m > nominal ? m - nominal : nominal - m) * 50 <= nominal && d * 50000 > m) e->per = m;   // under 20 ppm it stays: each new period starts the pull-in's window again
+    e->t0 = t; e->n = 0; if (e->span < 64000000000ull) e->span *= 2;
+}
+// A period made of 1/60 s ticks, in the panel's own ticks: only for a panel within 1.5% of 60 Hz, a multiple or a half of it (not 90, 144 or 165 Hz)
+static uint64_t vsync_period(uint64_t period, uint64_t vsync) {
+    const uint64_t tick = 16666667; if (!period || !vsync) return period;
+    uint64_t a = vsync, b = tick;
+    if (vsync < tick) a = vsync * ((tick + vsync / 2) / vsync); else b = tick * ((vsync + tick / 2) / tick);
+    if ((a > b ? a - b : b - a) * 200 > b * 3) return period;
+    return (uint64_t)((double)period * (double)a / (double)b + 0.5);
+}
+static vsync_est g_vsync; static uint64_t g_vsync_ns;   // g_vsync: the present thread's; g_vsync_ns: its result, also read by the game's pacer
+uint64_t dm_present_period_panel(uint64_t period) { return vsync_period(period, __atomic_load_n(&g_vsync_ns, __ATOMIC_RELAXED)); }   // hle_nvn.c
 static uint64_t pace_desired(double period) {   // the frame's desired present time (0 = none)
     if (!V.has_dtiming || !g_swap) return 0;
     if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
@@ -1191,6 +1218,7 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
     }
     // DM_VK_PACE_LOG=1 (live): per 600 frames, the measured lead (each frame's earliest possible present time after its present call) and the driver's present margin,
     // and each resync with the predicted shortfall
+    static int measure = -1; if (measure < 0) { const char *e = getenv("DM_VK_PACE_MEASURE"); measure = e && atoi(e) > 0; }
     static uint64_t call_ns[64]; static uint32_t call_id[64]; static double lead_min = 1e9, lead_max, marg_min = 1e9, lead_sum; static int lead_n;
     int plog = 0; { const char *e = getenv("DM_VK_PACE_LOG"); plog = e && atoi(e); }
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t np = 16;
@@ -1201,9 +1229,14 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
                 if (l < lead_min) lead_min = l; if (l > lead_max) lead_max = l; if (m < marg_min) marg_min = m; lead_sum += l; lead_n++;
             }
             present_time_record(pt[i].presentID, pt[i].actualPresentTime);
+            if (measure) vsync_est_add(&g_vsync, pt[i].actualPresentTime, g_refresh_ns);
             if (pt[i].actualPresentTime > g_pace_anchor) g_pace_anchor = pt[i].actualPresentTime;
             if (pt[i].desiredPresentTime && pt[i].actualPresentTime > pt[i].desiredPresentTime + g_refresh_ns) g_pace_slip++;   // went out a vsync or more after its own
         }
+    if (measure && g_vsync.per != g_vsync_ns) {
+        __atomic_store_n(&g_vsync_ns, g_vsync.per, __ATOMIC_RELAXED);
+        VKLOG("[perf] display timing: measured vsync %.4f ms (the driver reports %.4f)", g_vsync.per / 1e6, g_refresh_ns / 1e6);
+    }
     g_pace_n++;
     if (plog && g_pace_n % 600 == 0 && lead_n) {
         VKLOG("[perf] pace log: lead from the present call to the earliest present min %.2f / mean %.2f / max %.2f ms, present margin min %.2f ms (%d frames); refresh %.3f ms",
@@ -1220,7 +1253,7 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
     // in 4,200 (5 shown late), and going on until the target was under a vsync away made 54 in 3,600 go out late
     double vk_gpu_ms_recent(void); double g = vk_gpu_ms_recent(); uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
     static int pull = 1; if (g_pace_n % 30 == 1) { const char *e = getenv("DM_VK_PACE_PULL"); pull = !(e && !atoi(e)); }
-    uint64_t now = mono_ns(), r = g_refresh_ns, per = (uint64_t)(period * 1e9), was = g_cad.target ? pace_snap(g_cad.ideal + per - r / 2, g_pace_anchor, r) : 0; int rs;
+    uint64_t now = mono_ns(), r = g_vsync_ns ? g_vsync_ns : g_refresh_ns, per = dm_present_period_panel((uint64_t)(period * 1e9)), was = g_cad.target ? pace_snap(g_cad.ideal + per - r / 2, g_pace_anchor, r) : 0; int rs;
     uint64_t t = pace_cadence(&g_cad, now, per, r, g_pace_anchor, gpu, g_pace_slip, pull, &rs);
     if (rs) { g_pace_resync++; if (plog) VKLOG("[perf] pace log: resync, predicted %.2f ms short (GPU estimate %.2f ms)", ((double)(now + gpu + r) - (double)was) / 1e6, gpu / 1e6); }
     if (plog && g_cad.last_step == g_cad.n) VKLOG("[perf] pace log: %s (slack %.2f ms or more in each of the last %llu frames)", g_cad.drop ? "the next frame left out" : "a vsync earlier",
