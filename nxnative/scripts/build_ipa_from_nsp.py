@@ -976,11 +976,11 @@ def collect_nros(py, repo, romfs, dst, env, logs):
 
 def rewrite32(py, repo, exe_dir, out, env, logs, g):
     """A 32-bit (AArch32) game's modules (profile key arch 32): dm/tools/arm32_xlate.c, from the bundle or built with this computer's C compiler, translates each to AArch64 ahead of time
-    (<module>.bin, .tr.bin, .tr.idx, .fixups.tsv; arm32_thumb.py finds its Thumb functions). Reused while the modules and the translator are unchanged"""
+    (<module>.bin, .tr.bin, .tr.idx, .fixups.tsv; arm32_thumb.py finds its Thumb functions and applies the CUTS of its build first). Reused while the modules, the cuts and the translator are unchanged"""
     import capstone   # arm32_thumb.py decodes with it
     mods = g.words('modules'); PROG.stage('rewrite', step='checking the inputs')
     tools = [repo / f for f in ('dm/tools/arm32_xlate.c', 'dm/tools/arm32_thumb.py', 'dm/tools/nso.py', 'dm/tools/nso_syms.py', 'dm/host/arm32.h')]; tools = [t for t in tools if t.is_file()]
-    kf = out.with_name(out.name + '.key'); key = fingerprint(('files', tools + [exe_dir / m for m in mods]), mods, 'arm32', capstone.__version__)
+    kf = out.with_name(out.name + '.key'); cuts = patch_files(repo, exe_dir, mods); key = fingerprint(('files', tools + cuts + [exe_dir / m for m in mods]), mods, 'arm32', capstone.__version__)
     if all((out / f'{m}{x}').is_file() for m in mods for x in ('.bin', '.tr.bin', '.tr.idx', '.fixups.tsv')) and reused(kf, key) is not None:
         PROG.end(f'{", ".join(mods)} (32-bit), reused (inputs unchanged)'); return
     tmp = out.with_name(out.name + '.partial'); rmtree(tmp); tmp.mkdir(parents=True); logs.mkdir(parents=True, exist_ok=True)
@@ -992,7 +992,7 @@ def rewrite32(py, repo, exe_dir, out, env, logs, g):
         run([cc, '-O2', '-w', f'-I{repo / "dm/host"}', repo / 'dm/tools/arm32_xlate.c', '-o', exe], logs / 'build_arm32_xlate.log', env=env)
     for i, m in enumerate(mods):
         PROG.set(step=f'translating {m}', done=i, total=len(mods), unit='modules')
-        run([py, repo / 'dm/tools/arm32_thumb.py', exe, exe_dir / m, tmp / m], logs / f'rewrite_{m}.log', env=env)
+        run([py, repo / 'dm/tools/arm32_thumb.py', exe, exe_dir / m, tmp / m, *cuts], logs / f'rewrite_{m}.log', env=env)
     (tmp / 'build_src.sha256').write_text(''.join(f'{hashlib.sha256(t.read_bytes()).hexdigest()}  {os.path.relpath(t, repo / "dm/tools").replace(os.sep, "/")}\n' for t in tools), encoding='utf-8')
     rmtree(kf); swap_in(tmp, out); kf.write_text(f'{key}\n')
     PROG.end(f'{", ".join(mods)} (32-bit)')

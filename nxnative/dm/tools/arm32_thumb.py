@@ -1,5 +1,6 @@
 """Follow ARM BLX-immediate calls into Thumb code. Normalize ordinary Thumb
 instructions to ARM for arm32_xlate, keeping the original PCs for interworking."""
+import importlib.util
 import os
 import re
 import struct
@@ -132,7 +133,29 @@ def records(seen):
     raise ValueError('no executable Thumb records')
 
 
-if __name__ == '__main__':
-    image = nso_syms.load(sys.argv[2]); size, = struct.unpack_from('<I', open(sys.argv[2], 'rb').read(0x1c), 0x18)   # the text segment's size in memory
+def cut(nso, tables, out):
+    """The module with the CUTS of its build applied (the profiles' patches.py, the format patch_nso.py describes: offset, original bytes, new bytes, note), written to out as an
+    uncompressed NSO; the module itself when no table names its build. A cut over other code than it expects stops the port"""
+    d = open(nso, 'rb').read(); bid = d[0x40:0x50].hex(); cuts = []
+    for n, path in enumerate(tables):
+        spec = importlib.util.spec_from_file_location(f'patches_{n}', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        cuts += getattr(m, 'CUTS', {}).get(bid, [])
+    if not cuts: return nso
+    img, h = bytearray(nso_syms.load(nso)), bytearray(d[:0x100]); segs = [struct.unpack_from('<III', d, 0x10 + i * 0x10) for i in range(3)]; body = b''
+    for off, old, new, note in cuts:
+        old, new = bytes.fromhex(old), bytes.fromhex(new)
+        if len(old) != len(new) or img[off:off + len(old)] != old: raise ValueError(f'cut at {off:#x} ({note}): {img[off:off + len(old)].hex()} there, not {old.hex()}')
+        img[off:off + len(new)] = new; print(f'cut {off:#x}: {note}')
+    struct.pack_into('<I', h, 0xc, struct.unpack_from('<I', d, 0xc)[0] & ~7)   # no segment is compressed
+    for i, (_, mem, size) in enumerate(segs):
+        struct.pack_into('<I', h, 0x10 + i * 0x10, 0x100 + len(body)); struct.pack_into('<I', h, 0x60 + i * 4, size); body += img[mem:mem + size]
+    with open(out, 'wb') as f: f.write(h + body)
+    return out
+
+
+if __name__ == '__main__':   # <arm32_xlate> <module> <output prefix> [patches.py ...]
+    nso = cut(sys.argv[2], sys.argv[4:], sys.argv[3] + '.cut.nso')
+    image = nso_syms.load(nso); size, = struct.unpack_from('<I', open(nso, 'rb').read(0x1c), 0x18)   # the text segment's size in memory
     seen = decode(image[:size])
-    subprocess.run([sys.argv[1], *sys.argv[2:], '--thumb'], input=records(seen) if seen else b'', check=True)
+    subprocess.run([sys.argv[1], nso, sys.argv[3], '--thumb'], input=records(seen) if seen else b'', check=True)
+    if nso != sys.argv[2]: os.remove(nso)
