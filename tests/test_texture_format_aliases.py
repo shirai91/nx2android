@@ -15,7 +15,9 @@ class TextureFormatAliases(unittest.TestCase):
         code=code.replace('/* CONTENT KIND */',part('enum { TEX_CONTENT_NONE', 'static int cpu_content_tex('))
         code=code.replace('/* LOOKUP */',part('static vkimg_t *vk_tex_(const tex_t *t) {', '// Packaged textures give up'))
         code=code.replace('/* DROP POOL */',part('void vk_tex_drop_pool(', '// CPU-written textures'))
-        self.run_c(code)
+        for keep in (0, 1):   # DM_VK_GPU_TEX_KEEP
+            with self.subTest(gpu_tex_keep=keep):
+                self.run_c('#define GPU_TEX_KEEP %d\n' % keep + code)
 
     def test_packaged_metadata_initialization_and_reinitialization(self):
         src=(W/'nxnative/dm/gfx/nvn/hle_nvn.c').read_text(encoding='utf-8')

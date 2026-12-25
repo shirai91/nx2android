@@ -1,0 +1,62 @@
+# Game profile of SWORD ART ONLINE: FATAL BULLET Complete Edition (Switch, base game v0 + update 1.2.0 = v131072).
+# Format: see dm/games/README.md
+# Bandai Namco / Dimps, Unreal Engine 4 (project VOS_Product, version 5 paks with Oodle blocks), SDK 5.3.0, NVN, CRIWARE audio and movies.
+# Started from the survey's provisional profile; brought up on Android (AYN Odin 2)
+
+# ---- Identity ----
+title_id	01005DF00DC26000
+program_id	01005DF00DC26000
+
+# ---- App ----
+name	SWORD ART ONLINE: FATAL BULLET Complete Edition
+ipa	SwordArtOnlineFatalBullet.ipa
+app_category	public.app-category.role-playing-games
+
+# ---- Versions ----
+build	v131072	1.2.0	main=029c2837b0eee8a9ea08373362b1b4dd	subsdk0=6dbbe68dde7a6f62d09368152b83586a	sdk=2871b9db62524ed042cb2018f618c715
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	VOS_Product/Content/Paks/VOS_Product-Switch.pak
+zip_store	.awb:.pak:.png:.usm:.metallib
+
+# ---- Input ----
+# a third-person shooter: D-pad, right stick (camera) and L3 / R3 on the virtual gamepad
+pad_layout	full
+
+# ---- Memory ----
+# Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+# Unreal gives each streamed texture a virtual pool of its own (0x20000 to 0x160000 bytes) that it maps in parts from different pages: aliased, the later parts were refused
+# and the title art, the logo and the button icons were black. Read through the page table instead (hle_nvn.c vpool_reserve)
+small_vpool_sparse	on
+
+# ---- Textures ----
+# Unreal writes its UI images from the CPU into its pools without an NVN flush (as OCTOPATH TRAVELER's and Trials of Mana's profiles)
+tex_flush_upload	on
+tex_dirty_upload	on
+
+# ---- Frame rate ----
+# The game limits itself to 30 fps (Unreal's t.MaxFPS 30) and asks for present interval 1, so the adaptive frame rate saw frames that fit 40 fps and went between 30 and 40;
+# the ceiling keeps it at 30. 60 is not offered: with t.MaxFPS 60 the open world (Remnant Wasteland, Odin 2) took 98-99% of the GPU at its top clock for 50-58 fps, against
+# 72-77% at 400-450 MHz for 30. porter's --fps60 lifts the ceiling, but the game's own limit stays at 30
+fps_ceiling	30
+
+# ---- Shader split ----
+# The paks' files are Oodle-compressed; the game's own Oodle decodes them on the Android device (porter/pipeline.py device_ue_legacy, hle_oodle.c ue_group_job)
+ue_legacy_decode	device
+# the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	SWORD ART ONLINE: FATAL BULLET Complete Edition shaders
+
+# ---- Android ----
+# Shaders read texture buffers with 1D integer fetches the answer table has no type for: translated as texture buffers (dm/android/tools/shader_vk.py)
+android_fetch1d	buffer

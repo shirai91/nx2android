@@ -5,6 +5,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef GPU_TEX_KEEP
+#define GPU_TEX_KEEP 0
+#endif
 #define VKLOG(...) ((void)0)
 #define VKRED_ONCE(...) ((void)0)
 typedef int pthread_mutex_t;
@@ -14,7 +17,7 @@ typedef int pthread_mutex_t;
 typedef struct { int depth,stencil,vk,compressed,dec; } vkfmt_t;
 typedef struct vkimg {
     uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash;
-    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,gpu_w;
+    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,gpu_w,keep_said; uint64_t newest,keep_seen;
     const void *pkg_span,*pkg_mem,*lin_mem;size_t pkg_len,lin_len;
     void *img,*mem,*sub,*full;
     struct vkimg *bc_draw; void *bc_tex; // No compressed-format stand-in in this family fixture.
@@ -52,6 +55,7 @@ static const char *g_pkg_part_env;
 static int last_since_set;
 static const char *fixture_getenv(const char *name) {
     if (!strcmp(name, "DM_VK_PKG_PART")) return g_pkg_part_env;
+    if (!strcmp(name, "DM_VK_GPU_TEX_KEEP")) return GPU_TEX_KEEP ? "1" : NULL;
     return getenv(name);
 }
 static void pkg_upload(vkimg_t *im,const tex_t *t,const vkfmt_t *f,int track_writes,const uint64_t *since) {
@@ -184,9 +188,20 @@ int main(void) {
     g_pkg_part_env="1";
     storage[0]=0x33;dirty_stamp++;assert(vk_tex_(&pkg)==part_im && last_since_set);
     part_im->gpu_w=1;storage[0]=0x44;dirty_stamp++;
-    assert(vk_tex_(&pkg)==part_im && !last_since_set);
+    assert(vk_tex_(&pkg)==part_im && last_since_set==GPU_TEX_KEEP);   // kept: no upload at all
     g_pkg_part_env=NULL;
     storage[0]=0x83;
+    // A texture the GPU wrote, marked CPU-written afterwards: uploaded from memory by default, kept with DM_VK_GPU_TEX_KEEP.
+    reset();tex_t cube=base_tex(NVN_FORMAT_RGBA16F,1),next=base_tex(NVN_FORMAT_RGBA16F,2);
+    vkimg_t *sky=vk_tex_(&cube);sky->gpu_w=1;sky->content=0x55;written=1;
+    assert(vk_tex_(&cube)==sky && sky->content==(GPU_TEX_KEEP?0x55:0x83));
+    if (GPU_TEX_KEEP) {
+        dirty_stamp++;assert(vk_tex_(&cube)==sky && sky->content==0x55);
+        // A newer texture over the same storage takes the CPU's bytes, and keeps what the GPU writes into it next.
+        written=3;assert(vk_tex_(&next)==sky && sky->content==0x83);
+        sky->gpu_w=1;sky->content=0x44;dirty_stamp++;
+        assert(vk_tex_(&next)==sky && vk_tex_(&cube)==sky && sky->content==0x44);
+    }
     // A real differing layout remains different even with equal formats.
     b=a;b.serial=2;b.has_layout=1;b.d.pkg_block_h=2;assert(!same(a,b));a.d.pkg_block_h=2;assert(same(a,b));
     a=base_tex(NVN_FORMAT_RGBA8,1);b=base_tex(NVN_FORMAT_RGBA8_SRGB,2);

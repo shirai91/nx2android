@@ -1,0 +1,5 @@
+# Engine frame limits kept in game memory that the host sets to the frame-rate target (nxnative/dm/host/hle_fpslock.c; the columns are described in dm/games/README.md).
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Update 1.2.0: Unreal's console variable t.MaxFPS (the game thread's frame limit). Registered at main+0x2f17aec (IConsoleManager slot 1, default 0); its TAutoConsoleVariable is main+0x7d9d168,
+# at +0x10 the pointer to its value, the game thread's copy then the render thread's
+029c2837b0eee8a9ea08373362b1b4dd	Unreal t.MaxFPS	0x7d9d178	0x0	FPS_F32	2	0

@@ -128,6 +128,25 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     }
     return c;
 }
+// MapPhysicalMemory's host side: the host pages of [lo, hi) (host-page-aligned addresses in the alias region) with no mapped 4 KB page in them are made writable, a run at a
+// time. A page already mapped keeps its protection: it is writable, or read-only because the dirty-page tracker (gfx/nvn/nvn_dirty.c) watches a texture in it. The SDK maps
+// whole 2 MB blocks, pages in use included, and making those writable too took the tracker's protection away while its state still said protected: the game's next write there
+// did not fault, and the texture kept its old picture (Sword Art Online: Fatal Bullet: a door drawn with the picture of what had been streamed into that memory before).
+// Newly mapped pages count as written, in case a pool over them was never finalized: their contents changed (zero, as Horizon gives) and the tracker's state must follow the
+// protection. Called before the bitmap is updated. mprotect's result
+static int alias_make_writable(uintptr_t lo, uintptr_t hi) {
+    uint64_t a0 = (uint64_t)(uintptr_t)g_alias, pg = (uint64_t)getpagesize();
+    int64_t none = alias_unmapped(lo - a0, hi - lo); if (!none) return 0;
+    int all = none == (int64_t)((hi - lo) >> 12);   // nothing mapped yet: one run, no walk
+    for (uint64_t p = lo; p < hi; ) {
+        uint64_t q = all ? hi : p; while (q < hi && alias_unmapped(q - a0, pg) == (int64_t)(pg >> 12)) q += pg;
+        if (q == p) { p += pg; continue; }
+        if (mprotect((void *)(uintptr_t)p, q - p, PROT_READ | PROT_WRITE)) return -1;
+        dm_guest_write_prepare((void *)(uintptr_t)p, q - p);
+        p = q;
+    }
+    return 0;
+}
 static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
 // Pages of the guest range that are not mapped (gfx_vk_core's pool copy-back skips them: a memory pool over guest pages can be finalized after the game gave part of its
 // pages back, and reading them would fault; outside the alias region the reservation is mapped as a whole)
@@ -293,7 +312,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         const int drop = MADV_FREE;
         const int keep_writable = 0;
 #endif
-        if (mhi > mlo) rc = num == 0x2C ? mprotect((void *)mlo, mhi - mlo, PROT_READ | PROT_WRITE)
+        if (mhi > mlo) rc = num == 0x2C ? alias_make_writable(mlo, mhi)
                                         : (madvise((void *)mlo, mhi - mlo, drop), keep_writable ? 0 : mprotect((void *)mlo, mhi - mlo, PROT_NONE));
         if (rc) { int err = errno; if (DM_GAME_MEM_MAP_LIMIT && num == 0x2C) pthread_mutex_unlock(&g_phys_mu);
             FILE *mf = fopen("/proc/self/maps", "r"); char ml[256]; int nm = 0;   // what the host's address space holds around the range (ENOMEM: a part of it is not mapped)

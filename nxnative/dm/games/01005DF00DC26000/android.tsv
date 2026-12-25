@@ -1,0 +1,17 @@
+# SWORD ART ONLINE: FATAL BULLET Complete Edition on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+status	experimental
+package	org.nx2a.saofatalbullet
+orientation	landscape
+readme_image	docs/images/sword-art-online-fatal-bullet.jpg
+readme_tag	v0.5.1
+vulkan_driver	turnip
+tested	v131072 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; MrPurple Turnip T30)
+# With Turnip a submission that signals a timeline semaphore blocked in vkQueueSubmit for 22 to 25 ms a frame; with the fence ring it takes 0.3 ms
+env	DM_VK_X_FENCES=1
+# The sky light's reflection cube is made by GPU copies in reused memory; uploaded again from the old bytes there, every wall and floor reflected saturated colours
+env	DM_VK_GPU_TEX_KEEP=1
+# New pipelines are built at once: built in the background, a draw is left out until its pipeline is ready (4,056 draws left out in the first 14 minutes of a clean start)
+env	DM_VK_ASYNC_PIPE=0
+# CRIWARE's movie player drops an output with the end-of-stream flag unread and waits until every packet it sent has come back as a picture (main+0x36ece68). With the
+# flag on the last picture a story film never ended (2,731 packets in, 2,730 pictures out) and the game stayed on a black screen; now the flag comes on an empty output after it
+env	DM_MOVIE_EOS_EMPTY=1

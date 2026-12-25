@@ -12,6 +12,7 @@
 #define LOG(...) ((void)0)
 #define RES_OK 0
 #define Result uint32_t
+static int dm_sdk_major(void) { return 0; }   // unknown: the newer SDKs' argument layout
 #include "swkbd_core.inc"
 static ANativeActivity *g_act;
 static ANativeWindow *g_win, *g_external_win;

@@ -891,7 +891,7 @@ class Port:
         """DRAGON QUEST XI S keeps its shaders inline in the cooked packages of four version 4 paks whose files are LZ5 2.0 blocks (13.8 GB, 24 GB decoded), and only the game's own
         LZ5_decompress_safe decodes them. Every LZ5 file goes to the device in grouped jobs (hle_oodle.c ue_group_job, "DMOG": one group per file, its blocks as records) of about UEL_JOB bytes;
         the host decodes each file and sends back only the ones that can hold a shader record (ue_has_shader). They land in <version dir>/ue_legacy/<pak path with / as __>.dec, which
-        shader_split.py ue_legacy_decoded reads; an LZ5 file not there holds no shader record"""
+        shader_split.py ue_legacy_decoded reads; an LZ5 file not there holds no shader record. The Oodle files of SWORD ART ONLINE: FATAL BULLET's version 5 paks go the same way"""
         import struct
         todo = [(v, rom, dst) for v, rom, dst in self.uel_roots() if not self.uel_stamp_ok(rom, dst)]
         if not todo: return
@@ -902,10 +902,11 @@ class Port:
             inline = uepak.inline_paks(str(rom))
             for pp in sorted(rom.rglob('*.pak')):
                 with open(pp, 'rb') as f: ver = uepak.pak_version(f)
-                if ver != 4 and str(pp) not in inline: continue
+                if ver not in uepak.LEGACY and str(pp) not in inline: continue
                 pk = uepak.Pak(str(pp), uepak.file_key(str(pp))); rel = pp.relative_to(rom).as_posix()   # file_key: encrypted files, open index (Security Breach)
-                # The files only the game decodes: LZ5 in DRAGON QUEST XI S's version 4 paks, Oodle in an inline version 11 pak (Five Nights at Freddy's: Security Breach, uepak
-                # _inline_candidate); for version 4 legacy_shader_entries is every file, for an inline version 11 pak the cooked packages and the global shader cache
+                # The files only the game decodes: LZ5 in DRAGON QUEST XI S's version 4 paks, Oodle in SWORD ART ONLINE: FATAL BULLET's version 5 paks and in an inline
+                # version 11 pak (Five Nights at Freddy's: Security Breach, uepak _inline_candidate). For versions 4 to 7 legacy_shader_entries is every file (a pak with
+                # none of them is skipped below), for an inline version 11 pak the cooked packages and the global shader cache
                 ents = {n: e for n, e in pk.legacy_shader_entries() if e['method'] and e['method'] not in uepak.ZLIB}
                 names = sorted(ents)
                 if not names: pk.f.close(); continue
