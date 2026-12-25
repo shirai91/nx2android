@@ -22,6 +22,7 @@ KEEP_ON_DEVICE = ('settings.txt',)          # the player's choices win over the 
 OWNED = ('mods', 'RomFS', 'aoc', 'sysdata', 'RomFSmods')            # folders the pack owns on the device: files there that the pack lacks are stale (an older version's) and removed
 ROMFS = 'RomFS'
 ROMFS_MODS = 'RomFSmods'
+ROMFS_LIST = 'romfs.lst'                     # the list of the RomFS (porter/romfs_list.py): the installer puts it on the device only with the RomFS on the SD card (--romfs-at sd)
 
 
 def link_or_copy(src, dst):

@@ -64,14 +64,15 @@ def device_romfs(env_text):   # the folder an earlier --romfs-at install wrote i
 CARD_ENV = ('DM_FS_RO_DIRFD=1', 'DM_FS_RO_DIRCOUNT_ONCE=1')   # turned on for a RomFS in the card folder (--romfs-at sd): there each path component is a FUSE lookup over exFAT (hle_fs.c)
 
 
-def env_with_romfs(pack_env, folder, card=False):
+def env_with_romfs(pack_env, folder, card=False, romfs_list=None):
     """The pack's env.txt with the installer's row last: the app applies the rows in order (front_android.c env_file), so it wins. card: folder is the card folder of
-    --romfs-at sd, so CARD_ENV's rows follow, each one only when the pack sets no value of its own (a profile's 0 stays 0)"""
+    --romfs-at sd, so CARD_ENV's rows follow, each one only when the pack sets no value of its own (a profile's 0 stays 0), and DM_ROMFS_LIST with romfs_list, the RomFS
+    list's path on the device (None: the pack has none)"""
     out = pack_env.rstrip('\n') + f'\n{ROMFS_MARK}: the game\'s RomFS is read from this folder (later installs keep it; --romfs-at app moves it into the files folder)\nDM_ROMFS={folder}\n'
     if card:
         keys = {ln.split('=', 1)[0].strip() for ln in pack_env.splitlines() if '=' in ln and not ln.lstrip().startswith('#')}
-        if add := [row for row in CARD_ENV if row.split('=', 1)[0] not in keys]:
-            out += '# porter install --romfs-at sd: file lookups on the SD card are slow, so the RomFS is opened by directory and counted once\n' + '\n'.join(add) + '\n'
+        if add := [row for row in CARD_ENV + ((f'DM_ROMFS_LIST={romfs_list}',) if romfs_list else ()) if row.split('=', 1)[0] not in keys]:
+            out += '# porter install --romfs-at sd: file lookups on the SD card are slow, so the RomFS is opened by directory and counted once, and its directories are read from a list\n' + '\n'.join(add) + '\n'
     return out
 
 
@@ -278,7 +279,8 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
         have = adb.remote_sizes(files)   # again: an install with --replace-signer uninstalls first, and Android deletes the files folder with the app
         if not target and seed_from_sibling(adb, man, files, have, data): have = adb.remote_sizes(files)   # another port of the game on the device gives its RomFS / DLC
         PROG.set(step='pushing the game data')
-        pushed = dict(skip=(datapack.MANIFEST,) + (('env.txt',) if target else ()), exclude=(datapack.ROMFS,) if target else ())
+        lst = f'{files}/{datapack.ROMFS_LIST}' if own and (data / datapack.ROMFS_LIST).is_file() else None   # the RomFS list: only with the RomFS in the card folder
+        pushed = dict(skip=(datapack.MANIFEST,) + (('env.txt',) if target else ()) + (() if lst else (datapack.ROMFS_LIST,)), exclude=(datapack.ROMFS,) if target else ())
         adb.push_tree(data, files, keep=datapack.KEEP_ON_DEVICE, **pushed,
                       verify=lambda rel: rel.split('/', 1)[0] not in ('RomFS', 'aoc'),   # the game's own files change only with their version
                       progress=lambda d, t, note: PROG.set(done=d, total=t, note=note), have=have)
@@ -293,12 +295,13 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
             if bad := romfs_mismatch(target, rom, now, changed=romfs_changed(adb, data, target, rom, now) or []): raise BuildError(f'after the push, {bad}')
         if target:   # the pack's env.txt with the installer's row
             with tempfile.TemporaryDirectory(prefix='nx2a_env_') as t:
-                env = Path(t) / 'env.txt'; env.write_text(env_with_romfs((data / 'env.txt').read_text(encoding='utf-8'), target, card=bool(own)), encoding='utf-8', newline='\n')
+                env = Path(t) / 'env.txt'; env.write_text(env_with_romfs((data / 'env.txt').read_text(encoding='utf-8'), target, card=bool(own), romfs_list=lst), encoding='utf-8', newline='\n')
                 adb.push_file(env, f'{files}/env.txt')
         elif was and romfs_at == APP:
             if sd_dir: PROG.set(step='removing the RomFS from the SD card'); adb.shell(f'rm -rf {shlex.quote(was)}', timeout=1200); say(f'the app reads its RomFS from its files folder again; {was} (the earlier --romfs-at sd copy) is removed')
             else: say(f'the app reads its RomFS from its files folder again; {was} is left as it is')
         stale = [rel for rel in have if rel.split('/', 1)[0] in datapack.OWNED and not (target and rel.startswith(datapack.ROMFS + '/')) and not (data / rel).is_file()]   # the push only adds the pack's own files, which are never stale
+        if not lst and datapack.ROMFS_LIST in have: stale.append(datapack.ROMFS_LIST)   # an earlier install's, with the RomFS on the card
         if stale:   # an older version's files, which the game would still find
             PROG.set(step=f'removing {len(stale):,} stale files')
             for i in range(0, len(stale), 64): adb.shell(f'cd {shlex.quote(files)} && rm -f ' + ' '.join(shlex.quote(r) for r in stale[i:i + 64]))
