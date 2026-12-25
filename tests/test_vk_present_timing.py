@@ -173,7 +173,7 @@ static run_t run(uint64_t r, uint64_t per, int pull, int n, int jit, int slips_a
         if (jit) { seed = seed * 6364136223846793005ull + 1442695040888963407ull; call += (seed >> 33) % (2 * MS); }
         if (skip) { skip = 0; continue; }   // present_window left this frame out
         if (slips_at && k == slips_at) slips++;
-        int rs; uint64_t t = pace_cadence(&c, call, per, r, 0, GPU, slips, pull, &rs);
+        int rs; uint64_t t = pace_cadence(&c, call, per, r, 0, GPU, slips, pull, 0, &rs);
         if (c.drop) { c.drop = 0; skip = 1; }
         if (k > 200) o.resyncs += rs;
         if (prev && t < prev + r) o.shared++;
@@ -222,12 +222,25 @@ int main(void) {
     pace_cad d = {0}; uint64_t prev_ideal = 0; int rs;
     for (int k = 0; k < (int)at + 1; k++) {   // replay to just after the step, then report a slip
         uint64_t call = 1000 * MS + (uint64_t)k * p60 + 2 * MS + (k == 100 ? 12 * MS : 0);
-        pace_cadence(&d, call, p60, r120, 0, GPU, 0, 1, &rs);
+        pace_cadence(&d, call, p60, r120, 0, GPU, 0, 1, 0, &rs);
     }
     assert(d.pulls == c.pulls && d.pulls >= 1 && d.hold == 60);
     prev_ideal = d.ideal;
-    pace_cadence(&d, 1000 * MS + (uint64_t)(at + 1) * p60 + 2 * MS, p60, r120, 0, GPU, 1, 1, &rs);
+    pace_cadence(&d, 1000 * MS + (uint64_t)(at + 1) * p60 + 2 * MS, p60, r120, 0, GPU, 1, 1, 0, &rs);
     assert(!rs && d.hold == 120 && d.ideal == prev_ideal + p60 + r120 && d.last_step == 0);
+    // a backlog: 30 fps on 60 Hz, three images (a frame gets one when the frame two before it is shown), 23 ms of GPU, a load leaves 5 vsyncs too much. Seen without
+    // the wait it stays; with it the queue empties, with no resync and no two frames on one vsync
+    for (int see = 0; see < 2; see++) {
+        pace_cad q = {0}; uint64_t shown[2] = {0, 0}, was = 0, wait = 0, resyncs = 0;
+        for (int k = 0; k < 600; k++) {
+            uint64_t call = 1000 * MS + (uint64_t)k * p30, at = call > was ? call : was; if (shown[k & 1] > at) at = shown[k & 1];
+            if (k == 100) q.ideal += 5 * r60;
+            uint64_t prev = q.target, t = pace_cadence(&q, at, p30, r60, 0, 25 * MS, 0, 1, see ? at - call : 0, &rs);
+            if (k > 100) { resyncs += (uint64_t)rs; assert(t >= prev + r60); }
+            shown[k & 1] = t; was = at; wait = at - call;
+        }
+        assert(!resyncs); if (see) assert(wait < r60); else assert(wait >= r60 * 2);
+    }
     printf("ok\n");
     return 0;
 }
