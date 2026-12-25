@@ -7,5 +7,9 @@ package	org.nx2a.runefactory5
 orientation	landscape
 # Unity blits CPU-filled R16 heightmap sources (257x257) into the terrain heightmap target; without a first-use upload they stay zero and the ground goes flat/invisible
 env	DM_NVN_CPU_TEX2D_FIRST_USE=1
+# The AYN Odin 3's 60 Hz panel runs at 59.67 Hz: paced at 33.333 ms finished frames piled up before the display (102 ms from the game to the screen, 66 ms paced at the panel's own rate).
+# The uneven camera turns were the game's fixed steps: patches.py
+# --fps60 is the FPS60 table of patches.py, not a cap here: the game sets 30 fps and 2 vsyncs a frame itself. AYN Odin 3, a turn of 45 s and a run through the town of 62 s: every frame on its vsync with 1 fixed step, GPU 5 to 11 ms.
+env	DM_VK_PACE_MEASURE=1
 readme_image	docs/images/rune-factory-5.jpg
 readme_tag	v0.5.0
