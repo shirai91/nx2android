@@ -8,6 +8,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
     static class BindlessToArray
     {
         private const int NvnTextureBufferIndex = 2;
+        private const int NvnSeparateTextureTableEnd = 0x568;
         private const int HardcodedArrayLengthOgl = 4;
 
         // 1 and 0 elements are not considered arrays anymore.
@@ -205,6 +206,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 }
 
                 int length = Math.Max(MinimumArrayLength, gpuAccessor.QueryTextureArrayLengthFromBuffer(src0CbufSlot));
+
+                // nxnative: the index is the handle word's byte offset in c[2] / 8, and with a separate sampler that word is in the separate texture table (0x168 to 0x568), past 32 elements:
+                // EA SPORTS FC 27's lights read separate texture i as element 45 + i, and every one was clamped to element 31. Combined handles (0x20 to 0x120) keep the short array
+                if (hasSecondaryHandle && src0CbufSlot == NvnTextureBufferIndex)
+                {
+                    length = Math.Max(length, NvnSeparateTextureTableEnd / 8);
+                }
 
                 // nxnative: images and buffer textures keep 32 elements at most (the host binds those slots one by one); c[2]'s texture table keeps the length the query answers (32 in dmsh_xlate)
                 if (src0CbufSlot != NvnTextureBufferIndex && (texOp.Inst.IsImage() || (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer))
