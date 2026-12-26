@@ -25,6 +25,9 @@ class AdaptiveFrameRate(unittest.TestCase):
         weak = '__attribute__((weak)) uint64_t dm_nvn_interval_changes(void) { return 0; }'
         self.assertIn(weak, controller)
         controller = controller.replace(weak, 'static uint64_t g_test_itv; uint64_t dm_nvn_interval_changes(void) { return g_test_itv; }')   # the game's interval changes, set by the test
+        ceiling = '__attribute__((weak)) int dm_fps_ceiling(void) { return 0; }'
+        self.assertIn(ceiling, controller)
+        controller = controller.replace(ceiling, 'static int g_test_ceiling; int dm_fps_ceiling(void) { return g_test_ceiling; }')   # the pause menu's Frame rate row, set by the test
         harness = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -116,6 +119,13 @@ int main(int argc, char **argv) {
     adapt_frame(30000000, 40000000000ll);
     assert(g_step == 0);   // no more steps
     assert(dm_present_period_adapt(16666667) == 16666667);
+    // the pause menu's Frame rate row: 30 and back to 60 both hold at the next present, also with g_game_paces set, and the settle starts again
+    g_test_ceiling = 30; assert(dm_present_period_adapt(16666667) == 33333333 && g_step == 2);
+    adapt_frame(5000000, 41000000000ll); assert(g_last_change == 41000000000ll);
+    g_test_ceiling = 0; assert(dm_present_period_adapt(16666667) == 16666667 && g_step == 0 && !g_last_change && !g_nwork && !g_nshown);
+    atomic_store(&g_game_paces, 0);
+    g_test_ceiling = 30; dm_present_period_adapt(16666667); g_test_ceiling = 0; assert(dm_present_period_adapt(16666667) == 16666667);
+    adapt_frame(5000000, 42000000000ll); assert(g_step == 0 && g_last_change == 42000000000ll);
     return 0;
 }
 '''
