@@ -27,7 +27,12 @@ int main(void) {
     setenv("DM_FPS_TARGET", "60", 1); assert(dm_pacing_target(&src) == 60 && !strcmp(src, "DM_FPS_TARGET"));
     setenv("DM_FPS_TARGET", "45", 1); assert(dm_pacing_target(NULL) == 0);   /* only 0, 30 or 60 */
     unsetenv("DM_FPS_TARGET");
-    assert(dm_pacing_ceiling() == 0); setenv("DM_FPS_CEILING", "30", 1); assert(dm_pacing_ceiling() == 30); unsetenv("DM_FPS_CEILING");
+    assert(dm_pacing_ceiling() == 0); setenv("DM_FPS_CEILING", "30", 1); assert(dm_pacing_ceiling() == 30);
+    // the pause menu's Frame rate row (DM_FPS_CHOICE): 60 lifts the ceiling, 30 puts it back; without the row DM_FPS_TARGET leaves it alone
+    setenv("DM_FPS_TARGET", "60", 1); assert(dm_pacing_ceiling() == 30);
+    setenv("DM_FPS_CHOICE", "1", 1); assert(dm_pacing_ceiling() == 0);
+    setenv("DM_FPS_TARGET", "30", 1); assert(dm_pacing_ceiling() == 30);
+    unsetenv("DM_FPS_TARGET"); assert(dm_pacing_ceiling() == 30); unsetenv("DM_FPS_CHOICE"); unsetenv("DM_FPS_CEILING");
     assert(dm_pacing_hold(&src) == 1); setenv("DM_FPS_HOLD", "off", 1); assert(dm_pacing_hold(&src) == 0 && !strcmp(src, "DM_FPS_HOLD"));
     setenv("DM_FPS_HOLD", "on", 1); assert(dm_pacing_hold(NULL) == 1); unsetenv("DM_FPS_HOLD");
     assert(dm_pacing_display(NULL) == 0); setenv("DM_PRESENT_INTERVAL", "display", 1); assert(dm_pacing_display(NULL) == 1);

@@ -696,7 +696,10 @@ static int cpu_storage_gpu_written(const tex_t *t) {
 static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_STORAGE_FIRST_USE"); on = !e || atoi(e) != 0; }
     if (!on || !t->pool || t->has_layout || t->d.samples > 1) return 0;
-    if (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) return 0;
+    // A sparse virtual pool is read through its page table (packaged_tex). One mapped whole onto a physical pool is that pool's memory (nvnMemoryPoolMapVirtual's alias), so its textures
+    // count like any other's: EA SPORTS FC 27 (Frostbite) streams every material texture into one 512 MB virtual pool (BC1 to BC7, flags 0, no packaged layout), and with virtual
+    // pools left out all of them were images of zeros: pitch, stands, players and kits black under correct light
+    if (sparse_tex(t)) return 0;
     // A BC format decoded on the CPU (f->dec != 0, f->compressed == 0) is still block-compressed in guest memory.
     int guest_comp = f->compressed || f->dec;
     // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
@@ -714,7 +717,9 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     // row: Rune Factory 5 and both NieR:Automata profiles set the 2D switch and leave this row off, so their textures do not change
     if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
                       (t->d.target == NVN_TEXTURE_TARGET_2D && tex2d && DM_GAME_TEX_SPARSE_UPLOAD ? 0 : NVN_TEXTURE_FLAGS_SPARSE))) return 0;
-    int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0;
+    // A virtual pool's own flags say CPU_NO_ACCESS whoever fills the physical pool behind it (FC 27's players' skin colours, RGBA8 sRGB 512x512 with 10 levels, are streamed in like the BC
+    // textures beside them; the kit compositor read zeros and wrote black arms and legs)
+    int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0 && !(t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL);
     int initial_only = 0;
     // IMAGE (a render target or storage image) does not exclude a compressed texture: BC and ASTC are neither, so its bytes at first use are the CPU's.
     if (!guest_comp && (t->d.flags & NVN_TEXTURE_FLAGS_IMAGE)) {

@@ -42,6 +42,7 @@ DM_FONT_DIR	str		debug	?	hle_sdk16.c
 DM_FORCE_STRICT	str		debug	?	loader.c	
 DM_FPS	int		debug,ios	?	nvn_mtl.m	
 DM_FPS_CEILING	int		porter	?	gfx_vk_present.c	the 30 fps ceiling of the profile (fps_ceiling) when 30; 0 lifts it. Default: the profile
+DM_FPS_CHOICE	bool	0	profile	start	front_android.c	1 = the pause menu's Game tab has a Frame rate row, 30 or 60 fps, which sets DM_FPS_TARGET while the game runs (settings.txt fps_target=). For a game with fps_locks.tsv rows that steps by the time that really passed
 DM_FPS_HOLD	str		profile	?	hle_nvn.c	"off" = no frame hold; any other value holds. Default: the profile (fps_hold)
 DM_FPS_LOCKS	str		porter	?	hle_fpslock.c	a fpslock.tsv the porter wrote (FPSLocker rows for this build) when the host has none
 DM_FPS_PIN	int	0	profile	live	perf_android.c	pin the governor at 60, 40 or 30 fps; 0 = no pin

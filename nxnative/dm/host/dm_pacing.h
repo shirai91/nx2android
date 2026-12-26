@@ -7,7 +7,8 @@
 // The frame-rate target: 0 (the game's own limit), 30 or 60. The profile's fps_target, DM_FPS_TARGET over it; another value is logged and gives 0.
 // *src (when not NULL) names where it came from, for logs.
 int dm_pacing_target(const char **src);
-// The 30 fps ceiling the profile keeps (fps_ceiling), DM_FPS_CEILING over it (porter --fps60 writes 0). 30 or 0
+// The 30 fps ceiling the profile keeps (fps_ceiling), DM_FPS_CEILING over it (porter --fps60 writes 0). 30 or 0. With DM_FPS_CHOICE=1 the pause menu's
+// Frame rate row lifts it at 60 (DM_FPS_TARGET) and puts it back at 30 while the game runs, so callers ask each time
 int dm_pacing_ceiling(void);
 // Whether late frames may raise the frame step's hold above the cap's vsyncs (fps_hold; DM_FPS_HOLD=off turns it off)
 int dm_pacing_hold(const char **src);
