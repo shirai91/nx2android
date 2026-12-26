@@ -130,7 +130,7 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int nearest
 // texture views by ID within a submission: a draw's texture arrays (32 slots) looked every slot up again, each through the registry's and the view table's
 // locks (NEO: about 2 ms a frame). An entry holds while no texture ID is registered again and no view is dropped (g_tex_gen)
 enum { TVC = 4096 };
-static struct { uint64_t epoch, gen; int tid, dim, arr, num, sc; VkImageView v; vkimg_t *im; uint32_t lv0, nlv, ly0, nly; } g_tvc[TVC];
+static struct { uint64_t epoch, gen; int tid, dim, arr, num, sc, full, lin; VkImageView v; vkimg_t *im; uint32_t lv0, nlv, ly0, nly; } g_tvc[TVC];
 static void fb_note(vkimg_t *im, uint32_t lv0, uint32_t nlv, uint32_t ly0, uint32_t nly, int storage) {   // (g_fbimg) while a stage's set is collected
     if (g_coll_st < 0 || !im || !fb_copy_on()) return;
     int *n = &g_fbn[g_coll_st]; if (*n < FB_MAX) g_fbimg[g_coll_st][(*n)++] = (fbimg_t){im, lv0, nlv, ly0, nly, storage}; else *n = FB_MAX + 1;
@@ -158,15 +158,16 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
     ii->imageLayout = VK_IMAGE_LAYOUT_GENERAL; ii->sampler = storage ? VK_NULL_HANDLE : samp_for(st, b, h, 0); ii->imageView = VK_NULL_HANDLE;
     int sc = storage ? img_fmt_cls(b->fmt) : 0;   // FINAL FANTASY TACTICS' UI composite declares its window image r32ui over an RGBA8 texture: the view is in the shader's class
     unsigned ck = ((unsigned)tid * 2654435761u ^ (unsigned)b->dim * 97u ^ (unsigned)(b->flags & 1) ^ (unsigned)sc * 0x9E37u) % TVC;
+    int full = g_rs_live && (storage || g_rs_need); if (full) ck = (ck ^ 0x5bdu) % TVC;   // the 3D resolution: this binding needs the full image (gfx_vk_exec_res_scale.inc)
     int logfs = g_x_logfs && S.sh[1] && S.sh[1]->key == g_x_logfs && st == 1; static int nlogfs; if (logfs && nlogfs >= 60) logfs = 0;
-    if (tid && g_var_now != 3 && !g_tracing && !logfs && !g_fb_redirect && g_tvc[ck].epoch == g_set_epoch && g_tvc[ck].gen == g_tex_gen && g_tvc[ck].tid == tid && g_tvc[ck].dim == b->dim && g_tvc[ck].arr == (b->flags & 1) && g_tvc[ck].sc == sc) {
+    if (tid && g_var_now != 3 && !g_tracing && !logfs && !g_fb_redirect && g_tvc[ck].epoch == g_set_epoch && g_tvc[ck].gen == g_tex_gen && g_tvc[ck].tid == tid && g_tvc[ck].dim == b->dim && g_tvc[ck].arr == (b->flags & 1) && g_tvc[ck].sc == sc && g_tvc[ck].full == full) {
         // (no last_use here: the entry was made in this submission, whose fence the miss below already gave the image; the fence changes only at the commit.
         // Writing it again touched a scattered image record per binding, ~77,000 a frame in Sifu)
         ii->imageView = g_tvc[ck].v; vk_texdump_note(g_tvc[ck].im); g_tvc_hit++; fb_note(g_tvc[ck].im, g_tvc[ck].lv0, g_tvc[ck].nlv, g_tvc[ck].ly0, g_tvc[ck].nly, storage);
-        if (g_tvc[ck].num && !storage) ii->sampler = samp_for(st, b, h, 1);
+        if ((g_tvc[ck].num || g_tvc[ck].lin) && !storage) ii->sampler = samp_for(st, b, h, g_tvc[ck].num ? 1 : 2);
         return g_tvc[ck].num;
     }
-    int num = 0; g_tvc_miss++;
+    int num = 0, lin = 0; g_tvc_miss++;
     if (tid && g_tvc[ck].epoch != g_set_epoch && g_tvc[ck].gen == g_tex_gen && g_tvc[ck].tid == tid && g_tvc[ck].dim == b->dim && g_tvc[ck].arr == (b->flags & 1) && g_tvc[ck].sc == sc) g_tvc_cold++;
     if (tid && g_var_now != 3 && vk_tex_by_id(tid, &v, &t) && t) {
         // a storage image the shader declares as integers over a float or unorm texture of the same texel size: a view of the same image in that class, so the shader
@@ -175,6 +176,7 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
         extern __thread VkFormat vk_view_fmt;
         VkFormat vf = 0; const vkfmt_t *tf = sc && !view_num(t, v) ? vk_fmt(v && v->set_format ? v->format : t->d.format) : NULL;
         if (tf && !tf->compressed && !tf->dec && !tf->depth && !tf->stencil) vf = vk_int_fmt(tf->bpb, sc == 2);
+        if (full) vk_rs_use(vk_tex(t), storage);
         vkimg_t *im = NULL; ii->imageView = vf ? vk_tex_view_as(t, v, b->dim, b->flags & 1, 0, &im, vf) : vk_tex_view(t, v, b->dim, b->flags & 1, 0, &im); if (storage && im) im->gpu_w = 1;
         if (vf && ii->imageView && vk_view_fmt == vf) { static int once; if (!once++) VKLOG("storage image: nvn format %#x viewed as vk %d for a %s image binding", t->d.format, vf, sc == 1 ? "uint" : "int"); }
         // DM_VK_BIND_DUMP=<pixel shader key hex>:<binding>: write the storage of the texture that binding really resolved to (slots alone are polluted by stale
@@ -201,11 +203,12 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
                              (unsigned long long)t->serial, (const void *)t->pool, (unsigned long long)t->off, (unsigned long long)t->L.size, (const void *)t->mem, (unsigned)t->d.flags, t->pool ? (unsigned)t->pool->flags : 0u, (int)t->has_layout, (void *)im, im ? im->w : 0, im ? im->h : 0, im ? im->fmt : 0, im ? im->layers : 0, im ? im->levels : 0, im ? (int)im->gpu_w : -1, (void *)ii->imageView);
         if (im) im->last_use = mtl_last_fence() + 1;
         if (ii->imageView) num = view_num(t, v);
+        lin = ii->imageView && im && im->rs_of && !num && rs_blits(im) == 2;   // a small image is filtered where the game samples its own size unfiltered (at the same size a filtered read hits one texel)
         if (ii->imageView) fb_note(im, vk_view_lv0, vk_view_nlv, vk_view_ly0, vk_view_layers, storage);
-        if (ii->imageView && !g_fb_redirect) { g_tvc[ck].epoch = g_set_epoch; g_tvc[ck].gen = g_tex_gen; g_tvc[ck].tid = tid; g_tvc[ck].dim = b->dim; g_tvc[ck].arr = b->flags & 1; g_tvc[ck].v = ii->imageView; g_tvc[ck].im = im; g_tvc[ck].num = num; g_tvc[ck].sc = sc;
+        if (ii->imageView && !g_fb_redirect) { g_tvc[ck].epoch = g_set_epoch; g_tvc[ck].gen = g_tex_gen; g_tvc[ck].tid = tid; g_tvc[ck].dim = b->dim; g_tvc[ck].arr = b->flags & 1; g_tvc[ck].v = ii->imageView; g_tvc[ck].im = im; g_tvc[ck].num = num; g_tvc[ck].sc = sc; g_tvc[ck].full = full; g_tvc[ck].lin = lin;
             g_tvc[ck].lv0 = vk_view_lv0; g_tvc[ck].nlv = vk_view_nlv; g_tvc[ck].ly0 = vk_view_ly0; g_tvc[ck].nly = vk_view_layers; }
     }
-    if (num && !storage) ii->sampler = samp_for(st, b, h, 1);
+    if ((num || lin) && !storage) ii->sampler = samp_for(st, b, h, num ? 1 : 2);
     if (!ii->imageView) {
         if (g_tracing) VKLOG("  texture binding %d handle %#llx id %d: no texture (%s) → a dummy view", b->binding, (unsigned long long)h, tid, !tid ? "ID 0" : g_var_now == 3 ? "variant 3" : !t ? "the ID is not registered" : "no view");
         // A texture buffer in a slot the translator read as 2D rows of 16384 texels (a 1D integer fetch with no type answer, Program.cs RecordTexelFetch1D; flag 8,
@@ -545,7 +548,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
     if (DM_GAME_TEX_DYN_SLOTS) for (int j = 0; j < s->nbind; j++)
         if (s->b[j].kind == RK_TEXD || s->b[j].kind == RK_SAMPD) dynslots = 1;
     for (int i = 0; i < s->nbind && nw < 96; i++) {
-        const dmsv_bind *b = &s->b[i];
+        const dmsv_bind *b = &s->b[i]; g_rs_need = g_rs_live && rs_texel(s, i);
         VkWriteDescriptorSet *wr = &w[nw]; memset(wr, 0, sizeof *wr);
         wr->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; wr->dstSet = set; wr->dstBinding = b->binding; wr->descriptorCount = 1;
         VkBuffer buf; VkDeviceSize off, len;
@@ -696,6 +699,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
         }
         nw++;
     }
+    g_rs_need = 0;
     for (int j = 0; j < nd; j++) dofs[j] = dp[j].o;
     if (g_tracing) for (int j = 0; j < nd; j++) VKLOG("  stage %d binding %u: dynamic offset %u", st, dp[j].b, dp[j].o);
     if (g_tracing) for (uint32_t i = 0; i < nw; i++) {   // the refused draw (bisection): every descriptor it is given

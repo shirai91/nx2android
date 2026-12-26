@@ -28,6 +28,8 @@ int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_mode_available(void) { return mode_available; }
 int dm_menu_rate_available(void) { return rate_available; }
+static int res_available;
+int dm_menu_res_available(void) { return res_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
@@ -117,6 +119,10 @@ int main(void) {
     rate_available = 1;
     assert(ov_menu_item(1, 9) == OVM_RATE && ov_menu_body_count(1) == 8);
     rate_available = 0;
+    // a game that draws through NVN: the 3D resolution below
+    res_available = 1;
+    assert(ov_menu_item(1, 10) == OVM_RES && ov_menu_body_count(1) == 8);
+    res_available = 0;
     audio_available = 0;
     assert(ov_menu_item(0, 9) == -1);
     audio_available = 1;
