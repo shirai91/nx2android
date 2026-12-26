@@ -3,7 +3,7 @@
 # the rewrite for DM_TARGET=android, the Vulkan shader bundle, the host built with the player's NDK, the APK, the data pack and the install.
 # Work files go where upstream's NSP script puts them, <game folder>/<title ID>_build/ (extract/, aoc/, shader/, logs/ are shared with an iOS build of the same folder),
 # with the Android ones in its android/ folder.
-import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, traceback
+import ast, hashlib, importlib.util, json, os, re, shlex, shutil, struct, sys, time, traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,6 +73,7 @@ class Options:
     pipelines: Path = None             # a starter list of pipelines (devtools/pipeline_seed.py: other devices' vk_pipelines.bin merged), packed as vk_pipelines.seed.bin
     firmware: Path = None              # the player's system content files (.nca), for the profile's sysdata titles (extract_sysdata; DM_SYSDATA, dm/host/hle_fs.c)
     mt_replay: bool = False            # multithread replay: DM_VK_MT_REPLAY=1 in env.txt (dm/android/gfx_vk_dq.c), after the profile's env rows
+    prepare_shaders: bool = False      # DM_VK_PROGRAM_PREP=1 in env.txt and vk_programs.bin in the data pack (programs_file), as a profile's env row asks for it
     touch: bool = False                # a game played by touch: the on-screen gamepad starts hidden (TOUCH_SETTINGS), so it takes none of the game's touches
     no_menu_button: bool = False       # no on-screen menu button: DM_MENU_BUTTON=0 in env.txt (dm/android/front_android.c g_menu_btn); Back opens the menu (issue #397)
     native_keyboard: bool = False      # optional Unicode Android IME (requires SDK/JDK)
@@ -1370,15 +1371,33 @@ class Port:
             nf, npk, raw, out = romfs_pack.pack_tree(romfs, self.aw / 'romfs_zstd' / self.pkg_ver, self.o.jobs, progress=lambda d, t: PROG.set(step='compressing the RomFS', done=d, total=t, unit='B'))
             say(f'RomFS compressed: {npk:,} of {nf:,} files packed, {raw / 2**30:.1f} GB → {out / 2**30:.1f} GB on the device')
             romfs, zenv = self.aw / 'romfs_zstd' / self.pkg_ver, ['DM_ROMFS_ZSTD=1']
+        programs = self.programs_file(); penv = ['DM_VK_PROGRAM_PREP=1'] if programs and 'DM_VK_PROGRAM_PREP=1' not in self.ap.env else []
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=romfs, shaders=self.dmsv,
                              aoc=self.aoc, sysdata=self.sysdata, romfs_mods=getattr(self, 'mod_romfs', []), language=self.lang, languages=self.languages, package=self.package,
-                             env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else [])
+                             env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else []) + penv
                              + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else []) + ([f'DM_PRESENT_ASPECT={self.o.aspect}'] if self.o.aspect else [])
                              + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings=TOUCH_SETTINGS if self.o.touch else None,
-                             files={**self.fps_files, **font_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
+                             files={**self.fps_files, **font_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {}), **programs}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
         PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')
+
+    def programs_file(self):   # --prepare-shaders, or env DM_VK_PROGRAM_PREP=1 in android.tsv: the game's vertex / fragment pairs, which the host compiles before play (gfx_vk_exec_pipelines.inc PROGRAMS_MAGIC)
+        if not (self.o.prepare_shaders or 'DM_VK_PROGRAM_PREP=1' in self.ap.env): return {}
+        if getattr(self, 'gl', False) or getattr(self, 'vk_guest', False): say('shaders before play: not for this game, it does not render with NVN'); return {}
+        # Only pairs the game's own files make. A vertex shader that is a program of its own (shader_split.py SINGLE_STAGE, separable_pairs) stands in the table with a few stand-ins, and its
+        # real partners are known at the draw: of the 314 pairs Trails in the Sky 1st Chapter drew with, none was in its table, and preparing the table's 1,271 changed nothing
+        single = ast.literal_eval(re.search(r'^SINGLE_STAGE = (\(.*?\))', (DM / 'gfx/tools/shader_split.py').read_text(encoding='utf-8'), re.M)[1]); source = {}
+        for ln in self.g.table('shader_map.tsv').read_text(encoding='utf-8', errors='replace').splitlines():
+            c = ln.split('\t')
+            if len(c) > 4 and c[2] == 'vertex': source.setdefault(c[3], c[4])
+        alone = {k for k, s in source.items() if any(t in s for t in single) and '#var' not in s and '#UE3@' not in s}   # as separable_pairs chooses them
+        rows = [ln.split('\t')[:2] for ln in self.g.table('shader_pairs.tsv').read_text(encoding='utf-8').splitlines() if ln and not ln.startswith('#')]
+        pairs = sorted({(int(v, 16), int(p, 16)) for v, p in rows if v not in alone})
+        if not pairs: say('shaders before play: not for this game, it pairs its shaders only when it draws'); return {}
+        say(f'shaders before play: {len(pairs):,} pairs' + (', more than the pipeline cache holds: the first start prepares a part of them' if len(pairs) > 7000 else ''))
+        out = self.aw / 'vk_programs.bin'; out.write_bytes(struct.pack('<4sI', b'PRG1', len(pairs)) + b''.join(struct.pack('<QQ', *p) for p in pairs))
+        return {'vk_programs.bin': out}
 
     def button_font(self):
         """The stand-in for the system's Nintendo extension shared font: the controller-button icons in game text (U+E0E0 = A; Super Mario Bros. Wonder's menus showed '?' without it), which

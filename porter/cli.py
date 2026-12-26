@@ -46,6 +46,10 @@ def _parser():
     po.add_argument('--mt-replay', action='store_true',
                     help='multithread replay: the game\'s Vulkan commands are recorded on a thread of their own (DM_VK_MT_REPLAY=1 in env.txt), for a game whose replay '
                          'thread holds its frame rate back; it needs a port again (or env.txt edited) to turn off')
+    po.add_argument('--prepare-shaders', action='store_true',
+                    help='the first start with a Vulkan driver compiles the game\'s shaders for it before play, with the progress on the screen (DM_VK_PROGRAM_PREP=1 in env.txt): '
+                         'fewer stutters at places seen for the first time, for a longer first start, storage and memory; of a game with very many shaders only a part. Only for a game whose files '
+                         'pair the shaders (about 90 of the 228 profiles with a list): the port says so when it does nothing')
     po.add_argument('--vulkan-driver', default=None, metavar='FILE',
                     help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno) to pack in the APK and use instead of the device\'s own driver '
                          '(DM_VK_DRIVER in env.txt); the app falls back to the device\'s driver when the library does not load. A library not named lib*.so '

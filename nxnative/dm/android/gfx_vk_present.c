@@ -401,7 +401,21 @@ static void ov_menu_icon(const ov_canvas *cv, const ov_ctl *c, const float b[4])
 }
 // the text entry (front_android.c front_text_input), in the pause menu's panel: the game's title for it, the field with the text and a caret, the keyboard
 // (overlay_layout.h ov_kb_*: the same rectangles the touches are tested against) with the highlighted key, and the controller's keys
+__attribute__((weak)) int dm_prep_shown(void) { return -1; }   // front_android.c: the shader preparation's progress in permille, -1 no panel
+static int ov_prep_panel(const ov_canvas *cv) {   // the shaders are being prepared (DM_VK_PROGRAM_PREP): in the text entry's place, as the game is held
+    int pm = dm_prep_shown(); if (pm < 0) return 0;
+    float W = (float)cv->w, H = (float)cv->h, bx = W * 0.1f, bw = W * 0.8f, by = H * 0.46f, bh = H * 0.06f; char pct[16]; snprintf(pct, sizeof pct, "%d %%", pm / 10);
+    static const uint8_t bg[4] = {14, 14, 20, 236}, track[4] = {255, 255, 255, 40}, dim[4] = {200, 200, 210, 255};
+    const char *row[4] = {TR("Preparing shaders", "正在准备着色器"), pct, TR("Once per driver, for smoother play.", "每个驱动只需一次，游戏更流畅。"), TR("Tap or press Start to play now.", "点按或按 Start 立即开始。")};
+    float at[4] = {0.22f, 0.36f, 0.66f, 0.78f};
+    cv_rrect(cv, 0, 0, W, H, H * 0.03f, bg);
+    int s = (int)fmaxf(1, roundf(H * 0.05f / PF_CAP)); while (s > 1 && fmaxf(cv_text_w(row[2], s), cv_text_w(row[3], s)) > W * 0.9f) s--;
+    for (int i = 0; i < 4; i++) cv_text(cv, (W - cv_text_w(row[i], s)) / 2, H * at[i], row[i], s, i < 2 ? C_WHITE : dim);
+    cv_rrect(cv, bx, by, bx + bw, by + bh, bh / 2, track); if (pm >= 20) cv_rrect(cv, bx, by, bx + bw * (float)pm / 1000, by + bh, bh / 2, C_ACCENT);
+    return 1;
+}
 static void ov_text_panel(const ov_canvas *cv) {
+    if (ov_prep_panel(cv)) return;
     char title[128], text[256]; int sel, shift; if (!dm_text_entry(title, sizeof title, text, sizeof text, &sel, &shift)) return;
     float W = (float)cv->w, H = (float)cv->h, p[4] = {0, 0, W, H}, pad = W * 0.03f;
     static const uint8_t bg[4] = {14, 14, 20, 236}, field[4] = {255, 255, 255, 30}, key[4] = {255, 255, 255, 26}, dim[4] = {200, 200, 210, 255};

@@ -60,6 +60,31 @@ skip identical content by digest; incomplete snapshots and publication failures
 remain retryable. The legacy path cannot provide integrity guarantees absent from
 the old format.
 
+**Shaders prepared before play** (`porter port --prepare-shaders`, the **Prepare
+shaders** box, or `env DM_VK_PROGRAM_PREP=1` in `android.tsv`): porter
+writes the game's vertex / fragment pairs (`shader_pairs.tsv`) as `vk_programs.bin`
+into the data pack. At the first start with a driver the host compiles all of them
+into the pipeline cache, on every core, while the game is held and a panel shows the
+progress; Start, Back or a tap goes on at once and leaves the rest to three threads
+of low priority. `vk_pipeline_cache.bin.prepared` notes the driver and the list, so
+it runs again only for a new driver, a new list or a lost cache. It takes time (6,047
+pairs: about 2 min on a Snapdragon 8 Gen 2), storage (169 MB) and memory. It ends when
+the cache passes 192 MB, about 7,000 pairs, since a cache over 256 MB is not saved.
+Only pairs the game's own files make are prepared: 137 of the 228 profiles with a list
+pair their shaders at the draw (`separable_pairs`), and there porter leaves it off; 36
+of the other 91 have more than 7,000 pairs. Most is won by a game that builds pipelines
+on the replay thread (`DM_VK_ASYNC_PIPE=0`); the others build them in the background.
+
+**Shaders compiled ahead of the draw** (`env DM_VK_PROGRAM_AHEAD=1` in `android.tsv`):
+the host queues a vertex / fragment pair when the game sets it as one program, and
+when a draw is recorded with stages from programs of their own, with the sign of the
+integer vertex inputs (another sign is another shader variant). Threads of lower
+priority, two fewer than the cores, compile the queue into the pipeline cache. The
+replay thread still builds each pipeline and leaves no draw out: it finds the shaders
+in the cache, waits for a pair in work, and builds one still queued itself. It needs no
+list from the game's files, and helps where a new place draws many new shaders into
+new targets at once. Passes with a geometry stage are left to the draw.
+
 Before committing a single-sample depth pass with all colour channels disabled
 and alpha-to-coverage off, LOAD-only colour attachments without resolves or BC
 stand-ins are omitted. Colour writes, clears or alpha-to-coverage end that pass
