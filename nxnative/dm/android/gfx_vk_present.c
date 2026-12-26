@@ -1135,7 +1135,12 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
 // 2 s window at first (one vsync a window, 120 frames to start), so a game with a hitch every few seconds kept most of it. Where the
 // frames come every vsync (60 fps on a 60 Hz panel) two cannot share one, so instead one frame is not shown (pace_cad.drop) and the next takes its vsync. A resync or a frame
 // shown late within 4 windows of such a step doubles the window (up to 3,600 frames), and a late one takes the step back. DM_VK_PACE_PULL=0 (live) leaves the cadence as it was
-typedef struct { uint64_t ideal, target, n, win_min, pend_min, last_step, step, hold, slips, per, pulls, drops; uint32_t win_n, pend, pull_k; int drop; } pace_cad;
+// The backlog. now is taken once the frame has its swapchain image. With frames queued up in front of that (every image held for its vsync, the next frames waiting in g_pq) the
+// time a frame waited there is lead too, but it does not show in the slack, which the image count fixes at about two periods: at 30 fps on a 60 Hz panel 1.5 to 2 vsyncs beyond the
+// need, so the test above rarely passed and the queue stayed full for good. Trails in the Sky 1st Chapter on the AYN Thor after a load: 163 ms from the present call to the screen
+// (57 queued, 32 waiting for an image), 56-66 ms with this; CPU and GPU load are the same either way.
+// So when every one of 8 frames waited a vsync or more and has a vsync of slack, the cadence moves a vsync earlier, again and again until the queue is empty
+typedef struct { uint64_t ideal, target, n, win_min, pend_min, last_step, step, hold, slips, per, pulls, drops; uint32_t win_n, pend, pull_k, back_n; int drop; } pace_cad;
 static pace_cad g_cad;
 static uint64_t g_refresh_ns, g_pace_anchor, g_pace_n, g_pace_resync, g_pace_slip; static uint32_t g_pace_id; static int g_pace_on = 1;
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
@@ -1145,8 +1150,8 @@ static uint64_t pace_snap(uint64_t t, uint64_t a, uint64_t r) {   // the first v
     return a + (t - a + r - 1) / r * r;
 }
 // A frame's vsync for a present call at now (0: the frame is not shown, see drop). per: the game's period; r: the refresh; a: the anchor; gpu: what the frame needs
-// before the latch besides a vsync; slips: frames shown late so far; pull: DM_VK_PACE_PULL. *resync: the cadence restarted later
-static uint64_t pace_cadence(pace_cad *c, uint64_t now, uint64_t per, uint64_t r, uint64_t a, uint64_t gpu, uint64_t slips, int pull, int *resync) {
+// before the latch besides a vsync; slips: frames shown late so far; pull: DM_VK_PACE_PULL; waited: from the game's present to now. *resync: the cadence restarted later
+static uint64_t pace_cadence(pace_cad *c, uint64_t now, uint64_t per, uint64_t r, uint64_t a, uint64_t gpu, uint64_t slips, int pull, uint64_t waited, int *resync) {
     // The cadence advances unsnapped (ideal) and only the frame's vsync is snapped: snapping each target and adding the period to it lost the fraction, so a period
     // that is not a whole number of vsyncs always rounded up (40 fps on a 60 Hz panel: 25 ms came out as 2 vsyncs every frame, 30 fps, on a Retroid Pocket 5)
     uint64_t t = 0, need = now + gpu + r, prev = c->target; int rs = 0, slipped = slips != c->slips;
@@ -1172,10 +1177,12 @@ static uint64_t pace_cadence(pace_cad *c, uint64_t now, uint64_t per, uint64_t r
             else if (!--c->pend && c->pend_min >= per + r / 2) { c->drop = 1; c->last_step = c->n; c->step = per; c->drops++; c->pull_k = 0; }
         }
     } else { c->win_min = UINT64_MAX; c->win_n = 0; c->pend = 0; }
+    if (!pull || rs || slipped || !prev || waited < r || t < need + r) c->back_n = 0;
+    else if (++c->back_n >= 8 && t >= prev + 2 * r) { c->ideal -= r; t -= r; c->pulls++; c->back_n = 0; c->win_min = UINT64_MAX; c->win_n = 0; c->pend = 0; }
     c->target = t;
     return t;
 }
-static uint64_t pace_desired(double period) {   // the frame's desired present time (0 = none)
+static uint64_t pace_desired(double period, uint64_t ticket) {   // the frame's desired present time (0 = none)
     if (!V.has_dtiming || !g_swap) return 0;
     if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
@@ -1221,7 +1228,8 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
     double vk_gpu_ms_recent(void); double g = vk_gpu_ms_recent(); uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
     static int pull = 1; if (g_pace_n % 30 == 1) { const char *e = getenv("DM_VK_PACE_PULL"); pull = !(e && !atoi(e)); }
     uint64_t now = mono_ns(), r = g_refresh_ns, per = (uint64_t)(period * 1e9), was = g_cad.target ? pace_snap(g_cad.ideal + per - r / 2, g_pace_anchor, r) : 0; int rs;
-    uint64_t t = pace_cadence(&g_cad, now, per, r, g_pace_anchor, gpu, g_pace_slip, pull, &rs);
+    pthread_mutex_lock(&g_pres_mu); uint64_t call = g_lat[ticket % PRES_TIMES].ticket == ticket ? g_lat[ticket % PRES_TIMES].call : now; pthread_mutex_unlock(&g_pres_mu);
+    uint64_t t = pace_cadence(&g_cad, now, per, r, g_pace_anchor, gpu, g_pace_slip, pull, now > call ? now - call : 0, &rs);
     if (rs) { g_pace_resync++; if (plog) VKLOG("[perf] pace log: resync, predicted %.2f ms short (GPU estimate %.2f ms)", ((double)(now + gpu + r) - (double)was) / 1e6, gpu / 1e6); }
     if (plog && g_cad.last_step == g_cad.n) VKLOG("[perf] pace log: %s (slack %.2f ms or more in each of the last %llu frames)", g_cad.drop ? "the next frame left out" : "a vsync earlier",
                                                   g_cad.pend_min / 1e6, (unsigned long long)g_cad.hold);
@@ -1546,7 +1554,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     if (r) { pthread_mutex_unlock(&g_vk_queue_mu); VKRED_ONCE(91, "present submit failed (%d)", r); return; }
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[k], 1, &g_swap, &idx, NULL};
     uint32_t pid = ++g_pace_id;   // before pace_desired, which keys its call times by it (an initializer's order of evaluation is unspecified)
-    VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period) : 0};
+    VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period, ticket) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
     if (V.has_dtiming) pi.pNext = &pti;
     r = vkQueuePresentKHR(V.q, &pi);
