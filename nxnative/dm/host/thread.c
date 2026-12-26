@@ -1,5 +1,7 @@
 // Guest thread environment: gate slot = host gate entry; x18 slot cleared; tpidr_el0 slot = ELF TLS block; tpidrro_el0 slot = Horizon ThreadLocalRegion (0x200).
 // The SDK's internal critical section takes the current thread object pointer from TLR[0x1f8]; here each thread gets a zero-initialized object allocated and written in.
+// From SDK 22 it takes the thread's own handle from TLR[0x110] (system 22 fills it): it writes it into mutexes as the owner. Left at 0, every free mutex read as the caller's own, and the first
+// heap lock aborted (EA SPORTS FC 27).
 #include "dm.h"
 #define TLS_SIZE 8192
 #define TLR_SIZE 0x200
@@ -9,6 +11,7 @@ static pthread_key_t g_keyown;   // raw pointers of the TLS block / thread-local
 static pthread_once_t g_keyown_once = PTHREAD_ONCE_INIT;
 static void own_free(void *p) { void **own = p; free(own[0]); free(own[1]); free(own); }
 static void own_key_init(void) { if (pthread_key_create(&g_keyown, own_free)) die("cannot create the free key for thread-local blocks"); }
+void guest_thread_set_handle(uint32_t handle) { uint8_t *tlr = dm_tsd_get(g_keytlr); if (tlr) *(uint32_t *)(tlr + 0x110) = handle; }
 void guest_thread_init(void) {
     dm_tsd_set(g_keygate, (void *)dm_gate);
     dm_tsd_set(g_key18, 0);
