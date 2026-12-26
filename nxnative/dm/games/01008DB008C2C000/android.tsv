@@ -10,6 +10,11 @@
 # Local wireless is not checked yet. Sword draws blurred all over in handheld mode (DM_OPMODE=0; 0100ABF008968000/android.tsv), not checked here; docked is the default.
 # Lakes and rivers rendered flat black, as in Sword (issue #511): the water's reflection samples a cube probe through a view narrowed to one face, which
 # vk_tex_view_as refused. DM_VK_CUBE_WIDEN=1 widens such a view to the whole cube (0100ABF008968000/android.tsv has the evidence).
+# The first visit to a place held the picture for seconds (Odin 3, Snapdragon 8 Elite, Turnip, 2026-12-25: 3.0-6.6 s at Continue and 4.5 s at the door to Hammerlocke, once
+# 10.9 s, taken for a freeze): 120 and 412 pipelines built one after the other at their first draw, the models' at 200-350 ms each. The game sets most model shaders one
+# stage a program, so no list from its files has the pairs (23 of 380). Compiled from the recording on, on 6 threads: 219 pipelines in 0.2 s of the replay thread instead
+# of 3.7-5.8 s, the longest frame 0.4-1.0 s
+env	DM_VK_PROGRAM_AHEAD=1
 env	DM_VK_CUBE_WIDEN=1
 status	playable
 tested	v458752 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
