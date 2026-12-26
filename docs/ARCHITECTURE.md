@@ -75,6 +75,16 @@ pair their shaders at the draw (`separable_pairs`), and there porter leaves it o
 of the other 91 have more than 7,000 pairs. Most is won by a game that builds pipelines
 on the replay thread (`DM_VK_ASYNC_PIPE=0`); the others build them in the background.
 
+**Shaders compiled ahead of the draw** (`env DM_VK_PROGRAM_AHEAD=1` in `android.tsv`):
+the host queues a vertex / fragment pair when the game sets it as one program, and
+when a draw is recorded with stages from programs of their own, with the sign of the
+integer vertex inputs (another sign is another shader variant). Threads of lower
+priority, two fewer than the cores, compile the queue into the pipeline cache. The
+replay thread still builds each pipeline and leaves no draw out: it finds the shaders
+in the cache, waits for a pair in work, and builds one still queued itself. It needs no
+list from the game's files, and helps where a new place draws many new shaders into
+new targets at once. Passes with a geometry stage are left to the draw.
+
 Before committing a single-sample depth pass with all colour channels disabled
 and alpha-to-coverage off, LOAD-only colour attachments without resolves or BC
 stand-ins are omitted. Colour writes, clears or alpha-to-coverage end that pass

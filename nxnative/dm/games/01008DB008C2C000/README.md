@@ -15,6 +15,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 
 | Row | What it does |
 |---|---|
+| `DM_VK_PROGRAM_AHEAD=1` | 1 = a program's shaders are compiled on several threads from the moment the game sets it (nvnProgramSetShaders), so a scene's first draws find them in the … |
 | `DM_VK_CUBE_WIDEN=1` | 1 = a cube read through fewer than six faces of a cube-compatible image takes the whole cube (Pokemon Sword's reflection probe; otherwise refused and read as … |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).

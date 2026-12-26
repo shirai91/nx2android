@@ -768,6 +768,8 @@ static void pk_log_gone(uint64_t gone, unsigned dropped) {   // the first record
 // Set by a backend whose shaders are translated before the game runs (Android's Vulkan bundle, gfx_vk_shader.c): called at SetShaders for each stage whose key is known then, while the
 // control section is still the game's to read, so a shader whose code no game file holds can be saved and translated by the next port (Xenoblade Chronicles 3 sets hundreds)
 void (*g_nvn_on_shader)(const uint8_t key[8], const void *control, uint64_t data, uint32_t ncode);
+void (*g_nvn_on_program)(const uint8_t key[6][8], int n);   // the same, once for each SetShaders whose stages all have their keys: what a draw will bind together
+void (*g_nvn_on_bind)(const NVNcommandBuffer *c, const prog_t *p, int stages); void (*g_nvn_on_vattr)(const NVNcommandBuffer *c, int n, const uint32_t *st); void (*g_nvn_on_draw)(const NVNcommandBuffer *c);   // the recording of a program's bind, of the vertex formats and of a draw: which stages set apart are drawn together, and with what input
 // mapped = 1: computed only when the code area is in a registered memory pool (at SetShaders: Mario sets some programs with an unmapped address first and fills it in before the first draw)
 static int keys_hash(const NVNshaderData *sd, int mapped, uint8_t out[8]) {
     uint32_t ncode = 0; void *mb; uint64_t mo;
@@ -783,6 +785,9 @@ static int keys_hash(const NVNshaderData *sd, int mapped, uint8_t out[8]) {
     if (code) CC_SHA256_Update(&hc, (const void *)(uintptr_t)sd->data, ncode);
     CC_SHA256_Final(md, &hc); memcpy(out, md, 8);
     return 1;
+}
+int prog_key_known(uint64_t serial, unsigned st, uint8_t key[8]) {   // as prog_key, only when the stage has its key already: nothing is keyed or moved
+    pthread_mutex_lock(&g_pk_mu); pk_rec *r = pk_find(serial); int ok = r && st < 6 && (r->ok >> st & 1); if (ok) memcpy(key, r->key[st], 8); pthread_mutex_unlock(&g_pk_mu); return ok;
 }
 int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
     if (st >= p->nstage) return 0;
@@ -834,6 +839,7 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     for (int i = 0; i < 6; i++) if ((r->ctl[i] = ctl[i])) g_pk_nctl++;
     unsigned t = ++g_pk_sets, kept = g_pk_n, cap = g_pk_cap, fin = g_pk_fin, copies = g_pk_nctl, dropped = g_pk_dropped, again = g_pk_again;
     pthread_mutex_unlock(&g_pk_mu);
+    if (g_nvn_on_program && n && ok == (1u << n) - 1) g_nvn_on_program(key, n);
     pk_log_gone(gone, dropped);
     // The table's size, at the first SetShaders and every 1024th: records and control copies are made here (a bind makes one only in place of a dropped one), so a soak's last line holds the most they reached
     if (t == 1 || t % 1024 == 0)
@@ -1153,8 +1159,8 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) {
 // while there are usually only 1–2 in practice), and the empty tail took 40–50% of the command bytes per frame; the advanced stats page of the level 88 sorceress recorded 12.5 MB per frame, using up the game's own command memory pool (about 105 segments x 128 KB per frame)
 #define RECN(c, OP, T, ARR, N) ((T *)rec((c), (OP), offsetof(T, ARR) + sizeof(((T *)0)->ARR[0]) * (size_t)(N)))
 // Draws carry the indirect / multi-draw fields (ind onwards) only when they use them: a plain indexed draw record is 0x28 bytes instead of 0x40 (nvn_obj.h draw_rec)
-static void rec_draw(NVNcommandBuffer *c, p_draw d) { size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw, ind); memcpy(rec(c, OP_DRAW, n), &d, n); }
-static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) { size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw_idx, ind); memcpy(rec(c, OP_DRAW_IDX, n), &d, n); }
+static void rec_draw(NVNcommandBuffer *c, p_draw d) { if (g_nvn_on_draw) g_nvn_on_draw(c); size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw, ind); memcpy(rec(c, OP_DRAW, n), &d, n); }
+static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) { if (g_nvn_on_draw) g_nvn_on_draw(c); size_t n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw_idx, ind); memcpy(rec(c, OP_DRAW_IDX, n), &d, n); }
 static void copy_view(view_t *dst, uint8_t *has, const NVNtextureView *v) { *has = v != NULL; if (v) *dst = *(const view_t *)v; }
 // Records with textures snapshot the texture objects (0x80 bytes each, after the record struct) and replay reads the snapshots: an NVN command no longer depends on the API object once recorded, and the game may finalize, free or reuse it before submitting.
 // Unity (Engage) does so when it changes scenes; only the object pointer used to be recorded, and replay read other data (a texture 1869367126 high, a Metal assertion abort).
@@ -1234,6 +1240,7 @@ NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, 
 NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) { *REC(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {
     *REC(c, OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){(const prog_t *)p, stages};
+    if (g_nvn_on_bind) g_nvn_on_bind(c, (const prog_t *)p, stages);
 }
 static void bind_state(NVNcommandBuffer *c, int kind, const void *st, size_t n) { p_bind_state *r = REC(c, OP_BIND_STATE, p_bind_state); r->kind = kind; memcpy(r->bytes, st, n); }
 static int blend_adv(blend_st *b);
@@ -1250,6 +1257,7 @@ NVN(nvnCommandBufferBindDepthStencilState, void, NVNcommandBuffer *c, const NVNd
 NVN(nvnCommandBufferBindVertexAttribState, void, NVNcommandBuffer *c, int n, const NVNvertexAttribState *st) {
     if (n < 0 || n > 16) { LOG("[RED] BindVertexAttribState n=%d", n); return; }
     p_bind_vattr *r = RECN(c, OP_BIND_VATTR, p_bind_vattr, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 4 * n);
+    if (g_nvn_on_vattr) g_nvn_on_vattr(c, n, r->st);
 }
 NVN(nvnCommandBufferBindVertexStreamState, void, NVNcommandBuffer *c, int n, const NVNvertexStreamState *st) {
     if (n < 0 || n > 16) { LOG("[RED] BindVertexStreamState n=%d", n); return; }
