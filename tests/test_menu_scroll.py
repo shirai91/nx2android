@@ -40,6 +40,7 @@ int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(voi
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
+int dm_menu_rate_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
 int dm_menu_btn_autohide(void) { return 0; }
 int dm_menu_exit_armed(void) { return 0; }   // gfx_vk_present.c's bottom row asks it (the armed Exit game)
@@ -47,6 +48,7 @@ int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplaye
 int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
 int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
+int dm_overlay_rate60(void) { return 0; }   // (the Frame rate row's segments)
 int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
 ''' + draw + menu + r'''
@@ -122,6 +124,7 @@ int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (vo
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
+int dm_menu_rate_available(void) { return 0; }
 static int menu_btn_available = 1;
 int dm_menu_btn_available(void) { return menu_btn_available; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
