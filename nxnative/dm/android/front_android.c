@@ -163,6 +163,11 @@ int dm_menu_btn_available(void) { return atomic_load(&g_menu_btn) != 0; }
 // docked= over it, and leaves the pause menu's Mode row out
 static int opmode_locked(void) { const char *e = getenv("DM_OPMODE_LOCK"); return e && e[0] == '1'; }
 int dm_menu_mode_available(void) { return !opmode_locked(); }
+// The 3D resolution (gfx_vk_exec_res_scale.inc): DM_VK_RES_SCALE in percent, set by the pause menu's row and kept in settings.txt (render_scale=)
+__attribute__((weak)) int vk_rs_available(void) { return 0; }
+int dm_menu_res_available(void) { return vk_rs_available(); }
+int dm_overlay_res(void) { const char *e = getenv("DM_VK_RES_SCALE"); int v = e ? atoi(e) : 100; for (int i = 1; i < OV_RES_N; i++) if (OV_RES_PCT[i] == v) return i; return 0; }   // the step chosen
+static void res_set(int i) { char v[8]; snprintf(v, sizeof v, "%d", OV_RES_PCT[(i % OV_RES_N + OV_RES_N) % OV_RES_N]); setenv("DM_VK_RES_SCALE", v, 1); }
 int dm_menu_btn_autohide(void) { return atomic_load(&g_set_menu_autohide); }
 static _Atomic int g_set_labels = -1;   // a controller's face buttons by their label (1) or their position (0); -1: as env.txt says (pad_labels)
 // the player's own layout (overlay_layout.h dm_overlay_custom): [0] the saved one (settings.txt ui= rows), [1] the layout editor's while it is open; per layout
@@ -207,6 +212,7 @@ static void settings_load(void) {
         else if (sscanf(line, "sr=%d", &v) == 1) atomic_store(&g_set_sr, v != 0);
         else if (sscanf(line, "sharpness=%d", &v) == 1) atomic_store(&g_set_sharp, v < 0 ? 0 : v > 100 ? 100 : v / 25 * 25);
         else if (sscanf(line, "docked=%d", &v) == 1) { if (!opmode_locked()) setenv("DM_OPMODE", v ? "1" : "0", 1); }   // over env.txt's (unless DM_OPMODE_LOCK): the host reads it once, at its first query
+        else if (sscanf(line, "render_scale=%d", &v) == 1) { for (int i = 0; i < OV_RES_N; i++) if (OV_RES_PCT[i] == v) res_set(i); }
         else if (sscanf(line, "opacity=%d", &v) == 1) atomic_store(&g_set_opacity, v < OV_OPACITY_MIN ? OV_OPACITY_MIN : v > OV_OPACITY_MAX ? OV_OPACITY_MAX : v);
         else if (sscanf(line, "grid=%d", &v) == 1) atomic_store(&g_set_grid, v != 0);
         else if (sscanf(line, "stick_zone=%d", &v) == 1) atomic_store(&g_set_zone, v != 0);
@@ -237,6 +243,7 @@ static void settings_save(void) {
     fprintf(f, "overlay=%d\nrumble=%d\ndocked=%d\nfps=%d\nsr=%d\nsharpness=%d\nopacity=%d\ngrid=%d\nstick_zone=%d\n", atomic_load(&g_set_overlay), atomic_load(&g_set_rumble), dm_opmode() != 0,
             atomic_load(&g_set_fps), atomic_load(&g_set_sr), atomic_load(&g_set_sharp), atomic_load(&g_set_opacity), atomic_load(&g_set_grid), atomic_load(&g_set_zone));
     fprintf(f, "display=%d\n", atomic_load(&g_set_display));
+    fprintf(f, "render_scale=%d\n", OV_RES_PCT[dm_overlay_res()]);
     fps_opt_write(f);
     if (atomic_load(&g_set_labels) >= 0) fprintf(f, "labels=%d\n", atomic_load(&g_set_labels));   // (only once the player chose: until then env.txt decides)
     fprintf(f, "touch=%d\n", atomic_load(&g_set_touch));
@@ -862,6 +869,9 @@ static void menu_display(int v) {   // Display: the next present places the pict
     v = v < 0 ? 0 : v >= OV_DISPLAY_N ? OV_DISPLAY_N - 1 : v;
     if (atomic_exchange(&g_set_display, v) != v) { atomic_fetch_add(&g_fps_ver, 1); settings_save(); dm_haptics_android_tap(); dm_overlay_redraw(); }   // (the change count draws the panel again)
 }
+static void menu_res(int i) {   // 3D resolution: taken at the next submission
+    res_set(i); atomic_fetch_add(&g_fps_ver, 1); settings_save(); dm_haptics_android_tap(); dm_overlay_redraw();
+}
 static void menu_tab(int t) { int n = ov_menu_tabs(); t = (t % n + n) % n; if (atomic_exchange(&g_menu_tab, t) != t) { atomic_store(&g_menu_scroll, 0); dm_haptics_android_tap(); } dm_overlay_redraw(); }
 static void ed_open(void); static void sp_open(void); static void save_export(void);
 static void menu_java(jmethodID method, const char *name) {
@@ -918,6 +928,7 @@ static void menu_do(int item) {
     else if (item == OVM_SR) { atomic_store(&g_set_sr, !atomic_load(&g_set_sr)); settings_save(); }   // the next present draws the frame again through it
     else if (item == OVM_SHARP) return;   // (the slider is dragged, or stepped with left and right, as the opacity's)
     else if (item == OVM_MODE && !opmode_locked()) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
+    else if (item == OVM_RES) { menu_res(dm_overlay_res() + 1); return; }   // a press steps 100, 85, 75, 60 percent and round
     else if (item == OVM_PAD) { atomic_store(&g_set_labels, !pad_labels()); settings_save(); }   // at once (pad_labels)
     else if (item == OVM_DISPLAY) { menu_display((atomic_load(&g_set_display) + 1) % OV_DISPLAY_N); return; }   // a press steps Fit, Fill, Stretch and round
     else if (item == OVM_ZONE) { atomic_store(&g_set_zone, !atomic_load(&g_set_zone)); atomic_fetch_add(&g_fps_ver, 1); settings_save(); }   // (no bit of dm_menu_state is free: the change count draws the panel again)
@@ -1015,6 +1026,7 @@ static void menu_key(uint64_t bit) {   // a controller key pressed while the men
     } else if ((bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT) && item == OVM_OPACITY) { menu_opacity(atomic_load(&g_set_opacity) + (bit == DM_BTN_LEFT ? -5 : 5)); settings_save(); }
     else if ((bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT) && item == OVM_SHARP) { menu_sharp(atomic_load(&g_set_sharp) + (bit == DM_BTN_LEFT ? -25 : 25)); settings_save(); }
     else if ((bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT) && item == OVM_DISPLAY) menu_display(atomic_load(&g_set_display) + (bit == DM_BTN_LEFT ? -1 : 1));
+    else if ((bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT) && item == OVM_RES) menu_res(dm_overlay_res() + (bit == DM_BTN_LEFT ? -1 : 1));
     else if ((bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT) && item == OVM_TAB) menu_tab(tab + (bit == DM_BTN_LEFT ? -1 : 1));
     else if (bit == DM_BTN_L || bit == DM_BTN_ZL || bit == DM_BTN_R || bit == DM_BTN_ZR) {
         menu_tab(tab + (bit == DM_BTN_L || bit == DM_BTN_ZL ? -1 : 1));

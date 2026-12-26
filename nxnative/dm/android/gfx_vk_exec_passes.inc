@@ -141,6 +141,7 @@ static void pruned_color_commit(void) {
 // 0: no pass could be begun (no render pass or framebuffer, and no dynamic rendering to fall back on): the caller records nothing that needs one
 static int pass_commit(void) {
     if (S.pass_open != 2) return S.pass_open == 1;
+    rs_commit();
     vk_tbuf_land(vk_cmd());   // buffer textures read from a copy that GPU writes marked: copied on the GPU before the pass, where its draws' binds take them (#707)
     vkimg_t *dim = S.daspect ? P_att[8].im : NULL;
     if ((g_lrz_touch & LRZ_SWITCH) && dim && g_lrz_prev && g_lrz_prev != dim) lrz_touch(g_lrz_prev, 1);
@@ -660,8 +661,12 @@ fail:
     if (im.mem) vkFreeMemory(V.dev, im.mem, NULL);
     return 0;
 }
+static int begin_pass_(void);
 static int begin_pass(void) {
     if (S.pass_open) return 1;
+    g_rs_att = rs_plan(); int r = begin_pass_(); g_rs_att = 0; return r;   // (the 3D resolution: the attachments' views are their small images')
+}
+static int begin_pass_(void) {
     g_pruned_color = 0;
     int psplit = g_psplit_now; g_psplit_now = 0;   // a pass split (prepare_draw): taken before any early return, so the flag never forces a later pass's cut
     VkCommandBuffer cb = vk_cmd();
@@ -772,13 +777,18 @@ static int begin_pass(void) {
     return 1;
 }
 static VkRect2D scissor_rect(void) {
-    int32_t x = 0, y = 0; int64_t x1 = S.pass_w, y1 = S.pass_h;
+    const int64_t gw = g_rsp.on ? g_rsp.w : S.pass_w, gh = g_rsp.on ? g_rsp.h : S.pass_h;   // the game's size of the pass
+    int32_t x = 0, y = 0; int64_t x1 = gw, y1 = gh;
     if (S.sc_set) {
         int64_t sx = S.sc.x, sy = S.sc.y, sx1 = (int64_t)S.sc.x + S.sc.w, sy1 = (int64_t)S.sc.y + S.sc.h;
-        if (g_lower_left && !g_flipy) { int64_t t = (int64_t)S.pass_h - sy1; sy1 = (int64_t)S.pass_h - sy; sy = t; }
+        if (g_lower_left && !g_flipy) { int64_t t = gh - sy1; sy1 = gh - sy; sy = t; }
         if (sx > x) x = (int32_t)sx; if (sy > y) y = (int32_t)sy; if (sx1 < x1) x1 = sx1; if (sy1 < y1) y1 = sy1;
     }
     if (x1 < x) x1 = x; if (y1 < y) y1 = y;
+    if (g_rsp.on) {   // every small pixel the rectangle touches; an empty one stays empty
+        int ex = x1 == x, ey = y1 == y;
+        x = (int32_t)(x * (int64_t)S.pass_w / gw); y = (int32_t)(y * (int64_t)S.pass_h / gh); x1 = ex ? x : (x1 * S.pass_w + gw - 1) / gw; y1 = ey ? y : (y1 * S.pass_h + gh - 1) / gh;
+    }
     return (VkRect2D){{x, y}, {(uint32_t)(x1 - x), (uint32_t)(y1 - y)}};
 }
 // A clear of some channels only (NVN's ClearColor mask): vkCmdClearAttachments writes every channel, so it is a draw of dm/android/shaders/maskclear.* with the mask as
@@ -840,7 +850,7 @@ static int clear_masked(const p_clear_color *c, VkRect2D r) {   // 1 = done
     return 1;
 }
 extern uint64_t g_cmd_gen;
-static void fb_wrote(vkimg_t *im) { if (im) { im->fb_dirty = 1; im->fb_wgen = g_cmd_gen; } }   // a clear inside the begun pass (gfx_vk_exec_draws.inc fb_copy); one folded into a load op is P_cleared
+static void fb_wrote(vkimg_t *im) { if (im) { rs_wrote(im); im->fb_dirty = 1; im->fb_wgen = g_cmd_gen; } }   // a clear inside the begun pass (gfx_vk_exec_draws.inc fb_copy); one folded into a load op is P_cleared
 static void clear_color(const p_clear_color *c) {
     pruned_color_end(&g_prune_split_clear);   // clears are independent of the draw channel mask
     if (!begin_pass()) return;

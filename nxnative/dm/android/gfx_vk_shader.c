@@ -939,13 +939,13 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi, uint32_t colors) { extern int g_prof_on; extern uint64_t g_prof_ns[8]; struct timespec a, b; if (g_prof_on) clock_gettime(CLOCK_MONOTONIC, &a);
     VkShaderModule m = vk_shader_module_(s, um, im, xo, fd, vi, colors); if (g_prof_on) { clock_gettime(CLOCK_MONOTONIC, &b); g_prof_ns[3] += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); } return m; }
 static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi, uint32_t colors) {
-    int dual = fd >> 1 & 1, at = fd >> 2 & 15; fd &= 1;   // fd bit 1: the dual-source variant; bits 2-5: the alpha test's function
+    int dual = fd >> 1 & 1, at = fd >> 2 & 15, rs = fd >> 8 & 127; fd &= 1;   // fd bit 1: the dual-source variant; bits 2-5: the alpha test's function; bits 8-14: gl_FragCoord times 100 / rs (the 3D resolution)
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if (dual && s->stage != 1) dual = 0;
-    if (s->stage != 1) at = 0;
+    if (s->stage != 1) at = rs = 0;
     if (s->stage == 1) vi = 0;
     if (s->stage != 1 || !vk_typed_color_output()) colors = 0;
-    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | (uint64_t)at | vi | colors) || !s->spv) return s->mod;
+    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | (uint64_t)at | (uint64_t)rs | vi | colors) || !s->spv) return s->mod;
     if (xo == 1u << 31) {   // DM_VK_SPV_ALT
         pthread_mutex_lock(&g_sh_mu); for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo && s->var[i].colors == 0) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
         VkShaderModule m = alt_module(s);
@@ -957,8 +957,8 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
         if (!s->colors_known) { spv_color_classes(s->spv, s->nspv, s->color_classes); s->colors_known = 1; }
         colors = color_mismatch(s->color_classes, colors, dual);
     }
-    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | (uint64_t)at | vi | colors)) { pthread_mutex_unlock(&g_sh_mu); return s->mod; }
-    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == (fd | dual << 1 | at << 2) && s->var[i].vi == vi && s->var[i].colors == colors) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
+    if (!(um | im | xo | (uint64_t)fd | (uint64_t)dual | (uint64_t)at | (uint64_t)rs | vi | colors)) { pthread_mutex_unlock(&g_sh_mu); return s->mod; }
+    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == (fd | dual << 1 | at << 2 | rs << 8) && s->var[i].vi == vi && s->var[i].colors == colors) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
     int color_logged = 0;
     if (colors) for (int i = 0; i < s->nvar; i++) if (s->var[i].colors == colors && s->var[i].mod == s->mod) { color_logged = 1; break; }
     uint16_t bind[64]; uint8_t kind[64]; int nb = 0;
@@ -971,8 +971,10 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
     if (at && (w || !(nb || xo || fd || dual))) { uint32_t n2 = 0, *w2 = spv_alpha_test(w ? w : s->spv, nw, at, &n2); free(w); w = w2; nw = n2; }
     if (vi && s->stage == 0) { uint32_t n2 = 0, *w2 = spv_vertex_signedness(w ? w : s->spv, nw, vi, &n2); free(w); w = w2; nw = n2; }
     int color_fail = 0;
+    if (rs && (w || !(nb || xo || fd || dual || at))) { uint32_t n2 = 0, *w2 = spv_frag_coord_scale(w ? w : s->spv, nw, 100.0f / (float)rs, &n2);
+        if (w2) { free(w); w = w2; nw = n2; } else VKLOG("[RED] shader %016llx: its gl_FragCoord could not be scaled for the 3D resolution", (unsigned long long)s->key); }
     if (colors) {
-        if (!w && (nb || xo || fd || dual || at || (vi && s->stage == 0))) color_fail = 1;
+        if (!w && (nb || xo || fd || dual || at || rs || (vi && s->stage == 0))) color_fail = 1;
         else { uint32_t n2 = 0, *w2 = spv_color_outputs(w ? w : s->spv, nw, colors, &n2); free(w); w = w2; nw = n2; if (!w) color_fail = 2; }
     }
     if (w) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
@@ -982,7 +984,7 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
     else if (color_fail) { if (!color_logged) VKLOG("[RED] shader %016llx: %s for typed colour outputs %#x: keeping original module", (unsigned long long)s->key, color_fail == 1 ? "prerequisite variant failed" : "unsupported SPIR-V shape", colors); }
     else VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d, alpha test %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual, at);
     if (s->nvar == s->cvar) { s->cvar = s->cvar ? s->cvar * 2 : 8; s->var = realloc(s->var, (size_t)s->cvar * sizeof *s->var); }
-    s->var[s->nvar++] = (typeof(s->var[0])){um, im, xo, fd | dual << 1 | at << 2, m, vi, colors};
+    s->var[s->nvar++] = (typeof(s->var[0])){um, im, xo, fd | dual << 1 | at << 2 | rs << 8, m, vi, colors};
     pthread_mutex_unlock(&g_sh_mu);
     return m;
 }

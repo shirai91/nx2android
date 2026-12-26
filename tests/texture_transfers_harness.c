@@ -50,6 +50,10 @@ static const vkfmt_t *vk_fmt(int n) {
 }
 static vkimg_t *vk_tex(const tex_t *t) { return &images[same_image || t==&src?0:1]; }
 static void vk_end_pass(void) {}
+// The 3D resolution is off: no texture has a small image (tests/test_vk_res_scale.py covers it)
+static void rs_set(vkimg_t *im,int st) {im->rs_state=st;}
+static int rs_copy(const p_copy_t2t *c,vkimg_t *s,vkimg_t *d) {(void)c;(void)s;(void)d;return 0;}
+int g_rs_live; void vk_rs_use(vkimg_t *im,int write) {(void)im;(void)write;}
 static void vk_watch(const vkimg_t *im,const char *why) {(void)im;(void)why;}
 static VkCommandBuffer vk_cmd(void) {return (VkCommandBuffer)(uintptr_t)1;}
 static void vk_tex_prepare(VkCommandBuffer cb,vkimg_t *im) {(void)cb;(void)im;}

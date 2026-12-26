@@ -21,9 +21,10 @@ uint64_t g_vb_calls, g_vb_binds;
 static void set_dynamic(VkCommandBuffer cb) {
     int fresh = bc_fresh();
     float x = S.vp[0][0], y = S.vp[0][1], w = S.vp[0][2], h = S.vp[0][3];
-    if (w == 0 && h == 0) { w = (float)S.pass_w; h = (float)S.pass_h; }
+    const float gw = (float)(g_rsp.on ? g_rsp.w : S.pass_w), gh = (float)(g_rsp.on ? g_rsp.h : S.pass_h);   // the game's size of the pass (the 3D resolution)
+    if (w == 0 && h == 0) { w = gw; h = gh; }
     VkViewport vp = {x, y, w, h, S.dnear, S.dfar};
-    if (g_lower_left && !g_flipy) { vp.y = (float)S.pass_h - y; vp.height = -h; }   // lower-left viewports count y from the bottom
+    if (g_lower_left && !g_flipy) { vp.y = gh - y; vp.height = -h; }   // lower-left viewports count y from the bottom
     else if (!g_lower_left && g_flipy) { vp.y = y + h; vp.height = -h; }        // clip space y up over the same top-left rectangle
     if (!g_depth_zero && !V.has_depth_clip_ctl) { /* GL depth convention without clip control: left as is (rare) */ }
     // Viewport swizzle (Absolum's FNA3D sets NEGATIVE_Y every frame; Advance Wars 1+2's Unity sets it too): NEGATIVE_Y negates clip y, the same as the viewport flipped about
@@ -31,6 +32,7 @@ static void set_dynamic(VkCommandBuffer cb) {
     { uint32_t sw; memcpy(&sw, S.vp_sw[0], 4);
       if (sw == 0x100) { vp.y += vp.height; vp.height = -vp.height; }
       else if (sw) VKRED_ONCE(81, "viewport swizzle %d,%d,%d,%d not implemented (drawn unswizzled)", S.vp_sw[0][0], S.vp_sw[0][1] ^ 2, S.vp_sw[0][2] ^ 4, S.vp_sw[0][3] ^ 6); }
+    if (g_rsp.on) { float kx = (float)S.pass_w / gw, ky = (float)S.pass_h / gh; vp.x *= kx; vp.width *= kx; vp.y *= ky; vp.height *= ky; }
     if (vp.minDepth < 0) vp.minDepth = 0; if (vp.maxDepth > 1) vp.maxDepth = 1;
     if (!BC_SAME_K(vp, vp, BCM_VIEW)) { vkCmdSetViewport(cb, 0, 1, &vp); g_bc.vp = vp; }
     VkRect2D sc = scissor_rect(); if (!BC_SAME_K(sc, sc, BCM_VIEW)) { vkCmdSetScissor(cb, 0, 1, &sc); g_bc.sc = sc; }
@@ -404,6 +406,10 @@ static int prepare_draw(int prim, int indexed) {
         g_fb_redirect = 0; fb_unmark(); g_fb_draws++;
     }
     for (int a = 0; a < 9; a++) if ((fb_wm >> a & 1) && P_att[a].im) { P_att[a].im->fb_dirty = 1; P_att[a].im->fb_wgen = g_cmd_gen; }
+    if (g_rsp.on && !k.raster_discard) {   // the 3D resolution: what the draw writes makes the small images the newest; its fragment shader's gl_FragCoord
+        for (int i = 0; i < S.ncol; i++) if (k.wmask[i]) rs_wrote(P_att[i].im);
+        if ((k.dt && k.dw) || (k.st && (S.swmask[0] | S.swmask[1]))) rs_wrote(P_att[8].im);
+        k.fdz |= rs_variant(S.sh[1]); }
     g_pass_wmem |= shader_wmem(S.sh[0]) | shader_wmem(k.raster_discard ? NULL : S.sh[1]) | shader_wmem(S.sh[2]);
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc; if (g_prof_on) g_prof_ns[5] += tdesc;
     if (g_tracing) {

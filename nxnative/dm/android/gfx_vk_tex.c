@@ -313,10 +313,11 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return im;
 }
-vkimg_t *vk_img_twin(const vkimg_t *im) {
+vkimg_t *vk_img_twin(const vkimg_t *im) { return vk_img_twin_size(im, im->w, im->h); }
+vkimg_t *vk_img_twin_size(const vkimg_t *im, uint32_t w, uint32_t h) {
     vkimg_t *t = calloc(1, sizeof *t); if (!t) return NULL;
     t->usage = im->usage; t->cflags = im->cflags; t->fmt = im->fmt; t->vtype = im->vtype; t->aspect = im->aspect;
-    t->w = im->w; t->h = im->h; t->d = im->d; t->layers = im->layers; t->levels = im->levels; t->samples = im->samples; t->target = im->target; t->nvn_format = im->nvn_format;
+    t->w = w; t->h = h; t->d = im->d; t->layers = im->layers; t->levels = im->levels; t->samples = im->samples; t->target = im->target; t->nvn_format = im->nvn_format;
     t->fixed_fmt = im->fixed_fmt; t->fmt2 = im->fmt2; t->fmt_cls[0] = im->fmt_cls[0]; t->fmt_cls[1] = im->fmt_cls[1];
     VkFormat fl[4] = {im->fmt}; uint32_t nfl = 1;
     if (im->fmt2) fl[nfl++] = im->fmt2;
@@ -324,7 +325,7 @@ vkimg_t *vk_img_twin(const vkimg_t *im) {
     if (im->fmt_cls[1]) fl[nfl++] = im->fmt_cls[1];
     VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, nfl, fl};
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, im->fixed_fmt ? &fli : NULL, im->cflags,
-        im->target == 2 ? VK_IMAGE_TYPE_3D : im->target == 0 || im->target == 3 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, im->fmt, {im->w, im->h, im->d}, im->levels, im->layers,
+        im->target == 2 ? VK_IMAGE_TYPE_3D : im->target == 0 || im->target == 3 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, im->fmt, {w, h, im->d}, im->levels, im->layers,
         (VkSampleCountFlagBits)im->samples, VK_IMAGE_TILING_OPTIMAL, im->usage, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
     if (vkCreateImage(V.dev, &ci, NULL, &t->img)) { free(t); return NULL; }
     VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, t->img, &req); VkDeviceSize moff;
@@ -369,6 +370,7 @@ static uint64_t pkg_hash(const uint8_t *m, size_t n) {   // FNV-1a over 8-byte w
 // since: only the levels and layers with a page written after that stamp (an upload again of an image that holds every earlier one), or NULL for all of them
 static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
+    if (im->rs && im->rs_state) { extern uint64_t g_tex_gen; im->rs_state = 0; g_tex_gen++; }   // (the 3D resolution: the CPU's texels are the newest)
     size_t n = pkg_upload_(im, t, f, track_writes, since);
     clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += n;
 }
@@ -488,8 +490,13 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 // last EVICT_KEEP presents go (their memory now holds another texture; one drawn again is made and filled again). Called with g_img_mu held
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
-static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d->bc_tex); free(d); }
-    if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+int g_rs_live, g_rs_att;
+static void twin_drop(vkimg_t *d) { vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
+void vk_rs_drop(vkimg_t *im) { vkimg_t *d = im->rs; if (!d) return;
+    im->rs = NULL; im->rs_state = 0; vk_lrz_forget(d); if (d->fb_twin) twin_drop(d->fb_twin);
+    twin_drop(d); __atomic_fetch_sub(&g_rs_live, 1, __ATOMIC_RELAXED); }
+static void img_drop(vkimg_t *im) { vk_rs_drop(im); if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d->bc_tex); free(d); }
+    if (im->fb_twin) twin_drop(im->fb_twin);
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     akey ks[64]; int n = 0;
@@ -837,6 +844,7 @@ VkImageView vk_tex_view_as(const tex_t *t, const view_t *vw, int dim, int arraye
     if (as_attachment) { im->wseq = ++g_wseq; im->gpu_w = 1; } else if (im->novl) alias_check(im);
     vk_watch(im, as_attachment ? "attachment" : "sampled or image");
     if (!as_attachment) { void vk_texdump_note(vkimg_t *im); vk_texdump_note(im); }
+    if (im->rs && (as_attachment ? g_rs_att : im->rs_state == 1)) { im = im->rs; if (img_out) *img_out = im; }   // the 3D resolution: the small image (gfx_vk_exec_res_scale.inc)
     if (!as_attachment && im->fb_on && im->fb_twin) { im = im->fb_twin; if (img_out) *img_out = im; }
     const vkfmt_t *f = vk_fmt(vw && vw->set_format ? vw->format : t->d.format); if (!f) f = vk_fmt(t->d.format);
     uint32_t lv0 = vw && vw->set_levels ? vw->base_level : 0, nlv = vw && vw->set_levels ? vw->nlevels : im->levels - lv0;
@@ -1101,7 +1109,8 @@ VkSampler vk_samp_at(int sid, uint64_t seq, int nearest) {   // the sampler a bi
     pthread_mutex_lock(&g_rmu);
     VkSampler s = VK_NULL_HANDLE; const samp_par *q = samp_at(sid, seq);
     if (q) { samp_par p = *q;
-        if (nearest) { p.magf = 0; p.minf = p.minf == 1 ? 0 : p.minf == 3 || p.minf == 4 || p.minf == 5 ? 2 : p.minf; p.aniso = 1; p.reduction = 0; }
+        if (nearest == 2) { p.magf = 1; p.minf = p.minf == 0 ? 1 : p.minf; }   // filtered: a small image stretched over a larger target (the 3D resolution)
+        else if (nearest) { p.magf = 0; p.minf = p.minf == 1 ? 0 : p.minf == 3 || p.minf == 4 || p.minf == 5 ? 2 : p.minf; p.aniso = 1; p.reduction = 0; }
         if (!(s = nvn_hm_get(&g_samp_cache, &p)) && (s = make_sampler(&p))) nvn_hm_put(&g_samp_cache, &p, s); }
     pthread_mutex_unlock(&g_rmu);
     return s;
@@ -1335,7 +1344,7 @@ static void ds_texels(int nvn_format, VkFormat host, const uint8_t *dep, const u
 void mtl_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, uint8_t *dst, size_t row, size_t img) {
     void mtl_sub_begin(void); uint64_t mtl_sub_commit(void); int mtl_wait(uint64_t, uint64_t);
     mtl_sub_begin();
-    vkimg_t *im = vk_tex(t); const vkfmt_t *f = vk_fmt(t->d.format);
+    vkimg_t *im = vk_tex(t); const vkfmt_t *f = vk_fmt(t->d.format); vk_rs_use(im, 0);
     size_t depth = r->depth ? r->depth : 1;
     if (!im || !f) { mtl_sub_commit(); for (size_t z = 0; z < depth; z++) for (int y = 0; y < r->height; y++) memset(dst + z * img + (size_t)y * row, 0, row); return; }
     if (f->dec) { VKRED_ONCE(17, "ReadTexels of a BC texture decoded on the CPU: zeros returned"); mtl_sub_commit(); for (size_t z = 0; z < depth; z++) for (int y = 0; y < (r->height + 3) / 4; y++) memset(dst + z * img + (size_t)y * row, 0, row); return; }
