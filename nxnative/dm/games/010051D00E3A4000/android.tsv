@@ -1,0 +1,20 @@
+# Rune Factory 4 Special on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). The first 32-bit game: its code is translated to 64-bit ("32-bit games" there).
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.0.1 with both DLC, German, 2026-12-18:
+# - 106 starts with the opening film skipped, none failed: Turnip Gen8 V39 40, StevenMX v27.0.0-R4 12 and R4-patch 12, MrPurple T31v2 12, the system driver 512.676.53 30.
+# - The opening film to its end (110 s at 30 fps, 111 s by the clock), two story films at 60 fps, a new game with the first fight and the name entry, a save loaded,
+#   sleeping, the morning scene and the farm; 15 minutes in one run with no [RED] line and no audio underrun. Not reached: the town, dungeons, the DLC, docked mode.
+# - The farm: 60 fps, frame time p50 16.7 / p95 18.7-21.2 ms, GPU 1.4 ms a frame; the title screen: 65-69% of one core. The present tick is fixed at 60 Hz, so a 120 Hz
+#   screen does not speed the game up.
+status	playable
+tested	1.0.1 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.runefactory4
+orientation	landscape
+requires	bcn
+pacing	steady
+# the film player's message queue (128) filled up and the film stood still when the sending thread decoded (hle_movie.c)
+env	DM_MOVIE_ASYNC=1
+# the game updates its audio renderer up to three times in a row when Android fetches 20 ms at once, and the host rendered a catch-up frame each time (4,532 of 14,000);
+# only at start-up: 60, and a 65 s recording has no repeated and no silent blocks (DM_AUDREN_DUMP, AYN Thor, 2026-12-18)
+env	DM_AUDREN_CATCHUP_FRAMES=200
+readme_image	docs/images/rune-factory-4-special.jpg
+readme_tag	v0.5.1
