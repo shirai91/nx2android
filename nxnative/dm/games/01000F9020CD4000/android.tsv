@@ -1,0 +1,21 @@
+# Atelier Resleriana: The Red Alchemist & the White Guardian on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Brought up on 2026-12-26 on an AYN Odin 2 with MrPurple Turnip T30, update 1.4b with its 11 DLC packs. Porter's experimental port crashed 0.6 s after launch: Unity ran out of address
+# regions (game.tsv, Memory; dm/tools/sdk_patches.py). 15,496 shaders translated.
+# Played: the title, saving and loading, the town, Val Mine and its battles; one session of 17 minutes at 60 fps (60,300 frames) with no [RED] line and no audio underrun.
+# Patched for this build (patches.py): the field camera jumped when the character stopped (on the Switch too), and hair and clothes flipped about at 60 fps.
+# Tried and left out, no gain here: DM_VK_NAN_MINMAX=0, and Turnip's nolrz and LRZ/depth options.
+status	playable
+tested	v524288 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; MrPurple Turnip T30)
+package	org.nx2a.atelierresleriana
+orientation	landscape
+readme_image	docs/images/atelier-resleriana.jpg
+readme_tag	v0.5.1
+
+# GPU, town plaza, Odin 2 (Adreno 740, MrPurple Turnip T30), kernel's own GPU times: with the two rows below and order_keep (game.tsv), 27.0 -> 17.8 ms a frame at
+# 30 fps (401 MHz) and 17.1 -> 13.1 ms at 60 (100 % busy at 680 MHz -> 79 % at 615 MHz); battery 3.78 -> 3.62 W and 6.10 -> 5.68 W, screen on. Same picture.
+# The surface shaders read each light's data and shadow matrix (the light loop's index * 16 or * 64, plus a constant) one component at a time at an index the
+# driver saw as run-time: ~49 of 353 reads. Made constant (DM_VK_UBO_CONST_COMPONENT), the GPU does about a quarter less work
+env	DM_VK_UBO_CONST_COMPONENT=1
+# Turnip only: straight to memory instead of tiles. With the passes kept open the driver chose tiles for the scene, which cost more here: its hidden surface
+# removal is off, because the game's opaque draws write the stencil (9.6 -> 8.4 million GPU cycles a frame)
+env	TU_DEBUG=sysmem
