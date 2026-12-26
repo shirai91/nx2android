@@ -78,7 +78,7 @@ static size_t image_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++)
 // Giant bss (modules with the patch area before the base, patch_nso.py FAR): the image bytes beyond the file part. Used memory was reported as "heap + 64 MB", where the 64 MB covers ordinary modules' code and data (Mario's two modules are about 74 MB together,
 // and the heap it opens = pool − 64 MB − 1.75 GB virtual address memory − 1 MB = 0x5be00000, as on hardware); Metroid Dread's main has about 1.8 GB of bss, the engine's static heap, which the Switch counts as used;
 // without it the game asks for pool − 64 MB = 3.15 GB of heap
-static size_t big_bss_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++) if (g_mod[i].patch_off < 0) n += g_mod[i].size - g_mod[i].file_image_len; return n; }
+static size_t big_bss_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++) if (g_mod[i].patch_off < 0) n += g_mod[i].size - g_mod[i].back_len - g_mod[i].file_image_len; return n; }
 
 // For memory accounting (memstat.m): the range of the whole guest address space block (base = NULL when not initialized)
 void svc_guest_range(uint8_t **base, size_t *size) { *base = g_as; *size = RESERVE; }
@@ -161,6 +161,20 @@ static void *alias_windows_thread(void *arg) {
 
 int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchronization kind
 
+// The free region around an address outside everything the guest has: up to the next module, the guest's address space and the calling thread's stack [slo, shi) on either side, and from
+// 1 << 48 on the inaccessible rest, as Horizon reports it. → the state. EA SPORTS FC 27 walks the address space region by region before its first frame: with the 4 KiB page as the answer
+// it crossed the host's gaps of many GB in 4 KiB steps, millions of calls, 19 s of a black screen (Odin 3)
+static uint64_t free_gap(uint64_t addr, uint64_t slo, uint64_t shi, uint64_t *base, uint64_t *size) {
+    const uint64_t END = 1ull << 48; uint64_t lo = 0, hi = END;
+    if (addr >= END) { *base = END; *size = 0 - END; return 0x10/*Inaccessible*/; }
+    #define NEXT_TO(b, e) do { uint64_t b_ = (b), e_ = (e); if (e_ <= addr && e_ > lo) lo = e_; if (b_ > addr && b_ < hi) hi = b_; } while (0)
+    NEXT_TO(slo, shi); NEXT_TO((uint64_t)g_as, (uint64_t)g_as + RESERVE);
+    for (int i = 0; i < g_nmod; i++) { uint64_t b = (uint64_t)g_mod[i].base; if (!b) continue;
+        NEXT_TO(b, b + g_mod[i].size); if (g_mod[i].patch_off < 0) NEXT_TO(b + g_mod[i].patch_off, b + g_mod[i].patch_off + g_mod[i].patch_len); }
+    for (int i = 0; i < g_nmap; i++) NEXT_TO(g_map[i].base, g_map[i].base + g_map[i].size);
+    #undef NEXT_TO
+    *base = lo; *size = hi - lo; return 0/*Free*/;
+}
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
@@ -235,9 +249,9 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             // The SDK's C++ exception unwinding (nn::ro::detail::GetExceptionInfo) walks back from the PC over "Code+RX" regions to find the module start, forward over Code then CodeData to find its end, then reads MOD0 at the module start for .eh_frame_hdr.
             // Previously "the 4 KiB page around it, Code+RX" was reported: the backward walk ran on into other memory, found no MOD0 and aborted (Engage's IL2CPP throws a C++ exception for every managed exception).
             // The rewriter's patch area is reported as CodeData+RX: modules sit back to back in the host, and an executable patch area reported as Code+RX would merge the previous module into the backward walk
-            // Modules with the patch area before the base (patch_off < 0): the patch area is reported alone as CodeData+RX, and data and bss run to the end of the image
+            // Modules with the patch area before the base (patch_off < 0): the patch area is reported alone as CodeData+RX, and data and bss run to the end of the image, or to the second patch area (back_off)
             module_t *mm = module_of(a); uint64_t off = (uint64_t)(a - mm->base), mb = (uint64_t)mm->base;
-            uint64_t ro = mm->ro_off ? mm->ro_off : mm->text_end, da = mm->data_off ? mm->data_off : ro, pa = mm->patch_off > 0 ? (uint64_t)mm->patch_off : mm->size;
+            uint64_t ro = mm->ro_off ? mm->ro_off : mm->text_end, da = mm->data_off ? mm->data_off : ro, pa = mm->patch_off > 0 ? (uint64_t)mm->patch_off : mm->back_len ? mm->back_off : mm->size;
             if (a < mm->base)  { base = mb + mm->patch_off; size = mm->patch_len; state = 4/*CodeData*/; perm = 5; }
             else if (off < ro) { base = mb;      size = ro;            state = 3/*Code*/;     perm = 5; }
             else if (off < da) { base = mb + ro; size = da - ro;       state = 3/*Code*/;     perm = 1; }
@@ -250,8 +264,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             // so the main thread stack was recorded as one page. Whether the sp at init and a later sp share a page depends on the absolute position of the host stack top, which moves with the total length of environment variables / launch arguments (a different environment occasionally aborts at startup).
             uint64_t top = (uint64_t)pthread_get_stackaddr_np(pthread_self()), ssz = pthread_get_stacksize_np(pthread_self());
             if (addr < top && addr >= top - ssz) { base = top - ssz; size = ssz; state = 0xB/*Stack*/; perm = 3; }
-            // Other host memory: report "free, no permissions" (the 4 KiB page around it) as Horizon does for unmapped addresses. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
-            else { base=addr & ~0xFFFull; size=0x1000; state=0/*Free*/; perm=0; } }
+            // Other host memory: report "free, no permissions" as Horizon does for unmapped addresses, with the whole gap as its extent. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
+            else state = free_gap(addr, top - ssz, top, &base, &size), perm = 0; }
         pthread_mutex_unlock(&g_map_lock);
         if (mi) { uint64_t *m=(uint64_t*)mi; m[0]=base; m[1]=size; ((uint32_t*)mi)[4]=state; ((uint32_t*)mi)[5]=0; ((uint32_t*)mi)[6]=perm; ((uint32_t*)mi)[7]=0; ((uint32_t*)mi)[8]=0; }
         regs[0] = 0; regs[1] = 0; return 0;

@@ -79,12 +79,13 @@ static uint32_t ubo_word(int st, int r, int o) { (void)st; (void)r; (void)o; ret
 ''' + ubo_sampler_merge + ubo_tex_raw + r'''
 static uint64_t mem_handle(uint64_t h) { return h; }
 static uint64_t c2_handle(int st, int o) { (void)st; (void)o; return 11; }
+static int texel_num;   // what tex_desc_for says of the view's texels: 0 float, 1 unsigned, 2 signed
 static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImageInfo *d, int storage) {
     (void)st; (void)b; (void)h;
     assert(d >= images && d < images + image_capacity);
     *d = (VkDescriptorImageInfo){storage ? VK_NULL_HANDLE : (VkSampler)(uintptr_t)2,
                                (VkImageView)(uintptr_t)9, VK_IMAGE_LAYOUT_GENERAL};
-    return 0;
+    return texel_num;
 }
 static VkSampler vk_dummy_sampler(void) { return (VkSampler)(uintptr_t)2; }
 static VkSampler vk_samp_by_id(int id) { (void)id; return VK_NULL_HANDLE; }
@@ -182,20 +183,20 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; i++) {
         int scalar = i == 5 || i == 6;
         if (mode == 0) { // Exact boundary and non-full arrays preserve their full contents.
-            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? 383 : 352, 0, scalar ? 1 : 32, types[i]);
+            run(kinds[i], descs[i], scalar ? 1 : 32, scalar ? 767 : 736, 0, scalar ? 1 : 32, types[i]);
             run(kinds[i], descs[i], 1, 0, 0, 1, types[i]);
-            if (!scalar) run(kinds[i], descs[i], 0, 352, 0, 32, types[i]);
+            if (!scalar) run(kinds[i], descs[i], 0, 736, 0, 32, types[i]);
         } else if (mode == 1 && i < 3) { // No count-to-one truncation, including implicit count 32.
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 0, 383, 1, 0, types[i]);
-            run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, 767, 1, 0, types[i]);
+            run(kinds[i], descs[i], 0, 767, 1, 0, types[i]);
+            run(kinds[i], descs[i], 1, 768, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
-        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, 384, 1, 0, types[i]);
+        } else if (mode == 2 && scalar) run(kinds[i], descs[i], 1, 768, 1, 0, types[i]);
         else if (mode == 3 && i >= 7) {
-            run(kinds[i], descs[i], 2, 383, 1, 0, types[i]);
+            run(kinds[i], descs[i], 2, 767, 1, 0, types[i]);
             run(kinds[i], descs[i], 65535, 0, 1, 0, types[i]);
         } else if (mode == 4 && (i == 3 || i == 4)) {
-            run(kinds[i], descs[i], 32, 353, 1, 0, types[i]);
+            run(kinds[i], descs[i], 32, 737, 1, 0, types[i]);
             run(kinds[i], descs[i], 33, 0, 1, 0, types[i]);
         }
     }
@@ -204,6 +205,13 @@ int main(int argc, char **argv) {
         run_tbuf(32, 96, 0, 32);
         run_tbuf(33, 0, 1, 0);
         run_tbuf(1, 128, 1, 0);
+    }
+    if (mode == 6) { // A storage image without a declared format over an integer view asks for the retyped variant; one with a format, or over a float view, does not.
+        for (int k = 5; k < 7; k++) for (texel_num = 0; texel_num < 3; texel_num++) for (int fmt = 0; fmt < 2; fmt++) {
+            dmsv_bind b = {.kind=(uint8_t)kinds[k], .desc=RD_STORAGE, .count=1, .off=-1, .fmt=(uint8_t)fmt};
+            g_num_um = g_num_im = 0; prefix = 0; expect_reject = 0; collect(&b, 1, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+            assert(g_num_um == (uint64_t)(!fmt && texel_num == 1) && g_num_im == (uint64_t)(!fmt && texel_num == 2));
+        }
     }
     return 0;
 }
@@ -226,6 +234,9 @@ int main(int argc, char **argv) {
 
     def test_valid_counts_and_exact_capacity_preserve_descriptors(self):
         self.run_case(0)
+
+    def test_storage_image_over_integer_view_asks_for_the_retyped_shader(self):
+        self.run_case(6)
 
     def test_sampled_arrays_reject_before_writing_or_truncating(self):
         self.run_case(1)

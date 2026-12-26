@@ -7,7 +7,7 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_pack, toolchain
+from porter import config, datapack, dumps, fpslocker, install, mods, nso_zbic, paths, profiles, product_cache, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, settings_registry, trinity, uepak
@@ -505,6 +505,10 @@ class Port:
         nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g) for ver in self.versions}
+        for ver, d in self.dirs.items():
+            try: z = nso_zbic.unpack(d / 'ExeFS')
+            except nso_zbic.Error as e: raise BuildError(f'{ver}: {e}') from e
+            if z: say(f'{ver}: {", ".join(z)} stored without its ZBIC compression')
         for d in self.dirs.values(): nsp.require_64bit(d / 'ExeFS', f'{g.get("name", g.id)} ({g.id})')
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
         if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
@@ -624,11 +628,13 @@ class Port:
         self.ue3_why = 'UE3 packages need the game decoder' if any(self.ue3_packages.values()) else ''
         # Game Freak's GFPAKs and Trinity packs with Oodle entries: the game's own decoder, in the Mac host this repository builds when the port runs on a Mac (mac_oodle, no
         # device needed) and on the Android device otherwise (device_oodle); PKZ packs still need the Mac host, on any machine
-        self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
+        self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and any(k in src['oodle_packs'][1] for k in ('GFPAK', 'Trinity', 'Frostbite')) else ''
         # The Mac host runs the game's own arm64 code natively and is built with the Xcode command-line tools, so it is taken only where both can run: an Intel Mac, or a Mac
         # without the tools (the app ships no toolchain and the Setup tab does not check for one), keeps the device route and its adb requirement, which works there today
         mac_host = sys.platform == 'darwin' and nsp.apple_silicon() and bool(shutil.which('xcrun'))
         self.oodle_mac = bool(self.oodle_why) and mac_host
+        if 'Frostbite' in self.oodle_why and not self.oodle_mac:   # its shaders are single resources deep in the bundles: only the split itself knows which, so there is no device job for them yet
+            raise BuildError(f"{self.app_name}'s shaders ({self.oodle_why}) are decoded by the game's own code in the Mac host: port it on a Mac with Apple silicon and the Xcode command-line tools")
         if self.oodle_why and sys.platform == 'darwin' and not self.oodle_mac:
             say('the Mac host cannot be built here (it needs a Mac with Apple silicon and the Xcode command-line tools): the shaders are decoded on the Android device, '
                 'so this port needs adb')

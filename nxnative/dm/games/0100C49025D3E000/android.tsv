@@ -1,0 +1,24 @@
+# EA SPORTS FC 27 on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Frostbite 2025.1.2 on SDK 22.2.0, NVN in a renderer NRO. The profile is seedds/nxnative's.
+# The port needs a Mac (the game's own Oodle decodes the shaders in the Mac host) and the zbic package (main is packed with ZBIC): python -m pip install zbic
+# 2026-12-24, AYN Thor (Adreno 740, Android 13) and AYN Odin 3 (Adreno 830, Android 15), German with the German commentary DLC, Turnip v27.0.0-R4-patch, update 1.8d.6523, offline:
+# - the start, the main menu, a Classic Match (1. FC Koeln v Moenchengladbach) with its presentation and the first minutes of play; on the Odin 3 a manager career up to its hub and the tactics
+#   page, and that career loaded after a restart. No [RED] line.
+# - 30 fps by default; 60 on the Thor in the match (p99 22 to 25 ms), where the match clock ran 7.4 times real time (7.5 is right for halves of 6 minutes).
+# - Sound recorded (DM_AUDIO_DUMP, 91 s of a match with commentary): no repeated and no silent blocks, no clipping; 0 underruns after the start.
+# - A whole match, 2 x 6 minutes: on the Odin 3 at 60 fps (p99 18 to 29 ms) to the menu after it, on the Thor at 30 fps into stoppage time. No [RED] line, 0 underruns.
+# Not played: a career match, player career, Ultimate Team and everything online, the system driver.
+status	playable
+tested	1.8d.6523 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15)
+readme_image	docs/images/ea-sports-fc-27.jpg
+readme_tag	v0.5.1
+package	org.nx2a.easportsfc27
+orientation	landscape
+pacing	fixed30
+env	DM_FPS_CHOICE=1
+# Uncompressed textures the game streams in beside the block-compressed ones (the players' skin colours) are uploaded from memory at their first use
+env	DM_NVN_CPU_TEX2D_FIRST_USE=1
+# UBWC only where no format-listed image needs another view format: by default 8 `[RED] view format 98 of a format-listed image` at the start, none with 2
+env	DM_VK_UBWC=2
+# The game's 6-channel AudioOut holds three blocks of 128 frames (8 ms). A device that asks for 240 frames twice in a row (AYN Thor) got 96 zeros every second time: a fifth of the sound was
+# missing (1,000 underruns, 2 s of zeros every 10 s). None with 10 ms held; the Odin 3 asks evenly and had none without it
+env	DM_AUDIO_AHEAD_MS=10
