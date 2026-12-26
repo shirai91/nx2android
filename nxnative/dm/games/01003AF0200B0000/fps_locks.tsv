@@ -1,0 +1,8 @@
+# Engine frame limits kept in game memory that the host raises to the frame-rate target (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the
+# profile header as DM_GAME_FPS_LOCKS). Each row runs only on its main build. ptr_off: a pointer at main + ptr_off to the object holding the field (0: the field is at
+# main + field); kind: FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32; copies: consecutive copies of the value; ptr2: a second pointer at that object + ptr2 (0 = none).
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Rune Factory: Guardians of Azuma 1.1.4: two Unreal console variables (r.DynamicRes.FrameTimeBudget in ms and t.MaxFPS), each with the game thread's copy and the render
+# thread's behind one pointer. Addresses from the FPSLocker-Warehouse config of this build (masagrator and contributors, v4, patches/01003AF0200B0000/A91A871F86DE1A93.yaml)
+a91a871f86de1a9355dd19f61c7ba74a	Unreal frame time budget	0x8f64d40	0x0	MS_F32	2	0
+a91a871f86de1a9355dd19f61c7ba74a	Unreal t.MaxFPS	0x8f9e470	0x0	FPS_F32	2	0
