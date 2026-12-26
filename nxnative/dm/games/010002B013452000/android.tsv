@@ -1,0 +1,20 @@
+# Doodle Games Bundle on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): Doodle God: Evolution and Doodle Mafia (JoyBits) in one program, chosen at its start. SDK 9.4.1.
+# It renders with OpenGL ES through the device's driver (gl_android.c), GLSL compiled at run time: no shader split, no translation.
+# Started from porter's provisional profile, no core change. AYN Odin 2 Mini (Snapdragon 8 Gen 2, Adreno 740, Android 13), base game 1.0.0, German, 2026-12-26:
+# - the logo film, the choice of the two games, Doodle God's menu, introduction and first page, Doodle Mafia's menu, introduction and first page; the choice and Doodle Mafia's
+#   beginning are still there after a kill and a new start.
+# - 107 s of sound recorded (DM_AUDREN_DUMP), 46 s of it not silent, Doodle Mafia's music and voices: no repeated block, no gap, no clipping, 0 underruns. Doodle God's was not recorded.
+# - DM_GL_WINDOW=1280x720: it makes its vi layer without a size and cuts its menus with a 1280x720 scissor in both modes; in a 1920x1080 window the main menu's buttons were cut off
+#   above and at the right, the fourth one missing.
+# - 30 or 60 fps: at both the logo film ends 11.2 to 11.3 s after the start, and the menu comes at the same time.
+# Not played: new elements, anything past the first pages, the shop, docked mode, touch.
+status	playable
+tested	v0 AYN Odin 2 Mini (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.doodlegamesbundle
+orientation	landscape
+vulkan_driver	turnip
+pacing	fixed30
+env	DM_FPS_CHOICE=1
+env	DM_GL_WINDOW=1280x720
+readme_image	docs/images/doodle-games-bundle.jpg
+readme_tag	v0.5.1
