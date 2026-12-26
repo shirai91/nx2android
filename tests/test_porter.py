@@ -301,6 +301,9 @@ class Experimental(unittest.TestCase):
             self._npdm(t, 0x37); nsp.require_64bit(t, 'a 64-bit game')
             self._npdm(t, 0x00)
             with self.assertRaisesRegex(BuildError, r'32-bit \(AArch32\)'): nsp.require_64bit(t, 'Rune Factory 4 Special')
+            nsp.require_64bit(t, 'a 32-bit game', {'arch': '32'})
+            self._npdm(t, 0x37)
+            with self.assertRaisesRegex(BuildError, 'its profile says arch 32'): nsp.require_64bit(t, 'a 64-bit game', {'arch': '32'})
         finally: shutil.rmtree(t, ignore_errors=True)
 
     def test_32bit_reused_provisional_profile_refused(self):   # a provisional profile an older porter wrote for a 32-bit game is not reused
@@ -314,11 +317,15 @@ class Experimental(unittest.TestCase):
         finally:
             os.environ.clear(); os.environ.update(environ); shutil.rmtree(t, ignore_errors=True)
 
-    def test_dynsyms_elf32_is_named(self):   # an AArch32 module's ELF32 dynamic entries read as 64-bit ones have no DT_SYMTAB: a ValueError that says so, not KeyError: 6
+    def test_dynsyms_elf32(self):   # an AArch32 module has 8-byte dynamic entries and 16-byte symbols; read as 64-bit ones they have no DT_SYMTAB
         sys.path.insert(0, str(REPO / 'nxnative/dm/tools')); import nso_syms
         img = bytearray(0x400); struct.pack_into('<I', img, 4, 0x100); img[0x100:0x104] = b'MOD0'; struct.pack_into('<i', img, 0x104, 0x100)
         for i, (tag, v) in enumerate([(1, 1), (1, 0x4b), (0x15, 0), (6, 0x300), (5, 0x340), (0, 0)]): struct.pack_into('<II', img, 0x200 + i * 8, tag, v)   # Elf32_Dyn
-        with self.assertRaisesRegex(ValueError, 'not a 64-bit NSO'): nso_syms.dynsyms(bytes(img))
+        img[0x341:0x34c] = b'nnMain\0glX\0'
+        struct.pack_into('<IIIBBH', img, 0x310, 1, 0x40, 8, 0x12, 0, 5); struct.pack_into('<IIIBBH', img, 0x320, 8, 0, 0, 0x20, 0, 0)   # Elf32_Sym: a global definition, a weak import
+        self.assertTrue(nso_syms.is_elf32(bytes(img)))
+        self.assertEqual(nso_syms.dynsyms(bytes(img)), [('nnMain', True, 1), ('glX', False, 2)])
+        with self.assertRaisesRegex(ValueError, 'not an NSO module'): nso_syms.dynsyms(bytes(img[:0x200]) + bytes(0x200))
 
     def test_crash_log(self):   # an error porter does not expect: the traceback goes to <build folder>/logs/crash.log, and the error is raised again
         t = Path(tempfile.mkdtemp(prefix='nx2a_test_crash_'))
