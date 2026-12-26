@@ -1,0 +1,20 @@
+# Atelier Escha & Logy: Alchemists of the Dusk Sky DX on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Brought up on 2026-12-26 on an AYN Odin 2 with MrPurple Turnip T30, base game 1.0.0. Porter's experimental port stopped at step 3/8: "AssertionError: jump table 18f128". The bounds check of
+# that table is cmp w3,#7; str w3,[x18,x11]; b.hi; ldrsw ..., and the rewriter knew the check only with the cmp and its b.hi side by side (core: patch_nso.py check_before_copy).
+# Played for over 45 minutes in three sessions without a crash: the prologue, saving and loading, the town, the atelier, synthesis, the first gathering area and battles.
+#
+# Power, on battery with the screen on, in the atelier: about 640 mA at 30 fps, about 850 mA at 60 fps (--fps60); the GPU needs 5 to 7 ms a frame at its 401 MHz clock.
+# The idle thread of the loading screen polled every millisecond; it now does so every 4 ms (patches.py): 2,200 wake-ups a second became 800.
+# Tried and left out, no gain here: TU_DEBUG=sysmem (644/666 mA without it, 641/641 with it at 30 fps; 838/860 and 874/867 at 60), DM_AUDREN_CATCHUP_FRAMES=200 (the sound the renderer
+# puts out is the same with and without catch-up frames, sample for sample), DM_VK_CROSS_BRIDGE=1 (no buffer crossed a memory pool chunk's end in 10 minutes of town, field and battles).
+status	playable
+tested	v0 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; MrPurple Turnip T30)
+package	org.nx2a.ateliereschalogy
+orientation	landscape
+pacing	fixed30
+readme_image	docs/images/atelier-escha-logy-dx.jpg
+readme_tag	v0.5.1
+
+# New pipelines are built at once. Built in the background, a draw is left out until its pipeline is ready, and on the first visit the atelier faded in as Escha alone in a black room for a few
+# frames (936 draws left out in the first minute with empty caches, none with this row). The build takes longer instead, mostly behind the black loading fade: the longest frame there is about 1.0 s, not 0.5 s
+env	DM_VK_ASYNC_PIPE=0

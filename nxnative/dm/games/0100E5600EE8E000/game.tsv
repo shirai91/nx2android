@@ -1,0 +1,42 @@
+# Atelier Escha & Logy: Alchemists of the Dusk Sky DX (Gust's engine, SDK 8.2.1, base game 1.0.0). Started from porter's generated profile (dm/games/profile_guess.py) and checked by hand
+# on 2026-12-26 against the survey: the modules (main, subsdk0 = NintendoSDK_movie, sdk), the 0 MB system resource from the NPDM, the heap main sets (below). Brought up on Android (android.tsv)
+
+# ---- Identity ----
+title_id	0100E5600EE8E000
+program_id	0100E5600EE8E000
+
+# ---- App ----
+name	Atelier Escha & Logy: Alchemists of the Dusk Sky DX
+ipa	AtelierEschaLogyAlchemistsOfTheDuskSkyDx.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=4bbb3b3455d306c691e29821e2999583	subsdk0=60c6edbbfcebd4176cc301d5d9cb5a6f	sdk=5fd4f531c1195e9e5510c9e73f22cd39
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk1 (other C++)
+modules	main subsdk0 sdk
+romfs_marker	Data/NX/Movie_EN/ending.mp4
+zip_store	.fp:.g1t:.gz:.mp4:.wbd:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Frame rate ----
+# The game asks for present interval 1 for its first second, then for 2 (30 fps on the Switch; from main+0x4b42b8). Its logic steps by the time that passed (main+0x441360: the tick since the
+# last frame, as a float of seconds, capped), so its speed is the same at 30 and at 60. Measured in the atelier on an AYN Odin 2: the ceiling fan turns once in 4.000 s, a blade passes every
+# 1.333 s, in both modes (12 s recordings, 364 and 719 frames). So the display paces the frames and 30 is the ceiling; porter's --fps60 lifts it
+present_interval	display
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/Data/=data /Event/=event /Event_EN/=eventen /Saves/=saves /Script/=script /Saves_EN/=savesen /DLC/=dlc
+shader_note	Atelier Escha & Logy: Alchemists of the Dusk Sky DX shaders
