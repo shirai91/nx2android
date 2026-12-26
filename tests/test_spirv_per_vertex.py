@@ -118,4 +118,30 @@ class PerVertexInterface(unittest.TestCase):
         self.assertTrue(any(a[2:] == (11, 3) for a in decorated), 'actual clip stores require the ClipDistance member')
 
 
+    def size_query_shader(self, mask, tex):
+        # A fragment shader: TXQ R0.. = the dimensions of the texture with handle 8 (texture slot 0) at level 0, then EXIT with R0-R3 as colour target 0.
+        code = bytearray(0x80)
+        struct.pack_into('<I', code, 0, 0x62 | (5 << 10))
+        struct.pack_into('<I', code, 72, 0xf)
+        txq = int('1101111101001' + '0' * 51, 2) | (255 << 8) | (7 << 16) | (1 << 22) | (mask << 31) | (8 << 36)
+        struct.pack_into('<2Q', code, 0x58, txq, 0xe30000000007000f)
+        key = f'txq-{mask}-{"-".join(tex.values())}'
+        binary = self.out / f'{key}.bin'; binary.write_bytes(code)
+        job = dict(key=key, stage='fs', code=str(binary), tex=tex, img={}, attr={}, fout={}, debug=False, reduced=True)
+        jobs = self.out / f'{key}.json'; jobs.write_text(json.dumps([job]), encoding='utf-8')
+        subprocess.run(['dotnet', str(self.out / 'xlate/dmsh_xlate.dll'), str(jobs), str(self.out)], check=True, capture_output=True)
+        data = (self.out / f'{key}.spv').read_bytes(); words = struct.unpack(f'<{len(data) // 4}I', data)
+        ops = []; i = 5
+        while i < len(words):
+            n, op = words[i] >> 16, words[i] & 0xffff
+            self.assertGreater(n, 0)
+            ops.append((op, words[i + 1:i + n])); i += n
+        return [a[2] for op, a in ops if op == 25], [a[3] for op, a in ops if op == 81]   # OpTypeImage's dimension, OpCompositeExtract's component
+
+    def test_a_size_query_for_a_depth_is_no_2d_one(self):
+        # Without a type in the answer table the texture was 2D, and component 2 was read out of a 2-component size: invalid SPIR-V, which crashed Turnip's compiler
+        self.assertEqual(self.size_query_shader(7, {}), ([2], [0, 1, 2]))   # Dim 3D
+        self.assertEqual(self.size_query_shader(3, {}), ([1], [0, 1]))   # width and height alone: still 2D
+        self.assertEqual(self.size_query_shader(7, {'0': '2darray'}), ([1], [0, 1, 2]))   # a known type stays
+
 if __name__ == '__main__': unittest.main()
