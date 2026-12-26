@@ -13,7 +13,7 @@ TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/tools'
 sys.path.insert(0, str(TOOLS))
 import nso_asm
 
-NAMES = ('emit', 'here', 'emit_tp', 'emit_key_addr', 'emit_slot_addr', 'pick', 'site_slot_copy', 'site_sysreg_read', 'site_tpidr_write')
+NAMES = ('emit', 'here', 'emit_tp', 'emit_key_addr', 'emit_slot_addr', 'pick', 'site_slot_copy', 'site_sysreg_read', 'site_tpidr_write', 'below', 'emit_below')
 PATCH_OFF, KEY_PAGE_OFF, SITE = 0x5130000, 0x5140000, 0x3e333c8
 TP, BLOCK, SP = 0x7000000000, 0x7100000000, 0x7200000000          # bionic's thread pointer, the guest thread's slot block (TLS_SLOT_APP), the stack pointer
 KEY_INDEX = {k: i for i, k in enumerate(('K18', 'KTLS', 'KTLR', 'KGATE'))}
@@ -24,7 +24,7 @@ md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
 def build(word, target):
     """The rewrite block for the instruction word at SITE → its words"""
     scope = {k: getattr(nso_asm, k) for k in dir(nso_asm) if k.isupper()}
-    scope.update(struct=struct, patch=bytearray(), fix=[], PATCH_OFF=PATCH_OFF, KEY_PAGE_OFF=KEY_PAGE_OFF, KEY_INDEX=KEY_INDEX, TARGET=target)
+    scope.update(struct=struct, patch=bytearray(), fix=[], PATCH_OFF=PATCH_OFF, KEY_PAGE_OFF=KEY_PAGE_OFF, KEY_INDEX=KEY_INDEX, TARGET=target, FREED=0)
     tree = ast.parse((TOOLS / 'patch_nso.py').read_text())
     exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in NAMES], type_ignores=[]), 'patch_nso.py', 'exec'), scope)
     (ins,) = md.disasm(struct.pack('<I', word), SITE)
