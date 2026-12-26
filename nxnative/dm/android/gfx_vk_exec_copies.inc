@@ -26,6 +26,7 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
     vk_end_pass_land();
     vkimg_t *im = vk_tex(c->tex); const vkfmt_t *f = vk_fmt(c->tex->d.format);
     if (!im || !f) return;
+    vk_rs_use(im, to_texture);
     if (c->r.width <= 0 || c->r.height < 0 || c->r.depth < 0) { VKRED_ONCE(72, "buffer ↔ texture copy with an invalid extent: skipped"); return; }
     unsigned bw = f->bw ? f->bw : 1, bh = f->bh ? f->bh : 1;
     uint32_t w = (uint32_t)c->r.width, h = (uint32_t)(c->r.height ? c->r.height : 1), depth = (uint32_t)(c->r.depth ? c->r.depth : 1);
@@ -372,8 +373,8 @@ static void copy_t2t(const p_copy_t2t *c) {
         if (s && d) {
             int s_att = -1, d_att = -1;
             for (int i = 0; i < 9; i++) {
-                if (P_att[i].im == s) s_att = i;
-                if (P_att[i].im == d) d_att = i;
+                if (P_att[i].im && (P_att[i].im == s || P_att[i].im == s->rs)) s_att = i;   // (rs: the 3D resolution's small image)
+                if (P_att[i].im && (P_att[i].im == d || P_att[i].im == d->rs)) d_att = i;
             }
             if (s_att < 0 && d_att < 0) {
                 // Neither source nor destination is in the deferred clear pass; run copy outside it without committing.
@@ -389,7 +390,7 @@ static void copy_t2t(const p_copy_t2t *c) {
                 c->dr.xoffset == 0 && c->dr.yoffset == 0 && c->dr.width == (int32_t)d->w && c->dr.height == (int32_t)d->h) {
                 VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
                 if (ss.mipLevel == 0 && ss.baseArrayLayer == 0 && ds.mipLevel == 0 && ds.baseArrayLayer == 0) {
-                    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, d); vk_img_barrier_all(cb); d->gpu_w = 1;
+                    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, d); vk_img_barrier_all(cb); d->gpu_w = 1; if (d->rs) rs_set(d, 0);
                     VkImageSubresourceRange rg = {d->aspect, 0, 1, 0, 1};
                     VkClearDepthStencilValue v = P_da.clearValue.depthStencil;
                     if (d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) v.stencil = P_sa.clearValue.depthStencil.stencil;
@@ -407,6 +408,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!s || !d) return;
     const vkfmt_t *sf = vk_fmt(c->src->d.format), *df = vk_fmt(c->dst->d.format);
     if (!sf || !df) return;
+    if (g_rs_live) { if (rs_copy(c, s, d)) return; vk_rs_use(s, 0); vk_rs_use(d, 1); }
     vk_watch(s, "copy source"); vk_watch(d, "copy destination");
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, s); vk_tex_prepare(cb, d); vk_img_barrier_all(cb);
     VkImageSubresourceLayers ss = sub_of(s, &c->sv, c->has_sv, c->sr.zoffset), ds = sub_of(d, &c->dv, c->has_dv, c->dr.zoffset);
@@ -497,6 +499,7 @@ static void copy_t2t(const p_copy_t2t *c) {
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
     vkimg_t *im = vk_tex(c->tex); if (!im) return;
+    vk_rs_use(im, 1);
     VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, im); vk_img_barrier_all(cb); im->gpu_w = 1;
     VkImageSubresourceLayers l = sub_of(im, &c->view, c->has_view, c->r.zoffset);
     VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
