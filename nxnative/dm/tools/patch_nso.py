@@ -42,7 +42,16 @@ FAR, FRONT = NEAR_PATCH_OFF > 0x7000000, 0x2000000
 # order, so the last site's stub ends up about as far from it as the text is long. The first pass tries the gap that keeps every site in reach; when the patch area does not fit there
 # (Monster Hunter Rise: 3.6 MB), the rewriter runs again with exactly the size it needs (DM_PATCH_FRONT, set only by that rerun) and B() checks every branch
 BIG_TEXT = FAR and segs[0][2] + FRONT > 0x8000000 - 0x10000
-if BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x8000000 - 0x10000 - segs[0][2]) & ~0xFFFF
+# A text longer than the reach itself (Minecraft 1.26.45 main: 257 MB) keeps sites no patch area reaches with one B, wherever it sits: those jumps go through islands, single B words in the
+# alignment padding between functions ("Islands" below). The patch area's place only decides how many need one, so it gets a fixed gap
+HUGE_TEXT = FAR and segs[0][2] > 0x8000000 - 0x20000
+# Where ro, data and bss are small, a second patch area right after the image (BACK_OFF: after bss, the key page and the frame step page) reaches what the front one does not (TWO: EA SPORTS FC 27's
+# main, 185 MB of text without unwind entries, so without padding to find). Sites below SPLIT use the front area, the others the back one, each with its branches back; SPLIT leaves 1 MB for a stub's
+# exits past its site, and B() checks every branch
+BACK_OFF = (NEAR_PATCH_OFF + 0x4000 + 0xFFFF) & ~0xFFFF
+SPLIT = 0x8000000 - 0x1000000 - 0x100000
+TWO = HUGE_TEXT and BACK_OFF - 0x8000000 + 0x100000 <= SPLIT
+if BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x1000000 if HUGE_TEXT else (0x8000000 - 0x10000 - segs[0][2]) & ~0xFFFF)
 IMG = bytearray(segs[2][1] + segs[2][2] + (0 if FAR else bss))
 for i, (fo, mo, sz) in enumerate(segs):
     raw = d[fo:fo + csz[i]]
@@ -89,6 +98,7 @@ if BUILD_ID in PATCHES['FRAME_STEP'] and NAME == 'main':
     FS_STATE_OFF = KEY_PAGE_OFF + 0x4000
     if FAR: IMAGE_SIZE = FS_STATE_OFF + 0x4000   # patch area before the base: the state page is one more zero page of the image (the loaders map IMAGE_SIZE read-write; Astral Chain 1.0.1)
     else: PATCH_OFF = max(PATCH_OFF, (FS_STATE_OFF + 0x4000 + 0xFFFF) & ~0xFFFF)
+assert not TWO or IMAGE_SIZE <= BACK_OFF, 'the back patch area overlaps the key page or the frame step page'
 cuts = list(PATCHES['CUTS'].get(BUILD_ID, []))
 for off, ob, nb, why in cuts:
     ob, nb = bytes.fromhex(ob), bytes.fromhex(nb)
@@ -101,6 +111,11 @@ KEY_INDEX = {k: i for i, k in enumerate(('K18', 'KTLS', 'KTLR', 'KGATE'))}
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
 patch = bytearray(); fix = []; gates = []; stats = {}
 def stat(k): stats[k] = stats.get(k, 0) + 1
+patch_front, patch_back, FRONT_OFF = patch, bytearray(), PATCH_OFF
+def use_area(a):
+    """What follows goes into the patch area that reaches the code at a: patch and PATCH_OFF are that area's (always the only one, unless TWO)"""
+    global patch, PATCH_OFF
+    patch, PATCH_OFF = (patch_back, BACK_OFF) if TWO and a >= SPLIT else (patch_front, FRONT_OFF)
 def here(): return PATCH_OFF + len(patch)
 def emit(w, kind=None):
     if kind: fix.append((len(patch), kind))
@@ -474,11 +489,12 @@ _, penc, cenc, tenc = IMG[ehs:ehs + 4]
 o = ehs + 4
 _, s = rd(o, penc); o += s
 nfde, s = rd(o, cenc); o += s
-starts = set()
+starts = set(); fdes = []
 for _ in range(nfde):
     a, s = rd(o, tenc); o += s
-    _, s = rd(o, tenc); o += s
+    f, s = rd(o, tenc); o += s
     starts.add(a)
+    if HUGE_TEXT: fdes.append((a, f))
 starts = sorted(x for x in starts if x < TEXT_END)
 
 # ---- Linear scan to find all rewrite points (not relying on register read/write reports) ----
@@ -487,6 +503,57 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nso_code
 DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md)
 CODE_RANGES = list(zip([0] + [e for _, e in DATA_BLOCKS], [s for s, _ in DATA_BLOCKS] + [TEXT_END]))
+
+# ---- Islands (HUGE_TEXT only) ----
+# A jump between a site and its stub that no single B reaches goes over B words in the text's own padding. Padding is a gap of one to three words between the end of one function's unwind
+# entry and the start of the next one's, at a 16-byte boundary, that holds nothing but zeros (udf) or nops: no path runs through it and nothing reads it (Minecraft main: about 22,000 words in every 16 MB)
+def padding_words():
+    R = []
+    for a, f in fdes:
+        # an FDE: length u32, CIE pointer u32, first address (sdata4 from itself, the encoding the compilers use), length u32; another encoding does not give back the table's address
+        if a >= TEXT_END: continue
+        pb, size = struct.unpack_from('<iI', IMG, f + 8)
+        assert f + 8 + pb == a, f'islands: the unwind entry {f:#x} is not pc-relative sdata4'
+        R.append((a, a + size))
+    R.sort(); out, end = [], 0
+    for a, b in R:
+        if 0 < a - end <= 12 and a % 16 == 0 and end % 4 == 0 and not any(s < a and end < e for s, e in DATA_BLOCKS):
+            if all(w in (0, 0xD503201F) for w in struct.unpack_from(f'<{(a - end) // 4}I', IMG, end)): out += range(end, a, 4)
+        end = max(end, b)
+    return out
+class Islands:
+    """Free padding words, each taken once. take_up(a): the lowest free one at or above a; take_down(a): the highest at or below a (None when there is none)"""
+    def __init__(self, words):
+        self.w, n = words, len(words); self.up, self.dn = list(range(n + 1)), list(range(n + 1))   # dn is shifted by one: dn[i + 1] for word i, 0 = none
+        self.by_target, self.used = {}, 0
+    @staticmethod
+    def root(t, i):
+        r = i
+        while t[r] != r: r = t[r]
+        while t[i] != r: t[i], i = r, t[i]
+        return r
+    def take(self, i): self.up[i] = i + 1; self.dn[i + 1] = i; self.used += 1; return self.w[i]
+    def take_up(self, a, most):
+        i = self.root(self.up, bisect.bisect_left(self.w, a))
+        return self.take(i) if i < len(self.w) and self.w[i] <= most else None
+    def take_down(self, a, least):
+        i = self.root(self.dn, bisect.bisect_right(self.w, a))
+        return self.take(i - 1) if i and self.w[i - 1] >= least else None
+import bisect
+REACH = (1 << 27) - 4
+islands = Islands(padding_words()) if HUGE_TEXT and not TWO else None
+direct = B   # nso_asm.py's, without an island
+def B(frm, to):
+    if not islands or -REACH <= to - frm <= REACH: return direct(frm, to)
+    for w in islands.by_target.get(to, ()):   # one to the same place in reach
+        if abs(w - frm) <= REACH: return direct(frm, w)
+    lo, hi = max(frm, to) - REACH, min(frm, to) + REACH   # where one island does it: the lowest free one, which leaves the higher ones to the sites farther up
+    w = islands.take_up(lo, hi) if lo <= hi else None
+    if w is None: w = islands.take_down(frm + REACH, frm + 4) if to > frm else islands.take_up(frm - REACH, frm - 4)   # several: as far as it goes, then on from there
+    assert w is not None, f'no free padding word for an island between {frm:#x} and {to:#x}'
+    struct.pack_into('<I', IMG, w, B(w, to))
+    islands.by_target.setdefault(to, []).append(w)   # only now: on its own way on, w must not find itself
+    return direct(frm, w)
 md_lite = Cs(CS_ARCH_ARM64, CS_MODE_ARM)   # no details: the x18 scan reads only the operand text
 R18 = re.compile(r'\b[xw]18\b')
 def x18_words(lo, hi):
@@ -1070,12 +1137,12 @@ if far_into:   # functions analysed in pieces (pieces above): their far b / bl, 
 
 def put_branch(at, to): struct.pack_into('<I', IMG, at, B(at, to))
 for wseg in windows:
-    st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
+    use_area(wseg[0].address); st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
 for parts in retries:
-    st = site_retry_window(parts); stat('retry_window'); put_branch(parts[0][0][0].address, st)
+    use_area(parts[0][0][0].address); st = site_retry_window(parts); stat('retry_window'); put_branch(parts[0][0][0].address, st)
 for a in sorted(kinds):
     if a in done: continue
-    k, arg = kinds[a]
+    use_area(a); k, arg = kinds[a]
     ins = dis(struct.unpack_from('<I', IMG, a)[0], a)
     if k == 'x18':
         m = ins.mnemonic
@@ -1120,7 +1187,7 @@ for off, oid, ow, why in obs:
     after_bl = off >= 4 and struct.unpack_from('<I', IMG, off - 4)[0] >> 26 == 0x25
     assert off in set(starts) or after_bl or scratch_dead(off), f'observation gate neither at a function entry, after a bl nor before a call with x9–x17 unread {off:#x}'
     assert off < TEXT_END and off not in kinds and not any(lo <= off < hi for wseg in windows for lo, hi in [(wseg[0].address, wseg[-1].address + 4)]), f'observation gate conflicts with a rewrite site {off:#x}'
-    put_branch(off, site_obs(off, oid, w)); stat('obs')
+    use_area(off); put_branch(off, site_obs(off, oid, w)); stat('obs')
 
 # ---- Frame step in whole vsyncs (the mains whose patch file has FRAME_STEP: The Legend of Zelda: Tears of the Kingdom 1.4.3, Breath of the Wild 1.9.0, Hyrule Warriors: Age of Calamity 1.3.0
 # and Paper Mario: The Thousand-Year Door 1.0.1; host only) ----
@@ -1148,7 +1215,7 @@ if BUILD_ID in FRAME_STEP and NAME == 'main':
         for i, w in enumerate(words): struct.pack_into('<I', IMG, off + 4 * i, w)
         cuts.append((off, old.hex(), bytes(IMG[off:off + 4 * len(words)]).hex(), why)); stat('frame_step')
 if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patches.py)
-    fs = types.SimpleNamespace(here=here, emit=emit, site=fs_site, put=fs_put, state=FS_STATE_OFF, render_scale=0)
+    use_area(0); fs = types.SimpleNamespace(here=here, emit=emit, site=fs_site, put=fs_put, state=FS_STATE_OFF, render_scale=0)
     FRAME_STEP[BUILD_ID](fs); RENDER_SCALE = fs.render_scale
 
 # ---- Spin waits (every module) ----
@@ -1324,7 +1391,7 @@ def spin_region(T, bes):
     return {'T': T, 'R': sorted(R), 'nodes': nodes, 'valid': valid}
 def spin_emit(g):
     T, R, nodes, valid = g['T'], g['R'], g['nodes'], g['valid']
-    cpy, fixes, tramp = {}, [], {}
+    use_area(T); cpy, fixes, tramp = {}, [], {}
     for i, a in enumerate(R):
         n = nodes[a]; cpy[a] = here(); x = n['ins'][0]
         if n['kind'] == 'rmw':
@@ -1367,13 +1434,16 @@ if os.environ.get('DM_SPIN_LIST'):
 
 os.makedirs(outdir, exist_ok=True)
 P = lambda ext: os.path.join(outdir, f'{NAME}.{ext}')
-if FAR:   # patch area before the base: file = text + ro + data (padded to 16K) + patch area
+use_area(0)
+BACK_LEN = (len(patch_back) + 0x3FFF) & ~0x3FFF
+if FAR:   # patch area before the base: file = text + ro + data (padded to 16K) + patch area (TWO: the front one padded to 16K, then the back one)
     if BIG_TEXT and len(patch) > FRONT - 0x4000 and 'DM_PATCH_FRONT' not in os.environ:
         need = (len(patch) + 0x4000 + 0xFFFF) & ~0xFFFF
         print(f'{NAME}: patch area of {len(patch):#x} bytes does not fit in {FRONT:#x} before the base; rewriting again with {need:#x}', flush=True)
         os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, DM_PATCH_FRONT=hex(need)))
+    if BACK_LEN: IMAGE_SIZE = BACK_OFF + BACK_LEN
     assert len(patch) <= FRONT - 0x4000, f'patch area of {len(patch):#x} bytes does not fit in the {FRONT:#x} before the base'
-    open(P('patched.bin'), 'wb').write(IMG + bytearray(FILE_IMAGE_LEN - len(IMG)) + patch)
+    open(P('patched.bin'), 'wb').write(IMG + bytearray(FILE_IMAGE_LEN - len(IMG)) + patch + (bytearray(-len(patch) & 0x3FFF) + patch_back + bytearray(BACK_LEN - len(patch_back)) if BACK_LEN else b''))
 else:
     open(P('patched.bin'), 'wb').write(IMG + bytearray(PATCH_OFF - len(IMG)) + patch)
 import hashlib
@@ -1382,6 +1452,7 @@ with open(os.path.join(outdir, 'build_src.sha256'), 'w') as f:   # the same for 
 with open(P('fixups.tsv'), 'w') as f:
     f.write(f'# PATCH_OFF\t{PATCH_OFF:#x}\n# KEY_PAGE_OFF\t{KEY_PAGE_OFF:#x}\n# KEY_PAGE_SIZE\t0x4000\n# TEXT_END\t{TEXT_END:#x}\n# RO_OFF\t{RO_OFF:#x}\n# DATA_OFF\t{DATA_OFF:#x}\n')
     if FAR: f.write(f'# IMAGE_SIZE\t{IMAGE_SIZE:#x}\n# FILE_IMAGE_LEN\t{FILE_IMAGE_LEN:#x}\n')   # patch area before the base (negative PATCH_OFF): whole image size, length of the image part of the file
+    if BACK_LEN: f.write(f'# BACK_OFF\t{BACK_OFF:#x}\n# BACK_LEN\t{BACK_LEN:#x}\n')   # the back patch area (TWO): its place in the image; the last BACK_LEN bytes of the file
     for k in KEY_INDEX: f.write(f'# KEY_{k}_IDX\t{KEY_INDEX[k]}\n')
     if FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
     if RENDER_SCALE: f.write('# RENDER_SCALE\t1\n')   # a render-scale stub reads state +0x10 (the loader ignores the key; dm/games/settings.py offers the setting by it)
@@ -1402,5 +1473,6 @@ with open(P('cuts.tsv'), 'w') as f:
 with open(P('obs.tsv'), 'w') as f:
     f.write(f'# BUILD_ID\t{BUILD_ID}\n')
     for off, oid, ow, why in obs: f.write(f'{off:#x}\t{oid}\t{ow}\t{why}\n')
-print(NAME, stats, 'cuts', len(cuts), 'obs', len(obs), 'patch', len(patch), 'PATCH_OFF', hex(PATCH_OFF), 'slot_refs', len(fix), 'gates', len(gates))
+print(NAME, stats, 'cuts', len(cuts), 'obs', len(obs), 'patch', len(patch), 'PATCH_OFF', hex(PATCH_OFF), *(('back', len(patch_back), 'BACK_OFF', hex(BACK_OFF)) if BACK_LEN else ()), 'slot_refs', len(fix), 'gates', len(gates))
+if islands: print(NAME, f'islands: {islands.used} of {len(islands.w)} padding words')
 if DATA_BLOCKS: print(NAME, 'data blocks left alone:', ', '.join(f'{s:#x}..{e:#x}' for s, e in DATA_BLOCKS))
