@@ -75,6 +75,8 @@ uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw,
 uint32_t *spv_gs_split(const uint32_t *w, uint32_t nw, int mode, uint32_t *onw, char *why, size_t nwhy);
 uint32_t vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 void vk_init(void);   // once, from mtl_init or the first use
+PFN_vkGetInstanceProcAddr vk_loader_gipa(void);   // the loader vk_init uses (DM_VK_DRIVER's through adrenotools, else the system's), for a Vulkan game's own instance (vk_android.c)
+void *vk_loader_lib(void);
 
 // ---- memory pools (gfx_vk_core.c): the guest's pool memory is GPU memory (AHardwareBuffer mapped over it) ----
 typedef struct { uint64_t lo, hi; VkBuffer buf; VkDeviceMemory mem; void *ahb; int zero_copy, noncoherent; uint8_t *shadow, *baseline; uint64_t serial, base, end; int flags, synced, baseline_complete; uint64_t stamp, stamp0; const void *span; uint64_t boff; void *slab; uint32_t slot; int used, lazy; uint32_t lazy_n; uint64_t lazy_at, left; int has_inner; } vkpool_t;   // used: vk_pool_of has found it (DM_VK_MEMLOG); lazy: 1, no buffer until the GPU first uses it (pool_back), 2, that failed for good; lazy_n, lazy_at: failed tries, no try before (pool_ns); left: a length from lo that covers the pages a failed try left on a buffer it dropped (copied back when the pool is removed, unless a later try covered them); has_inner: another (smaller) pool was made over memory inside it, so an address in it may be that pool's (sticky; pool_find answers it only from the locked search); boff: [lo, hi) is at this offset of buf (a slab slot; 0 otherwise); serial: unique per pool made (caches of views over a pool's buffer key on it); [base, end): the game's pool, of which [lo, hi) is one chunk (ZC_CHUNK); flags: the NVN pool's (vk_pool_set_flags); baseline: last synchronized GPU-copy contents; baseline_complete: refreshed by a full completion merge, consumed by the next sync; synced, stamp, stamp0, span: a copied pool's incremental sync
@@ -151,6 +153,7 @@ struct vkimg {
     tex_t *bc_tex; int bc_seeded;   // and, for an image of a BC format the device lacks, its texture until vk_bc_seed reads the blocks from guest memory, and whether it ran
     int bc_tried;                   // a block-compressed image: a stand-in was tried for it (one attempt: one log line, no image made at every pass)
     uint64_t pool; int64_t off, size; int flags;   // its storage (pool, offset, layout size) and NVN texture flags: images over the same memory find each other
+    int top_down;                   // a Vulkan or GL game's frame (vk_image_from_ahb): its first row is the top one, whatever NVN's window origin says (gfx_vk_present.c image_bottom_up)
     uint32_t pix;                     // 1 + its place among its pool's images (gfx_vk_tex.c imgpool); 0: in none
     struct vkimg *ovl[8]; int novl;   // the other images over some of the same memory (a texture of another description over it: on the Switch it sees these texels)
     uint64_t wseq, rseen;             // when it was last rendered to (gfx_vk_tex.c g_wseq); the newest overlapping write already reported

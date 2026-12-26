@@ -505,7 +505,7 @@ class Port:
         nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g) for ver in self.versions}
-        for d in self.dirs.values(): nsp.require_64bit(d / 'ExeFS', f'{g.get("name", g.id)} ({g.id})')
+        for d in self.dirs.values(): nsp.require_64bit(d / 'ExeFS', f'{g.get("name", g.id)} ({g.id})', g)
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
         if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
         if bad:
@@ -615,6 +615,9 @@ class Port:
         # OpenGL ES: the device's own GL driver runs it (dm/android/gl_android.c); no shaders to translate, the game compiles its GLSL ES at run time
         self.gl = gfx == 'gl'
         if self.gl: say(f"{self.app_name} renders with OpenGL ({src['graphics'][1]}): the Android host hands its GL calls to the device's OpenGL ES driver"); return
+        # Vulkan: the game's own calls go to the device's Vulkan driver (dm/android/vk_android.c); its SPIR-V is passed through, no shaders to translate
+        self.vk_guest = gfx == 'vulkan'
+        if self.vk_guest: say(f"{self.app_name} renders with Vulkan ({src['graphics'][1]}): the Android host hands its Vulkan calls to the device's Vulkan driver"); return
         if gfx != 'nvn': raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): the Android host replays NVN or OpenGL ES only so far')
         import ue3
         self.ue3_packages = {}
@@ -1179,7 +1182,11 @@ class Port:
     # ---- rewrite: patch_nso.py for the Android host's thread slots ----
     def rewrite(self):
         self.patched = self.aw / f'patched_{self.pkg_ver}'   # beside, not over, an iOS build's patched_<version>: the rewrite's reuse key does not include the target
-        nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', self.patched, dict(self.env, DM_TARGET='android'), self.logs, self.g)
+        env = dict(self.env, DM_TARGET='android')
+        if self.g.get('arch', '64') == '32' and self.tools.get('ndk'):   # the NDK's clang assembles the Thumb functions' ARM equivalents (arm32_thumb.py)
+            c = next(iter(sorted(Path(self.tools['ndk']).glob('toolchains/llvm/prebuilt/*/bin/clang*'), key=lambda f: len(f.name))), None)
+            if c: env['NX2A_CLANG'] = str(c)
+        nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', self.patched, env, self.logs, self.g)
         if self.derived or self.provisional:   # the keys that need the rewritten modules (upstream's provisional steps)
             nsp.provisional_prep(PY, NXNATIVE, self.env, self.logs, self.g)
             self.g = nsp.refine_after_rewrite(self.g, self.game, self.patched)
@@ -1188,9 +1195,9 @@ class Port:
 
     # ---- shaders: upstream's split, then SPIR-V for the Vulkan backend ----
     def shaders(self):
-        if getattr(self, 'gl', False):   # an OpenGL ES game: the driver compiles its shaders on the device
+        if getattr(self, 'gl', False) or getattr(self, 'vk_guest', False):   # an OpenGL ES or Vulkan game: the driver compiles its shaders on the device
             self.dmsv = None
-            for st in ('shader split', 'Vulkan shaders'): PROG.stage(st); PROG.end('none: the game renders with OpenGL ES')
+            for st in ('shader split', 'Vulkan shaders'): PROG.stage(st); PROG.end('none: the game renders with ' + ('OpenGL ES' if self.gl else 'Vulkan'))
             return
         sv = self.versions
         pkg = self.work / 'shader' / 'pkg'
@@ -1295,7 +1302,7 @@ class Port:
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
                 + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
-                + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
+                + (['--game-mode-performance'] if getattr(self, 'gl', None) is False and not getattr(self, 'vk_guest', False) else [])   # only NVN implements the mode's pacing policy; GL and Vulkan games keep OEM interventions
                 + (['--wake-lock'] if self.local_play() else [])   # WAKE_LOCK only in a port with local play (the Wi-Fi lock, lan_android.c)
                 + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
                 self.logs / 'android_apk.log', env=self.env)
@@ -1374,7 +1381,8 @@ class Port:
                              aoc=self.aoc, sysdata=self.sysdata, romfs_mods=getattr(self, 'mod_romfs', []), language=self.lang, languages=self.languages, package=self.package,
                              env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else [])
                              + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else []) + ([f'DM_PRESENT_ASPECT={self.o.aspect}'] if self.o.aspect else [])
-                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings=TOUCH_SETTINGS if self.o.touch else None,
+                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else [])
+                             + (['DM_VK_GUEST=1'] if getattr(self, 'vk_guest', False) else []), settings=TOUCH_SETTINGS if self.o.touch else None,
                              files={**self.fps_files, **font_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)

@@ -1346,6 +1346,9 @@ static int lp_ready(void) {
     g_lp.bad = 0; VKLOG("latency probe: on (%dx%d copies of each frame; a controller press starts a probe)", LP_W, LP_H);
     return 1;
 }
+// NVN's lower-left origin is about the images NVN draws. A Vulkan or GL game's frame (vk_image_from_ahb) has its first row at the top whatever the origin says: Muv-Luv REMASTERED
+// draws with Vulkan and creates an NVN device for its movie decoder, whose default origin (lower left) turned every frame after its first two logos upside down
+static int image_bottom_up(const vkimg_t *im) { return !im->top_down && vk_window_bottom_up(); }
 static void lp_copy(VkCommandBuffer cb, uint32_t k, vkimg_t *im, int cx, int cy, int cw, int ch, uint64_t ticket) {   // after the frame's blit, in its command buffer
     g_lp.slot[k] = 0;
     if (!g_lp.on || !ticket || !lp_ready()) return;
@@ -1354,7 +1357,7 @@ static void lp_copy(VkCommandBuffer cb, uint32_t k, vkimg_t *im, int cx, int cy,
       if (bx[2] > 0 && bx[3] > 0 && bx[0] >= 0 && bx[1] >= 0 && bx[0] + bx[2] <= cw && bx[1] + bx[3] <= ch) { cx += bx[0]; cy += bx[1]; cw = bx[2]; ch = bx[3]; } }
     barrier(cb, g_lp.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {LP_W, LP_H, 1}}};
-    if (vk_window_bottom_up()) { b.srcOffsets[0].y = cy + ch; b.srcOffsets[1].y = cy; }
+    if (image_bottom_up(im)) { b.srcOffsets[0].y = cy + ch; b.srcOffsets[1].y = cy; }
     vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, g_lp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
     barrier(cb, g_lp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy c = {(VkDeviceSize)LP_W * LP_H * 4 * k, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {LP_W, LP_H, 1}};
@@ -1443,7 +1446,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     int pic[4], dr[4], sp[4]; ov_fit(dm_overlay_display(), present_aspect(), cw, ch, (int)g_sext.width, ah, pic, dr, sp);
     int dx = dr[0], dy = dr[1], dw = dr[2], dh = dr[3];
     // the part of the frame shown (all of it but with Fill): its rows from the top as shown, which a bottom-up window image (gfx_vk_exec.c) stores from its bottom
-    cy = vk_window_bottom_up() ? cy + ch - sp[1] - sp[3] : cy + sp[1]; cx += sp[0]; cw = sp[2]; ch = sp[3];
+    cy = image_bottom_up(im) ? cy + ch - sp[1] - sp[3] : cy + sp[1]; cx += sp[0]; cw = sp[2]; ch = sp[3];
     vk_pic_set((float)pic[0] / g_sext.width, (float)pic[1] / g_sext.height, (float)pic[2] / g_sext.width, (float)pic[3] / g_sext.height);
     if (im->layout == VK_IMAGE_LAYOUT_UNDEFINED) { barrier(cb, im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL); im->layout = VK_IMAGE_LAYOUT_GENERAL; }   // an imported frame buffer, first shown (gl_android.c)
     int external = dm_external_active();
@@ -1474,7 +1477,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
         sr_push pc = {{1.0f / im->w, 1.0f / im->h, (float)im->w, (float)im->h},
                       {(float)dx * 2 / g_sext.width - 1, (float)dy * 2 / g_sext.height - 1, (float)(dx + dw) * 2 / g_sext.width - 1, (float)(dy + dh) * 2 / g_sext.height - 1},
                       {(float)cx / im->w, (float)cy / im->h, (float)(cx + cw) / im->w, (float)(cy + ch) / im->h},
-                      vk_window_bottom_up() ? 1.0f : 0.0f, (float)sh / 100.0f};
+                      image_bottom_up(im) ? 1.0f : 0.0f, (float)sh / 100.0f};
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_sr.pipe);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_sr.layout, 0, 1, &g_sr.set[k], 0, NULL);
         vkCmdPushConstants(cb, g_sr.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
@@ -1496,7 +1499,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, tgt, rg};
           vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &cb_waw); }
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
-        if (vk_window_bottom_up()) { b.srcOffsets[0].y = cy + ch; b.srcOffsets[1].y = cy; }   // lower-left origin: the window image is stored bottom-up (gfx_vk_exec.c)
+        if (image_bottom_up(im)) { b.srcOffsets[0].y = cy + ch; b.srcOffsets[1].y = cy; }   // lower-left origin: the window image is stored bottom-up (gfx_vk_exec.c)
         vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, tgt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
         lay = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         if (ovon) {
@@ -1755,7 +1758,7 @@ vkimg_t *vk_image_from_ahb(AHardwareBuffer *ahb, uint32_t w, uint32_t h) {
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ded, ap.allocationSize, mt};
     if (vkAllocateMemory(V.dev, &ai, NULL, &im->mem) || vkBindImageMemory(V.dev, im->img, im->mem, 0)) { VKRED_ONCE(94, "importing a GL frame buffer into Vulkan failed");
         if (im->mem) vkFreeMemory(V.dev, im->mem, NULL); vkDestroyImage(V.dev, im->img, NULL); free(im); return NULL; }   // (tried again at the next frame: nothing of this one stays)
-    im->fmt = VK_FORMAT_R8G8B8A8_UNORM; im->w = w; im->h = h; im->d = im->layers = im->levels = im->samples = 1; im->aspect = VK_IMAGE_ASPECT_COLOR_BIT; im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    im->fmt = VK_FORMAT_R8G8B8A8_UNORM; im->w = w; im->h = h; im->d = im->layers = im->levels = im->samples = 1; im->aspect = VK_IMAGE_ASPECT_COLOR_BIT; im->layout = VK_IMAGE_LAYOUT_UNDEFINED; im->top_down = 1;
     VKLOG("GL frame buffer %ux%u imported (memory type %u, %llu bytes)", w, h, mt, (unsigned long long)ap.allocationSize);
     return im;
 }
