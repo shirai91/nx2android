@@ -220,4 +220,11 @@ CUTS = {
     (0x1423fc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
     (0x142468, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
   ],
+  # Atelier Resleriana: The Red Alchemist & the White Guardian 1.4b (v524288) sdk (SDK 19.3.5, Unity 2022.3.56f1): the same node area cut. nninitStartup hands pool − used (3.14 GB) to
+  # StandardAllocator as one address region; after the 1 GB node area Unity's own regions ran out of the 4.375 GB alias region 0.6 s after launch (0x1803, 0.19 GB mapped) and the game
+  # crashed. The constructor is at sdk+0x1423ec, the offsets of the other SDK 19.3 builds (the only matches of either encoding in the module)
+  '191086db0c8bb8477a320ccd7942a254': [
+    (0x1423fc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
+    (0x142468, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
+  ],
 }

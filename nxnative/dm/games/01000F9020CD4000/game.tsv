@@ -1,0 +1,50 @@
+# Atelier Resleriana: The Red Alchemist & the White Guardian (01000F9020CD4000): Unity 2022.3.56f1 IL2CPP (URP) with FMOD on NVN, SDK 19.3.5, update 1.4b (v524288). Started from
+# porter's provisional profile; brought up on Android 2026-12-26 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	01000F9020CD4000
+program_id	01000F9020CD4000
+
+# ---- App ----
+name	Atelier Resleriana: The Red Alchemist & the White Guardian
+ipa	AtelierReslerianaTheRedAlchemistTheWhiteGuardian.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v524288	1.4b	main=5e6f9d0c5161586bcd32dd7ddc5e9db0	subsdk0=e0ee365be8fb7ba6d2071082b5417b50	sdk=191086db0c8bb8477a320ccd7942a254
+package	v524288
+shader_versions	v524288
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Embed/3d68d9a6d5835b98ec54acca5820a441.bundle
+zip_store	.assets:.bundle:.dat:.json:.resource:.ress:.metallib
+
+# ---- Memory ----
+# The SDK hands the pool that is left (3.14 GB) to its allocator as one address region, and Unity reserves more of them. The guessed 4.375 GB alias region ran out 0.6 s after
+# launch (AllocateAddressRegion refused, 0x1803) and the game crashed. A 16 GB alias region, as Stacklands and the Picross ports have, and the SDK's 1 GB node area cut (dm/tools/sdk_patches.py)
+# The stack region is 2 GB, as Horizon has, for Unity's bursts of threads with 8 and 16 MB stacks (porter's own choice)
+mem_reserve	0x498000000
+mem_alias	0x400000000
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 20 MB of system resource
+sys_resource	0x1400000
+
+# ---- Frame rate ----
+# 30 fps by default (as on the Switch), 60 with porter's --fps60 or the pause menu's Frame rate row. The game asks for present interval 2 (Unity's vSyncCount), which display mode
+# ignores, so presents follow the display (60) and fps_ceiling 30 holds the adaptive frame rate at 30; --fps60 lifts the ceiling (DM_FPS_CEILING=0). The game moves by the time that
+# really passed: on the Odin 2 the player character ran at 5.97-6.01 m/s at 30 fps and 5.97-6.04 m/s at 60 (positions read from memory, the town plaza). Hair and clothes needed a
+# patch for 60 (patches.py)
+present_interval	display
+fps_ceiling	30
+
+# ---- Graphics ----
+# Unity puts an NVN barrier of INVALIDATE_SHADER (0x20) between draws of the same pass, which ended and began it again: ~117 render passes a frame in the town plaza. Kept
+# open (0x27: the order bits and 0x20) they are ~38, and the replay of a frame takes 6.5 ms instead of 7.5
+order_keep	0x27
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Atelier Resleriana: The Red Alchemist & the White Guardian shaders
