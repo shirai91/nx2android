@@ -127,7 +127,9 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
     if (p) { g_last_k = *k; g_last_p = p; if (fc_on) { fc[fi].k = *k; fc[fi].p = p; } return p == (void *)1 ? VK_NULL_HANDLE : p; }
     if (async_pipe(k)) return VK_NULL_HANDLE;
     vkshader_t *stg[3] = {S.sh[0], S.sh[1], S.sh[2]};
-    uint64_t tb = g_prof_on || g_sync_pipe_ns ? tick() : 0; p = build_pipeline(k, layout, stg); if (g_prof_on) g_prof_ns[0] += tick() - tb; g_vkst.pipes_built++;
+    uint64_t tb = tick(); p = build_pipeline(k, layout, stg); uint64_t tn = tick() - tb; if (g_prof_on) g_prof_ns[0] += tn;   // (build_pipeline counts it in g_vkst.pipes_built)
+    { static uint64_t n, sum, mx, last; n++; sum += tn; if (tn > mx) mx = tn;   // what the first draws cost in the middle of play: a line at most every 5 s
+      if (tb - last > 5000000000ull) { last = tb; VKLOG("pipelines built on the replay thread so far: %llu in %.0f ms, longest %.1f ms", (unsigned long long)n, sum / 1e6, mx / 1e6); } }
     if (g_sync_pipe_ns) { if (!sync_pipe_live(tb)) { g_sync_pipe_frame = g_tex_frame; g_sync_pipe_t0 = tb; g_sync_pipe_ns_used = 0; } g_sync_pipe_ns_used += tick() - tb; }
     pthread_mutex_lock(&g_pipe_mu);
     VkPipeline had = nvn_hm_get(&g_pipes, k);
@@ -252,6 +254,60 @@ static void prewarm_start(void) {
         size_t left = __atomic_load_n(&g_pw_left, __ATOMIC_ACQUIRE);
         VKLOG("prewarm: the first frame waited %.1f s%s", (tick() - g_pw_t0) / 1e9, left ? "; the rest goes on in the background (at the game's priority)" : "");
     }
+}
+// ---- the game's programs compiled before play (DM_VK_PROGRAM_PREP=1, a profile's, start-up; porter puts the list, vk_programs.bin, into the data pack). The record above
+// covers what this device met before; the first visit to a place still built its pipelines in the middle of play. Animal Crossing: New Horizons (which needs
+// DM_VK_ASYNC_PIPE=0: a draw left out flashes black) built 393 of them on the replay thread in its first 217 s on a Snapdragon 8 Gen 2, 16 s in all, up to 2,013 ms in one
+// frame. Nearly all of a build is the compile of the two shaders, which the draw's other state hardly changes: with them in the driver's pipeline cache the same build took
+// 0.05 ms instead of 46 (Turnip). So every vertex + fragment pair of the game's shader files is built once into a pipeline with a plain state, which is thrown away; V.pcache
+// keeps the compiled shaders. It runs once for each driver, on every core, while the game is held with a panel that shows the progress (front_android.c dm_prep_progress);
+// the player can go on at once (the rest then runs below the game's threads). No draw is left out or drawn differently, whatever the outcome here.
+#define PROGRAMS_MAGIC 0x31475250u   // "PRG1", the number of pairs, then the pairs (vertex key, fragment key; porter/pipeline.py programs_file)
+static uint64_t (*g_prep)[2]; static size_t g_prep_n; static size_t g_prep_next, g_prep_left; static uint64_t g_prep_t0; static uint8_t g_prep_hash[32];
+#define PREP_CACHE_MAX (192u << 20)   // a long list ends here: a cache over PCACHE_MAX_BYTES (256 MB) is not saved at all, and play adds to it (about 28 KB a pair with Turnip)
+static _Atomic size_t g_prep_built; static _Atomic int g_prep_full;
+__attribute__((weak)) void dm_prep_progress(int permille) { (void)permille; }   // front_android.c: 0..1000 the panel's bar, -1 done
+__attribute__((weak)) int dm_prep_background(void) { return 1; }                 // front_android.c: 1 once the player went on
+static void program_build(uint64_t vs, uint64_t fs) {
+    vkshader_t *stg[3] = {vk_shader(vs, 0), vk_shader(fs, 1), NULL}; if (!stg[0] || !stg[1] || stg[0]->xfb) return;
+    pkey k; memset(&k, 0, sizeof k); k.key[0] = vs; k.key[1] = fs; k.topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; k.mode = 2; k.samples = 1; k.dfmt = VK_FORMAT_D32_SFLOAT; k.dt = k.dw = 1;
+    for (uint32_t l = 0; l < 16; l++) if (stg[0]->local[0] >> l & 1)
+        k.attr[k.nattr++] = (typeof(k.attr[0])){l, 16, stg[0]->local[1] >> l & 1 ? VK_FORMAT_R32G32B32A32_SINT : stg[0]->local[2] >> l & 1 ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+    if (k.nattr) k.bind[k.nbind++] = (typeof(k.bind[0])){16, 0, 0, 0};
+    for (uint32_t i = 0; i < 8; i++) if (stg[1]->out_locs >> i & 1) k.ncol = i + 1;
+    for (uint32_t i = 0; i < k.ncol; i++) { k.cfmt[i] = VK_FORMAT_R8G8B8A8_UNORM; k.wmask[i] = 0xf; }
+    VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
+    for (int s = 0; s < 2; s++) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
+    VkPipeline p = build_pipeline(&k, vk_pipeline_layout(dsl, nsets), stg); if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL);
+}
+static void *program_prep_thread(void *arg) {
+    int me = (int)(intptr_t)arg, low = 0; pthread_setname_np(pthread_self(), "vk program prep");
+    for (;;) {
+        if (!low && dm_prep_background()) { low = 1; setpriority(PRIO_PROCESS, 0, 10); if (me >= 3) break; }   // the player went on: three threads, below the game's
+        size_t i = __atomic_fetch_add(&g_prep_next, 1, __ATOMIC_RELAXED); if (i >= g_prep_n) break;
+        if (!g_prep_full) {
+            program_build(g_prep[i][0], g_prep[i][1]); size_t bytes = 0;
+            if (++g_prep_built % 128 == 0 && vkGetPipelineCacheData(V.dev, V.pcache, &bytes, NULL) == VK_SUCCESS && bytes > PREP_CACHE_MAX) g_prep_full = 1;
+        }
+        size_t left = __atomic_sub_fetch(&g_prep_left, 1, __ATOMIC_ACQ_REL);
+        dm_prep_progress((int)((g_prep_n - left) * 1000 / g_prep_n));
+        if (left) continue;
+        VKLOG("programs prepared: %zu of %zu in %.1f s (DM_VK_PROGRAM_PREP)%s; not again with this driver", (size_t)g_prep_built, g_prep_n, (tick() - g_prep_t0) / 1e9, g_prep_full ? ", the cache is full" : "");
+        void vk_pipeline_cache_save(void); void vk_prep_note(const uint8_t list[32]); vk_pipeline_cache_save(); vk_prep_note(g_prep_hash);
+        dm_prep_progress(-1);
+    }
+    return NULL;
+}
+static void program_prep_start(void) {
+    const char *e = getenv("DM_VK_PROGRAM_PREP"), *root = getenv("DM_ROOT"); if (!e || !atoi(e) || !root || !V.pcache || getenv("DM_VK_NOPREWARM")) return;
+    char path[1024]; snprintf(path, sizeof path, "%s/vk_programs.bin", root); FILE *f = fopen(path, "rb"); uint32_t h[2] = {0};
+    if (!f || fread(h, sizeof h, 1, f) != 1 || h[0] != PROGRAMS_MAGIC || !h[1] || h[1] > 1u << 20 || !(g_prep = malloc((size_t)h[1] * 16)) || fread(g_prep, 16, h[1], f) != h[1]) {
+        VKLOG("[RED] DM_VK_PROGRAM_PREP: no whole program list at %s: programs are compiled at their first draw", path); if (f) fclose(f); free(g_prep); g_prep = NULL; return; }
+    fclose(f); g_prep_n = g_prep_left = h[1]; CC_SHA256(g_prep, (CC_LONG)(g_prep_n * 16), g_prep_hash);
+    int vk_prep_noted(const uint8_t list[32]); if (vk_prep_noted(g_prep_hash)) { VKLOG("programs: all %zu prepared in an earlier run with this driver", g_prep_n); free(g_prep); g_prep = NULL; return; }
+    long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = nc > 1 ? (int)nc : 1; g_prep_t0 = tick(); dm_prep_progress(0);
+    VKLOG("programs: preparing %zu on %d threads before play (DM_VK_PROGRAM_PREP)", g_prep_n, nt);
+    for (int i = 0; i < nt; i++) { pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_create(&t, &a, program_prep_thread, (void *)(intptr_t)i); pthread_attr_destroy(&a); }
 }
 // ---- what each thread is building, for the crash dump. Issue #64: Super Mario Bros. Wonder crashed in the Adreno 750's shader compiler (libllvm-qgl.so, driver 512.762)
 // at its title scene, with no log line to say which pipeline or which thread; and a pipeline that crashes is never recorded for the prewarm, so every run met it again.
