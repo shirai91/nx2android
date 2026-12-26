@@ -7,7 +7,9 @@ An online SDK (ONLINE_SDKS: Epic Online Services, by its export EOS_Platform_Cre
 The game passes nn::ro::LoadModule the NRO's bytes; the host finds the rewritten copy by that SHA-256 (hle_ro.c), so the names here are only labels: nro<index> in hash order.
 Where: a loose file whose bytes at +0x10 are NRO0 (Hades and Hades II ship their EOS SDK so); the .nro files among the current files of an archive with an index (Super Smash Bros. Ultimate's data.arc,
 read by dm/gfx/tools/smash_arc.py: 98 NROs, while the NRRs of every older release also register 666 superseded copies the archive still holds, which are left out); else a scan of the
-other RomFS files for stored NROs and zstd frames that inflate to one (on data.arc: all 764 registered hashes in 7 minutes)."""
+other RomFS files for stored NROs and zstd frames that inflate to one (on data.arc: all 764 registered hashes in 7 minutes);
+and NERD's Hagi .nrolz files, an NRO compressed with LZ4 (the uncompressed size as a big-endian u32, then one LZ4 block), which Hagi unpacks and loads (Super Mario Sunshine
+in Super Mario 3D All-Stars: its statically recompiled game)."""
 import hashlib, mmap, os, struct, sys
 from multiprocessing import Pool
 
@@ -45,6 +47,15 @@ def frame(mm, p, zstd):
     while not dec.eof and q < len(mm) and q - p < (1 << 30):
         parts.append(dec.decompress(mm[q:q + (8 << 20)])); q += 8 << 20
     return b''.join(parts)
+
+
+def nrolz(raw):   # the image of a .nrolz file; b'' when it is none (LZ4 expands at most 255 to 1, so a larger size is no size)
+    import lz4.block
+    size = struct.unpack_from('>I', raw)[0] if len(raw) > 4 else 0
+    if not 0x40 <= size <= 255 * len(raw): return b''
+    try: body = lz4.block.decompress(raw[4:], uncompressed_size=size)
+    except lz4.block.LZ4BlockError: return b''
+    return body if len(body) == size else b''
 
 
 def scan(job):
@@ -114,6 +125,10 @@ def main():
                         body = smash_arc.read(m, e); h = hashlib.sha256(body).digest()
                         if h in want: found[h] = (f'{os.path.relpath(p, romfs)}#{e[0]:010x}', 'index', body)
                         else: print(f'[RED] {os.path.relpath(p, romfs)}#{e[0]:010x}: an NRO that no NRR registers')
+            elif f.lower().endswith('.nrolz'):
+                body = nrolz(open(p, 'rb').read()); h = hashlib.sha256(body).digest()
+                if h in want: found[h] = (os.path.relpath(p, romfs), 'lz4', body)
+                else: print(f'[RED] {os.path.relpath(p, romfs)}: ' + ('an NRO that no NRR registers' if body else 'not an LZ4 block behind its size'))
             else: big.append((p, sz))
     if indexed:   # the NROs a game loads are the current files of its archives: the hashes not among them belong to superseded copies
         print(f'{len(found)} NROs among the current files of {indexed} indexed archive(s); {len(want) - len(found)} registered hashes are superseded copies, left out')
