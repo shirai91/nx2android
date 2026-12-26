@@ -29,7 +29,7 @@ static int nimages, copies, blits, resolves, retired, barriers, same_image;
 static VkImageCopy last_copy;
 static VkImageResolve last_resolve;
 static VkImageBlit last_blit;
-static VkClearColorValue last_clear;
+static VkImage last_clear_im;static VkClearColorValue last_clear;
 static VkImage last_copy_src, last_copy_dst, last_resolve_src, last_resolve_dst;
 static VkFormat blit_src_fmt, blit_dst_fmt;
 static VkFilter last_blit_filter;
@@ -90,7 +90,7 @@ static void vkCmdResolveImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkIm
 static void vkCmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageBlit *r,VkFilter filter) {
     (void)cb;(void)sl;(void)dl;assert(n==1);blits++;last_blit=*r;blit_src_fmt=by_handle(s)->fmt;blit_dst_fmt=by_handle(d)->fmt;last_blit_filter=filter;
 }
-static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearColorValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)r;assert(n==1);last_clear=*v;}
+static void vkCmdClearColorImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearColorValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)l;(void)r;assert(n==1);last_clear=*v;last_clear_im=im;}
 static void vkCmdClearDepthStencilImage(VkCommandBuffer cb,VkImage im,VkImageLayout l,const VkClearDepthStencilValue *v,uint32_t n,const VkImageSubresourceRange *r) {(void)cb;(void)im;(void)l;(void)v;(void)n;(void)r;abort();}
 // t2t_lin_back's copy-back is off by default (DM_VK_LIN_COPY_BACK unset), so vk_buf_at and the rest are never reached (transfer_image logs the images it makes)
 #define VKLOG(...) ((void)0)
@@ -184,6 +184,15 @@ int main(int argc,char **argv) {
             assert(fabsf(last_clear.float32[0]-(shared?0.73535698f:0.5f))<0.00001f);
             assert(fabsf(last_clear.float32[1]-(shared?0.04044994f:0.0031308f))<0.00001f);
             assert(fabsf(last_clear.float32[2]-1.0f)<0.00001f && last_clear.float32[3]==0.25f);
+        }
+        if(!strcmp(argv[1],"clear_part")) {   // a region smaller than the level: a cleared image of its size is copied into each layer of it, the rest stays
+            setup(fmt[f],srgb[f/2],unorm[f/2]);
+            p_clear_tex c={.tex=&dst,.r={3,5,1,8,6,2},.c.f={0.5f,0.5f,0.5f,1.0f},.has_view=1,.view={.set_levels=1,.base_level=1}};clear_tex(&c);
+            assert(nimages==3 && images[2].w==8 && images[2].h==6 && images[2].fmt==images[1].fmt);assert(last_clear_im==images[2].img);
+            assert(copies==2 && last_copy_src==images[2].img && last_copy_dst==images[1].img);
+            assert(last_copy.dstOffset.x==3 && last_copy.dstOffset.y==5 && last_copy.dstOffset.z==0 && last_copy.extent.width==8 && last_copy.extent.height==6);
+            assert(last_copy.dstSubresource.mipLevel==1 && last_copy.dstSubresource.baseArrayLayer==2 && last_copy.dstSubresource.layerCount==1);
+            setup(fmt[f],srgb[f/2],unorm[f/2]);c.r=(__typeof__(c.r)){0,0,0,16,16,1};clear_tex(&c);assert(!copies && last_clear_im==images[1].img && !red_calls);   // all of level 1
         }
         if(!strcmp(argv[1],"clear_mask")) {   // a clear of some channels only (Persona 5 Royal's alpha-only clear, mask 0x8) is the masked draw with DM_VK_TEX_CLEAR_MASK=1, not ClearColorImage
             setup(fmt[f],srgb[f/2],srgb[f/2]);masked_clears=0;last_clear=(VkClearColorValue){{-1,-1,-1,-1}};
