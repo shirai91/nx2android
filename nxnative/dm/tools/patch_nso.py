@@ -544,10 +544,14 @@ def check_before_copy(insl, ctx, ld, idx):
     and back (main+0x2dd8ce0 → main+0x2dd8cb8) write neither. Tried only when every other form has failed (jump_offsets copy_first), so sites that rewrote before come out the same:
     the one br x18 of its kind among the 25,508 x18 sites of that main. → the cmp, or None"""
     k = ctx.index(ld)
-    if k < 2 or ctx[k - 1].mnemonic != 'b.hi' or ctx[k - 2].mnemonic != 'cmp': return None
-    m = re.fullmatch(r'(w\d+), #(0x[0-9a-f]+|\d+)', ctx[k - 2].op_str)
+    if k < 2 or ctx[k - 1].mnemonic != 'b.hi': return None
+    # The scheduler may put an instruction between the cmp and its b.hi: Atelier Escha & Logy DX main+0x18f114 has cmp w3,#7; str w3,[x18,x11]; b.hi; ldrsw x18,[x17,x12,lsl #2].
+    # Plain stores only (they write no register and no flags), so the b.hi still tests the cmp and the checked register keeps its value
+    c = k - 2
+    while c > 0 and ctx[c].mnemonic in ('str', 'strb', 'strh', 'stur', 'stp') and not ctx[c].regs_access()[1]: c -= 1
+    m = re.fullmatch(r'(w\d+), #(0x[0-9a-f]+|\d+)', ctx[c].op_str) if ctx[c].mnemonic == 'cmp' else None
     if not m: return None
-    src, kl = m.group(1), insl.index(ld)
+    src, kl = m.group(1), insl.index(ld) - (k - 2 - c)   # kl - 2 is the cmp
     def writes(p):   # capstone lists a compare's first operand as written (cmp w18,#4 at main+0x2dd8c30); it only sets the flags
         return set() if p.mnemonic in ('cmp', 'cmn', 'tst') else {'w' + p.reg_name(r)[1:] for r in p.regs_access()[1]}
     def leaves_dispatch(q):
@@ -566,7 +570,7 @@ def check_before_copy(insl, ctx, ld, idx):
         if w & idx: return None
         if w & {src} and not leaves_dispatch(q): return None
     else: return None
-    return ctx[k - 2]
+    return ctx[c]
 def jump_offsets(insl, j, copy_first=False, far_base=False, back=16):
     """The br x18 is preceded by the offset-table form (Engage main+0x12eec94): cmp w18,#N; b.hi; ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB.
     The index may be another register, and the bounds check may be on a register copied into it: Link's Awakening's GLSLC (subsdk0+0x1be6e8) has

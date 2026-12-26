@@ -18,12 +18,12 @@ class CopyBeforeCheck(unittest.TestCase):
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), ns)
         self.check = ns['check_before_copy']
 
-    def recognize(self, escape, between=(0x91012252,)):   # the block's write to x18
+    def recognize(self, escape, between=(0x91012252,), sched=()):   # the block's write to x18; sched: between the cmp and its b.hi
         at = 0x1000
         words = [NOP] * 32   # the mov is outside the 16-instruction window the caller passes
         words += [0x2a1203e0, B(0x1084, escape)]            # mov w0, w18; b escape
         words += list(between) + [B(0x108c, escape)]        # the out-of-line block: writes x18, leaves
-        words += [0x7100125f, 0x54ffffa8,                    # cmp w18, #4; b.hi 0x1088
+        words += [0x7100125f, *sched, 0x54ffffa8,            # cmp w18, #4; b.hi back
                   0xb8a07972, 0x8b0b0252, 0xd61f0240]       # ldrsw x18,[x11,x0,lsl #2]; add x18,x18,x11; br x18
         words += [NOP] * 16
         md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
@@ -42,6 +42,14 @@ class CopyBeforeCheck(unittest.TestCase):
 
     def test_a_conditional_branch_between_rejects(self):
         self.assertIsNone(self.recognize(0x1200, between=(0x91012252, 0x54000020)))   # b.eq 0x108c
+
+    def test_a_store_between_the_cmp_and_its_branch(self):   # Atelier Escha & Logy DX main+0x18f114: cmp w3,#7; str w3,[x18,x11]; b.hi
+        self.assertIsNotNone(self.recognize(0x1200, sched=(0xb82b6a43,)))   # str w3, [x18, x11]
+
+    def test_a_write_between_the_cmp_and_its_branch_rejects(self):
+        for word in (0x52800112, 0x6b01001f, 0xb8404d12, 0xb8004d12):   # mov w18,#8; cmp w0,w1; ldr w18,[x8,#4]!; str w18,[x8,#4]! (writes its base)
+            with self.subTest(word=hex(word)):
+                self.assertIsNone(self.recognize(0x1200, sched=(word,)))
 
 
 if __name__ == '__main__':
