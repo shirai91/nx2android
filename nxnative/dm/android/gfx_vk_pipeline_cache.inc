@@ -131,6 +131,19 @@ static size_t pcache_load(void) {
     if (bytes) VKLOG("vk: loaded %zu pipeline-cache bytes for this device, driver and shader chain",bytes);
     free(data);return bytes;
 }
+// DM_VK_PROGRAM_PREP's note (gfx_vk_exec_pipelines.inc): the pipeline cache's identity (device, driver) and the program list's hash. The preparation is done when the note
+// fits and the cache itself was loaded; a new driver, a new port or a deleted cache makes it run again
+static int prep_note_path(char *p,size_t cap) { int n=g_pcache_path[0] ? snprintf(p,cap,"%s.prepared",g_pcache_path) : -1;return n>0 && (size_t)n<cap; }
+int vk_prep_noted(const uint8_t list[32]) {
+    char path[1100];uint8_t have[sizeof(pcache_header)+32]={0};pcache_header id=pcache_identity();
+    FILE *f=g_pcache_digest_valid && prep_note_path(path,sizeof path) ? fopen(path,"rb") : NULL;if (!f) return 0;
+    size_t n=fread(have,1,sizeof have,f);fclose(f);
+    return n==sizeof have && !memcmp(have,&id,sizeof id) && !memcmp(have+sizeof id,list,32);
+}
+void vk_prep_note(const uint8_t list[32]) {
+    char path[1100];pcache_header id=pcache_identity();FILE *f=prep_note_path(path,sizeof path) ? fopen(path,"wb") : NULL;if (!f) return;
+    fwrite(&id,1,sizeof id,f);fwrite(list,1,32,f);fclose(f);
+}
 void vk_pipeline_cache_changed(void) { pcache_burst(atomic_fetch_add_explicit(&g_pcache_generation,1,memory_order_relaxed)+1); }
 void vk_pipeline_cache_save(void) {
     if (!V.pcache || !g_pcache_path[0]) return;

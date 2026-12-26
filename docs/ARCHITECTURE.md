@@ -60,6 +60,21 @@ skip identical content by digest; incomplete snapshots and publication failures
 remain retryable. The legacy path cannot provide integrity guarantees absent from
 the old format.
 
+**Shaders prepared before play** (`porter port --prepare-shaders`, the **Prepare
+shaders** box, or `env DM_VK_PROGRAM_PREP=1` in `android.tsv`): porter
+writes the game's vertex / fragment pairs (`shader_pairs.tsv`) as `vk_programs.bin`
+into the data pack. At the first start with a driver the host compiles all of them
+into the pipeline cache, on every core, while the game is held and a panel shows the
+progress; Start, Back or a tap goes on at once and leaves the rest to three threads
+of low priority. `vk_pipeline_cache.bin.prepared` notes the driver and the list, so
+it runs again only for a new driver, a new list or a lost cache. It takes time (6,047
+pairs: about 2 min on a Snapdragon 8 Gen 2), storage (169 MB) and memory. It ends when
+the cache passes 192 MB, about 7,000 pairs, since a cache over 256 MB is not saved.
+Only pairs the game's own files make are prepared: 137 of the 228 profiles with a list
+pair their shaders at the draw (`separable_pairs`), and there porter leaves it off; 36
+of the other 91 have more than 7,000 pairs. Most is won by a game that builds pipelines
+on the replay thread (`DM_VK_ASYNC_PIPE=0`); the others build them in the background.
+
 Before committing a single-sample depth pass with all colour channels disabled
 and alpha-to-coverage off, LOAD-only colour attachments without resolves or BC
 stand-ins are omitted. Colour writes, clears or alpha-to-coverage end that pass

@@ -266,16 +266,25 @@ static _Atomic int g_save_hold;   // 1: Export save copying, 2: the save picker 
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_ime_on;
 static _Atomic int g_tx_on;   // text entry open (front_text_input): the game is held as by the menu
+static _Atomic int g_prep, g_prep_bg;   // the game's shaders are being prepared (gfx_vk_exec_pipelines.inc DM_VK_PROGRAM_PREP): permille + 1, 0 not; the player went on
+static int prep_held(void) { return atomic_load(&g_prep) && !atomic_load(&g_prep_bg); }
 // 1 while the pause menu's User Name entry is open: that entry does not hold the game. A held game sends nothing to the other players, and Pokemon Sword ended the
 // local play (application error, the room left) after the 14 s the name took to type
 static _Atomic int g_tx_free;
 static int lan_play(void) { return dm_lan_on() && !dm_lan_held(); }   // Local Play is on in the pause menu
 static void hold_sync(void) {
     pthread_mutex_lock(&g_hold_mu);
-    int want = atomic_load(&g_bg) || atomic_load(&g_save_hold) || (atomic_load(&g_menu) && !lan_play()) || ((atomic_load(&g_tx_on) || atomic_load(&g_ime_on)) && !atomic_load(&g_tx_free));
+    int want = atomic_load(&g_bg) || atomic_load(&g_save_hold) || (atomic_load(&g_menu) && !lan_play()) || ((atomic_load(&g_tx_on) || atomic_load(&g_ime_on)) && !atomic_load(&g_tx_free)) || prep_held();
     if (want != g_held) { g_held = want; if (want) { dm_movie_hold(1); dm_audio_suspend(1); guest_clock_freeze_for(1, 1); } else { guest_clock_freeze_for(1, 0); dm_audio_suspend(0); dm_movie_hold(0); } }
     pthread_mutex_unlock(&g_hold_mu);
 }
+void dm_prep_progress(int permille) {   // 0 begins, -1 ends; the rest from several threads at once: only upwards, and never again after the end (a late one would hold the game for good)
+    if (permille > 0) { int cur = atomic_load(&g_prep); while (cur && cur < permille + 1 && !atomic_compare_exchange_weak(&g_prep, &cur, permille + 1)) {} return; }
+    atomic_store(&g_prep, permille < 0 ? 0 : 1); hold_sync(); dm_overlay_redraw();
+}
+int dm_prep_background(void) { return !prep_held(); }
+int dm_prep_shown(void) { return prep_held() ? atomic_load(&g_prep) - 1 : -1; }   // gfx_vk_present.c: the panel's progress in permille, -1 no panel
+static void prep_later(void) { atomic_store(&g_prep_bg, 1); hold_sync(); dm_overlay_redraw(); LOG("[prep] the player goes on; the rest of the shaders is prepared in the background"); }
 static void shake_sensor(int on);   // the accelerometer, off in the background (input, below)
 static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchange(&g_bg, 1)) return; dm_focus_set(2); dm_focus_set(3);   // through OutOfFocus, as a game sees HOME and then the suspension (front_mac.m does the same)
     hold_sync(); dm_gfx_suspend(1); shake_sensor(0); dm_thread_background(1); }   // (the game's threads nap from here: Android ends a cached app that uses over 2% of a core)
@@ -789,6 +798,7 @@ static _Atomic int g_sp_on, g_sp_hi = -1, g_sp_ver;   // the save picker (below)
 static _Atomic int g_sv_st, g_sv_n;                   // Export save: its outcome (overlay_layout.h OVX_*), the exports made
 int dm_menu_state(void) {
     if (atomic_load(&g_tx_on)) return OVT_ST | (atomic_load(&g_tx_ver) & 0xffff);   // the text entry's panel (gfx_vk_present.c ov_text_panel)
+    if (prep_held()) return OVT_ST | atomic_load(&g_prep);   // (drawn in the text entry's place)
     if (!atomic_load(&g_menu)) return -1;
     if (atomic_load(&g_edit)) return OVE_ST | atomic_load(&g_ed_st);
     if (atomic_load(&g_sp_on)) return OVS_ST | (atomic_load(&g_sp_hi) + 1) << 4 | (atomic_load(&g_sp_ver) & 255) << 20;
@@ -1394,6 +1404,7 @@ static void touch_log(const dm_touch *t, int n) {   // DM_TOUCH_LOG=1: a line pe
 static void touch_event(AInputEvent *e) {
     ANativeWindow *w = phone_window(); float W = w ? (float)ANativeWindow_getWidth(w) : 1, H = w ? (float)ANativeWindow_getHeight(w) : 1;
     if (atomic_load(&g_tx_on)) { tx_touch(e, W, H); return; }   // the text entry's keys
+    if (prep_held()) { if ((AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_UP) prep_later(); return; }
     if (atomic_load(&g_menu)) { if (atomic_load(&g_edit)) ed_touch(e, W, H); else if (atomic_load(&g_sp_on)) sp_touch(e, W, H); else menu_touch(e, W, H); return; }
     int act = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK, ai = AMotionEvent_getAction(e) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
     size_t pc = AMotionEvent_getPointerCount(e);
@@ -1494,6 +1505,7 @@ static int handle_event(AInputEvent *e) {
     if (type == AINPUT_EVENT_TYPE_KEY) {
         if (atomic_load(&g_tx_on)) return tx_key(e);   // the text entry takes every key while it is open
         int32_t k = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
+        if (prep_held() && (k == AKEYCODE_BACK || key_bit(k))) { if (!down && (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_START)) prep_later(); return 1; }   // Start or Back: play now
         if (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_MODE || k == AKEYCODE_MENU) {   // the menu, both ways (Back would otherwise finish the activity, and the game with it)
             if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_close(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
             return 1;
