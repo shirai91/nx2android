@@ -78,7 +78,8 @@ static size_t image_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++)
 // Giant bss (modules with the patch area before the base, patch_nso.py FAR): the image bytes beyond the file part. Used memory was reported as "heap + 64 MB", where the 64 MB covers ordinary modules' code and data (Mario's two modules are about 74 MB together,
 // and the heap it opens = pool − 64 MB − 1.75 GB virtual address memory − 1 MB = 0x5be00000, as on hardware); Metroid Dread's main has about 1.8 GB of bss, the engine's static heap, which the Switch counts as used;
 // without it the game asks for pool − 64 MB = 3.15 GB of heap
-static size_t big_bss_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++) if (g_mod[i].patch_off < 0) n += g_mod[i].size - g_mod[i].file_image_len; return n; }
+// Like image_bytes, exclude NROs: their buffers already belong to the game's heap. Counting every offline-mapped NRO's bss made FFX/X-2's used memory exceed its pool before any LoadModule.
+static size_t big_bss_bytes(void) { size_t n = 0; for (int i = 0; i < g_nmod; i++) if (!g_mod[i].nro && g_mod[i].patch_off < 0) n += g_mod[i].size - g_mod[i].file_image_len; return n; }
 
 // For memory accounting (memstat.m): the range of the whole guest address space block (base = NULL when not initialized)
 void svc_guest_range(uint8_t **base, size_t *size) { *base = g_as; *size = RESERVE; }
@@ -160,6 +161,15 @@ static void *alias_windows_thread(void *arg) {
 }
 
 int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchronization kind
+
+// An NRO may back a thread stack (FFX/X-2's launcher allocates them from its bss): while a mapping borrows its data, hle_ro.c keeps it loaded, since a reload restores that data
+int svc_nro_borrowed(module_t *m) {
+    pthread_mutex_lock(&g_map_lock);
+    uint64_t base = (uintptr_t)m->base; int hit = 0;
+    for (int i = 0; i < g_nmap && !hit; i++) hit = g_map[i].src < base + m->size && base < g_map[i].src + g_map[i].size;
+    pthread_mutex_unlock(&g_map_lock); return hit;
+}
+void svc_nro_deactivate(module_t *m) { pthread_mutex_lock(&g_map_lock); m->loaded = 0; pthread_mutex_unlock(&g_map_lock); }
 
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
