@@ -30,6 +30,7 @@ def production():
 #define SP(s) (&((const samp_t *)(s))->p)
 #define OLOG(...) ((void)0)
 static int warnings;
+static uint64_t nvn_new_serial(void) { static uint64_t n; return ++n; }
 #define ONCE_LOG(...) do { static int seen; if (!seen++) warnings++; } while (0)
 #define NVN(name,ret,...) static ret h_##name(__VA_ARGS__); static NVNT_##name entry_##name=h_##name; static ret h_##name(__VA_ARGS__)
 ''' + types + '\n' + '\n'.join(functions) + '''

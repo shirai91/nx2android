@@ -13,7 +13,7 @@ int mprotect(void *, size_t, int);
 #include <errno.h>
 #include <stdio.h>
 
-module_t g_mod[MAX_MOD];
+static module_t g_mod_slots[128]; module_t *g_mod = g_mod_slots;
 int g_nmod;
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void crash_install(void);
