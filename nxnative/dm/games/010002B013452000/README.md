@@ -25,7 +25,8 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Game version
 
-- Base game 1.0.0 (v0): Doodle God: Evolution and Doodle Mafia, chosen at the start.
+- Base game 1.0.0 (v0): Doodle God: Evolution and Doodle Mafia.
+- The two games are one program with a menu to choose. Port each as an app of its own, which starts its game at once: `--program 1` for Doodle God: Evolution (`org.nx2a.doodlegod`), `--program 2` for Doodle Mafia (`org.nx2a.doodlemafia`). Without `--program` you get the bundle with its menu.
 
 ## Frame rate
 
@@ -35,13 +36,16 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 Mini (Android 13) | Adreno 740 | Mesa Turnip v27.0.0-R4-patch (`--vulkan-driver`) | 1.0.0 | `v0.5.1` | plays: both menus, both introductions, the first pages, the save after a restart |
+| AYN Odin 2 Mini (Android 13) | Adreno 740 | Mesa Turnip v27.0.0-R4-patch (`--vulkan-driver`) | 1.0.0 | `v0.5.1` | plays: both menus, both introductions, the first pages, the save after a restart; both apps start their game and end with Exit |
 
 ## Options
 
-- None: the default options work. The game draws with the device's own OpenGL ES driver; a Turnip driver only shows the finished frames.
+- `--program 1` or `--program 2` (above); `--icon <picture>` gives each app its own icon, since both carry the bundle's.
+- The other default options work. The game draws with the device's own OpenGL ES driver; a Turnip driver only shows the finished frames.
 
 ## Quirks and known issues
 
+- A save holds both games. One of the bundle can be imported into each app.
+- In Doodle Mafia's main menu the selection moves with the stick or by touch, not with the D-pad: the game has it so.
 - The picture is 1280x720 in both operation modes: the game cuts its menus for that size.
-- Not tested: anything past the first pages, the shop, docked mode, touch input and the on-screen gamepad.
+- Not tested: anything past the first pages, the shop, docked mode, touch beyond the menu and the on-screen gamepad.

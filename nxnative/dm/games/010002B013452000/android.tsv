@@ -7,10 +7,14 @@
 # - DM_GL_WINDOW=1280x720: it makes its vi layer without a size and cuts its menus with a 1280x720 scissor in both modes; in a 1920x1080 window the main menu's buttons were cut off
 #   above and at the right, the fourth one missing.
 # - 30 or 60 fps: at both the logo film ends 11.2 to 11.3 s after the start, and the menu comes at the same time.
-# Not played: new elements, anything past the first pages, the shop, docked mode, touch.
+# - Two apps (the app rows; app1.py, app2.py): each starts its own game, with no save and with the bundle's save in which the other game was the last one; Exit in the menu asks and ends
+#   the app, the save written, no [RED] line. Doodle Mafia's main menu takes the stick and touch only, not the D-pad: its own layout file (mafia/.../main_menu.xml) has no action for it.
+# Not played: new elements, anything past the first pages, the shop, docked mode, touch beyond the menu.
 status	playable
 tested	v0 AYN Odin 2 Mini (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.doodlegamesbundle
+app	1 org.nx2a.doodlegod Doodle God: Evolution
+app	2 org.nx2a.doodlemafia Doodle Mafia
 orientation	landscape
 vulkan_driver	turnip
 pacing	fixed30

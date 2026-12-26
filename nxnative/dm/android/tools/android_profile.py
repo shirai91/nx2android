@@ -4,6 +4,8 @@
 #   status       playable | wip (plays, but parts are missing: the game's README.md says which) | boots | experimental
 #   tested       <version> <device>: what the status was checked on
 #   package      the app's package name (default org.nx2a.t<title ID in lowercase>: a package name's parts start with a letter)
+#   app          <N> <package> <name>: one of several games in one program, which its own menu chooses between, as an app of its own (porter port --program N); app<N>.py beside
+#                this file holds the CUTS that make the program that game's (as patches.py, applied to this app only)
 #   orientation  landscape (default) | any
 #   requires     device features, separated by spaces: bcn (BC texture compression)
 #   sysdata      system data titles the game reads from the console's firmware, 16-digit hex title IDs separated by spaces (0100000000000802: MiiModel, the Mii heads Mario Kart 8 Deluxe builds; 0100000000000811 and 0100000000000810: the shared fonts, standard and Nintendo extension; 0100000000000814, 0100000000000813 and 0100000000000812: simplified Chinese, traditional Chinese and Korean);
@@ -46,7 +48,7 @@ PACING = {
 }
 KINDS = {'stick_l': 'OV_STICK_L', 'stick_r': 'OV_STICK_R', 'button': 'OV_BUTTON', 'dpad': 'OV_DPAD', 'menu': 'OV_MENU'}
 SINGLE = ('status', 'tested', 'package', 'orientation', 'requires', 'sysdata', 'romfs', 'vulkan_driver', 'pacing', 'readme_name', 'readme_image', 'readme_tag')
-REPEAT = ('setting', 'env', 'overlay')
+REPEAT = ('app', 'setting', 'env', 'overlay')
 
 
 class ProfileError(Exception):
@@ -106,6 +108,10 @@ class AndroidProfile:
     @property
     def package(self): return self.get('package') or f'org.nx2a.t{self.id.lower()}'
     @property
+    def apps(self):   # {N: (package, name)}: the games of one program, each an app of its own
+        return {int(n): (p, name.strip()) for n, p, name in (v.split(None, 2) for v in self.values('app'))}
+    def app_cuts(self, n): return self.path.with_name(f'app{n}.py')
+    @property
     def landscape(self): return self.get('orientation', 'landscape') == 'landscape'
     @property
     def requires(self): return self.get('requires').split()
@@ -138,6 +144,10 @@ class AndroidProfile:
         bad = []
         if self.status not in STATUS: bad.append(f'status {self.status!r}: one of {", ".join(STATUS)}')
         if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): bad.append(f'package {self.package!r} is not a package name')
+        bad += [f'app {v!r}: <N, 1 to 15> <package> <name>' for v in self.values('app') if not re.fullmatch(r'([1-9]|1[0-5])\s+[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+\s+\S.*', v)]
+        if not bad:
+            if len({p for p, _ in self.apps.values()} | {self.package}) != len(self.values('app')) + 1: bad.append('app: each needs a number and a package of its own')
+            bad += [f'app {n}: no {self.app_cuts(n).name} beside android.tsv' for n in self.apps if not self.app_cuts(n).is_file()]
         if self.get('orientation', 'landscape') not in ('landscape', 'any'): bad.append('orientation: landscape or any')
         if self.get('romfs', 'raw') not in ('raw', 'zstd'): bad.append('romfs: raw or zstd')
         if self.vulkan_driver not in ('system', 'turnip'): bad.append('vulkan_driver: system or turnip')
