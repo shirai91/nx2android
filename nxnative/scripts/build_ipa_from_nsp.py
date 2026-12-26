@@ -385,9 +385,12 @@ def build_nx_extract(repo, work, logs, env):
     return nx
 
 
-def require_64bit(exefs, what):   # a 32-bit (AArch32) game stops here: the rewriter, the host and every module tool read only 64-bit (AArch64) code (Rune Factory 4 Special, issue #161)
+def require_64bit(exefs, what, g=None):   # a 32-bit (AArch32) game without a profile stops here: the tools that derive one read only 64-bit (AArch64) code (issue #161)
+    if g is not None and g.get('arch', '64') == '32':   # a profile written for a 32-bit game: its code is translated (rewrite32)
+        if pg.is_64bit(Path(exefs) / 'main.npdm'): raise BuildError(f'{what} is a 64-bit (AArch64) Switch game, but its profile says arch 32: take that key out')
+        return
     if pg.is_64bit(Path(exefs) / 'main.npdm') is False:
-        raise BuildError(f'{what} is a 32-bit (AArch32) Switch game: nx2android runs only 64-bit (AArch64) games, so it cannot be ported')
+        raise BuildError(f'{what} is a 32-bit (AArch32) Switch game: nx2android ports those only with a finished profile, and it has none for this one, so it cannot be ported')
 
 
 def swap_in(tmp, dst):   # swap the new output in as a whole (the old one is untouched on failure)
@@ -971,10 +974,35 @@ def collect_nros(py, repo, romfs, dst, env, logs):
     return {l.split('\t')[0]: dst / (l.split('\t')[0] + '.nro') for l in (dst / 'nro.tsv').read_text().splitlines() if l and not l.startswith('#') and not l.startswith('refused\t')}
 
 
+def rewrite32(py, repo, exe_dir, out, env, logs, g):
+    """A 32-bit (AArch32) game's modules (profile key arch 32): dm/tools/arm32_xlate.c, from the bundle or built with this computer's C compiler, translates each to AArch64 ahead of time
+    (<module>.bin, .tr.bin, .tr.idx, .fixups.tsv; arm32_thumb.py finds its Thumb functions and applies the CUTS of its build first). Reused while the modules, the cuts and the translator are unchanged"""
+    import capstone   # arm32_thumb.py decodes with it
+    mods = g.words('modules'); PROG.stage('rewrite', step='checking the inputs')
+    tools = [repo / f for f in ('dm/tools/arm32_xlate.c', 'dm/tools/arm32_thumb.py', 'dm/tools/nso.py', 'dm/tools/nso_syms.py', 'dm/host/arm32.h')]; tools = [t for t in tools if t.is_file()]
+    kf = out.with_name(out.name + '.key'); cuts = patch_files(repo, exe_dir, mods); key = fingerprint(('files', tools + cuts + [exe_dir / m for m in mods]), mods, 'arm32', capstone.__version__)
+    if all((out / f'{m}{x}').is_file() for m in mods for x in ('.bin', '.tr.bin', '.tr.idx', '.fixups.tsv')) and reused(kf, key) is not None:
+        PROG.end(f'{", ".join(mods)} (32-bit), reused (inputs unchanged)'); return
+    tmp = out.with_name(out.name + '.partial'); rmtree(tmp); tmp.mkdir(parents=True); logs.mkdir(parents=True, exist_ok=True)
+    name = 'arm32_xlate.exe' if os.name == 'nt' else 'arm32_xlate'; exe = repo / 'dm/tools/bin' / name   # the player's bundle brings it built (packaging/build_bundle.py)
+    if not exe.is_file():
+        cc = env.get('HOST_CC') or next((c for c in map(shutil.which, ('clang', 'cc', 'gcc')) if c), None)
+        if not cc: raise BuildError('a 32-bit game needs a C compiler on this computer (clang or gcc): its code is translated by dm/tools/arm32_xlate.c')
+        exe = out.parent / name
+        run([cc, '-O2', '-w', f'-I{repo / "dm/host"}', repo / 'dm/tools/arm32_xlate.c', '-o', exe], logs / 'build_arm32_xlate.log', env=env)
+    for i, m in enumerate(mods):
+        PROG.set(step=f'translating {m}', done=i, total=len(mods), unit='modules')
+        run([py, repo / 'dm/tools/arm32_thumb.py', exe, exe_dir / m, tmp / m, *cuts], logs / f'rewrite_{m}.log', env=env)
+    (tmp / 'build_src.sha256').write_text(''.join(f'{hashlib.sha256(t.read_bytes()).hexdigest()}  {os.path.relpath(t, repo / "dm/tools").replace(os.sep, "/")}\n' for t in tools), encoding='utf-8')
+    rmtree(kf); swap_in(tmp, out); kf.write_text(f'{key}\n')
+    PROG.end(f'{", ".join(mods)} (32-bit)')
+
+
 def rewrite(py, repo, exe_dir, out, env, logs, g):
     """patch_nso.py on every code module (each writes its own <module>.* files, all the same build_src.sha256 line), each with its log, at most J at once (CPU count when unset).
     The modules are the profile's and the NROs the game registers (collect_nros; nro.tsv beside them lists those). Reused when the modules, patch_nso.py (with nso_code.py, nso_asm.py
     and the patch files of their builds), its switch and capstone are as at the last successful rewrite (Monster Hunter Rise's main alone takes 5.5 min)"""
+    if g.get('arch', '64') == '32': return rewrite32(py, repo, exe_dir, out, env, logs, g)
     import capstone
     # The Android porter passes --jobs as J, as the other shared tools expect.
     try: jobs = int(env['J']) if 'J' in env else max(2, os.cpu_count() or 4)
@@ -1062,14 +1090,14 @@ def build_mac_host(repo, out, env, logs, g):
     and the macOS SDK) are as at the last build into out. The host runs the game's own arm64 code natively, so an Intel Mac stops here (GitHub issue #54)"""
     if not apple_silicon(): raise BuildError('this step boots the game in the Mac host, which runs the game\'s own arm64 code natively: it needs a Mac with Apple silicon, and this Mac has an Intel processor')
     host = repo / 'dm/host'
-    run(['make', '-s', f'GAME={g.id}', f'gen/{g.id}/game_profile.h', 'gen/vpx/libvpx.a'], logs / 'mac_host_make.log', env=env, cwd=host)
+    run(['make', '-s', f'GAME={g.id}', f'gen/{g.id}/game_profile.h', f'gen/{g.id}/arm32_bridges_gen.h', 'gen/vpx/libvpx.a'], logs / 'mac_host_make.log', env=env, cwd=host)
     dry = subprocess.run(['make', '-n', '-B', f'GAME={g.id}', 'dmhost'], env=env, cwd=host, capture_output=True, text=True)
     line = next((l for l in dry.stdout.splitlines() if ' -o dmhost ' in l), None)
     if not line: raise BuildError(f'make -n gave no compile line for the Mac host: {dry.stderr.strip()[-500:]}')
     cmd = shlex.split(line); cmd[cmd.index('-o') + 1] = out
     kf, tp = out.with_name(out.name + '.key'), repo / 'dm/third_party'
     srcs = [p for d in HOST_DIRS for p in sorted((repo / d).iterdir()) if p.is_file() and p.suffix in ('.c', '.m', '.h', '.S', '.inc')]
-    key = fingerprint(cmd, ('files', srcs + [host / f'gen/{g.id}/game_profile.h', host / 'gen/vpx/libvpx.a', tp / 'stb_vorbis/stb_vorbis.c']),
+    key = fingerprint(cmd, ('files', srcs + [host / f'gen/{g.id}/game_profile.h', host / f'gen/{g.id}/arm32_bridges_gen.h', host / 'gen/vpx/libvpx.a', tp / 'stb_vorbis/stb_vorbis.c']),
                       ('tree', tp / 'vulkan-headers/include'), ('tree', tp / 'libvpx/vpx'), ('cmd', ['clang', '--version']), ('cmd', ['xcrun', '--show-sdk-build-version']), env=env)
     if out.is_file() and reused(kf, key) is not None: return out
     rmtree(kf); out.parent.mkdir(parents=True, exist_ok=True)
