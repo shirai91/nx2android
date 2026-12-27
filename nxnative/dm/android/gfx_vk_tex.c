@@ -572,14 +572,17 @@ static vkimg_t *vk_tex_(const tex_t *t) {
 // least recently drawn ones beyond that while the protected runs, each splitting its pool's mapping, are more than PKG_RUNS (textures stay protected until the game writes them).
 // Textures drawn in the last PKG_KEEP presents keep theirs (released, they would be uploaded again at once). Swept every 300 presents, with the pools whose mapping the
 // protection has split most mapped again in one piece (nvn_dirty_defrag: Xenoblade Chronicles 3 went from 43,000 mappings after 25 minutes of walking, toward the kernel's
-// limit of 65,530, to about 17,500)
-enum { PKG_IDLE = 1800, PKG_KEEP = 60, PKG_RUNS = 8000 };   // about 60 s and 2 s at 30 fps; at most about 16,000 mappings for the protection
+// limit of 65,530, to about 17,500). Maintenance is pressure driven: keeping protection is correct while the mapping count is low,
+// and a remap is limited to one modest pool per sweep so a large pool cannot block a normal frame.
+enum { PKG_IDLE = 1800, PKG_KEEP = 60, PKG_RUNS = 8000, PKG_RELEASE_BATCH = 64, PKG_DEFRAG_BATCH = 1, PKG_DEFRAG_MAX = 256 << 20, PKG_DEFRAG_EMERGENCY = 48000 }; // about 60 s and 2 s at 30 fps
 uint64_t g_tex_frame;
 typedef struct { uint64_t used; vkimg_t *im; } pkg_age;
 static int pkg_age_cmp(const void *a, const void *b) { uint64_t x = ((const pkg_age *)a)->used, y = ((const pkg_age *)b)->used; return x < y ? -1 : x > y; }
 void vk_tex_sweep(void) {
     if (++g_tex_frame % 300) return;
     uint64_t idle = 0, lru = 0, before = nvn_dirty_released();
+    int runs = nvn_dirty_runs();
+    int pressure = runs > PKG_RUNS;
     pthread_mutex_lock(&g_img_mu);
     pkg_age *v = NULL; size_t nv = 0, cap = 0;
     for (int m = 0; m < 2; m++) {
@@ -587,22 +590,26 @@ void vk_tex_sweep(void) {
         for (uint32_t i = 0; i < h->cap; i++) {
             vkimg_t *im = h->vals[i];
             if (!im || !im->packaged || im->pkg_released || !im->pkg_mem) continue;
-            if (g_tex_frame - im->pkg_used >= PKG_IDLE) { nvn_dirty_release(im->pkg_mem, im->pkg_len); im->pkg_released = 1; idle++; continue; }
+            if (g_tex_frame - im->pkg_used >= PKG_IDLE) {
+                if (!pressure || idle >= PKG_RELEASE_BATCH) continue;
+                nvn_dirty_release(im->pkg_mem, im->pkg_len); im->pkg_released = 1; idle++; continue;
+            }
             if (g_tex_frame - im->pkg_used < PKG_KEEP) continue;
             if (nv == cap) { cap = cap ? cap * 2 : 4096; pkg_age *nw = realloc(v, cap * sizeof *v); if (!nw) break; v = nw; }
             v[nv++] = (pkg_age){im->pkg_used, im};
         }
     }
-    { int vk_pool_remap_ro(void *mem, size_t len); int nvn_dirty_defrag(int (*)(void *, size_t)); struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); int d = nvn_dirty_defrag(vk_pool_remap_ro); clock_gettime(CLOCK_MONOTONIC, &t1); static uint64_t nd;
-        if (d && (nd += d) <= 8) VKLOG("dirty-page tracking: %d pool(s) mapped again in one piece in %.1f ms (%llu so far)", d, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, (unsigned long long)nd); }
-    int runs = nvn_dirty_runs();
-    if (runs > PKG_RUNS && nv) {   // the least recently drawn first, in batches, until the runs are well under the budget
+    runs = nvn_dirty_runs();
+    if (runs > PKG_RUNS && nv) {   // the least recently drawn first, in one bounded batch; another sweep can continue the cleanup
         qsort(v, nv, sizeof *v, pkg_age_cmp);
-        for (size_t i = 0; i < nv && runs > PKG_RUNS * 3 / 4; ) {
-            for (size_t e = i + 256; i < nv && i < e; i++) { nvn_dirty_release(v[i].im->pkg_mem, v[i].im->pkg_len); v[i].im->pkg_released = 1; lru++; }
-            runs = nvn_dirty_runs();
-        }
+        for (size_t i = 0; i < nv && i < PKG_RELEASE_BATCH && runs > PKG_RUNS * 3 / 4; i++) { nvn_dirty_release(v[i].im->pkg_mem, v[i].im->pkg_len); v[i].im->pkg_released = 1; lru++; }
+        runs = nvn_dirty_runs();
     }
+    if (runs > PKG_RUNS) {
+        int vk_pool_remap_ro(void *mem, size_t len); int nvn_dirty_defrag_budget(int (*)(void *, size_t), int, size_t); struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+        size_t max = runs >= PKG_DEFRAG_EMERGENCY ? 0 : PKG_DEFRAG_MAX;
+        int d = nvn_dirty_defrag_budget(vk_pool_remap_ro, PKG_DEFRAG_BATCH, max); clock_gettime(CLOCK_MONOTONIC, &t1); static uint64_t nd;
+        if (d && (nd += d) <= 8) VKLOG("dirty-page tracking: %d pool(s) mapped again in one piece in %.1f ms (%llu so far)", d, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, (unsigned long long)nd); }
     pthread_mutex_unlock(&g_img_mu);
     free(v);
     static uint64_t total; total += idle + lru;

@@ -60,6 +60,12 @@ int main(void) {
     EXPECT("success: ranges done", 1, nvn_dirty_defrag(remap));
     check("success", one_prot);
 
+    setup(); g_remap_rc = 0; g_remap_pages = 4;
+    EXPECT("budget: oversized range skipped", 0, nvn_dirty_defrag_budget(remap, 1, 3 * g_pg));
+    EXPECT("budget: skipped range stays pending", DEFRAG_MP, atomic_load(&find_span((uintptr_t)g_mem, 4 * g_pg)->nmp));
+    EXPECT("budget: bounded range is remapped", 1, nvn_dirty_defrag_budget(remap, 1, 4 * g_pg));
+    check("budget", one_prot);
+
     setup(); g_remap_rc = 1; g_remap_pages = 0; g_t_mp = 0;
     EXPECT("nothing mapped: ranges done", 0, nvn_dirty_defrag(remap));
     EXPECT("nothing mapped: mprotect calls", 0, g_t_mp);

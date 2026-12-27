@@ -167,11 +167,14 @@ uint64_t nvn_dirty_released(void) { return atomic_load(&g_released); }
 // streaming) are system calls the kernel fails with EFAULT on a page made read-only under them; Xenoblade Chronicles 3 then inflated a short read and crashed in zlib
 enum { DEFRAG_MP = 4000, DEFRAG_QUIET_MS = 1000 };
 static int written_lately(range_t *r) { return (mach_absolute_time() - atomic_load(&r->prep)) * g_tb.numer / g_tb.denom < (uint64_t)DEFRAG_QUIET_MS * 1000000ull; }
-int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) {
-    int done = 0, n = atomic_load(&g_nr);
+int nvn_dirty_defrag_budget(int (*remap)(void *mem, size_t len), int max_ranges, size_t max_bytes) {
+    int done = 0, tried = 0, n = atomic_load(&g_nr);
     for (int i = 0; i < n; i++) {
         range_t *r = rg(i); if (!live_at(i) || atomic_load(&r->nmp) < DEFRAG_MP || r->mem != r->base) continue;   // a pool starting mid-page shares that page: left alone
         if (written_lately(r)) continue;
+        size_t len = r->end - r->base; if (max_bytes && len > max_bytes) continue;
+        if (max_ranges && tried >= max_ranges) break;
+        tried++;
         size_t np = (r->end - r->base) >> g_shift;
         uint8_t *was = malloc(np); if (!was) continue;
         for (size_t p = 0; p < np; p++) {   // every page BUSY; was = its state before
@@ -179,7 +182,7 @@ int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) {
                 if (st == PG_BUSY) { if (!busy_wait(r, p)) break; continue; }
                 if (atomic_compare_exchange_strong(&r->state[p], &st, PG_BUSY)) { was[p] = st; break; } }
         }
-        int rm = remap((void *)r->base, r->end - r->base), ok = rm == 0;
+        int rm = remap((void *)r->base, len), ok = rm == 0;
         if (rm > 0) { for (size_t p = 0; p < np; p++) atomic_store(&r->state[p], was[p]); free(was); atomic_store(&r->nmp, 0); continue; }   // nothing mapped: as it was
         for (size_t p = 0; p < np; ) {   // the pages that were writable, a run at a time (also after a remap that failed after it mapped a part read-only)
             if (was[p] == PG_PROT) { p++; continue; }
@@ -196,6 +199,7 @@ int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) {
     }
     return done;
 }
+int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) { return nvn_dirty_defrag_budget(remap, 0, 0); }
 // [mem, mem+len) of one range given new pages by fill (gfx_vk_core.c: a lazy pool's buffer, the first time the GPU uses it), SWAP_SLICE bytes at a time. As in nvn_dirty_defrag
 // every page of a slice is made BUSY, and also read-only, so no write lands while fill copies its old pages into the new ones; fill(at, n, off, ctx) maps the new pages over
 // [at, at+n), off bytes into the span, read-only (0 = done). Then the slice's runs that were writable are made writable again and stamped as written (a write that waited on a
