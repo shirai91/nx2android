@@ -2781,6 +2781,9 @@ NVN_NOPROTO(nvnProgramSetShadersExt, NVNboolean, NVNprogram *p, int n, const sha
 // ---------- Commands used by newer-SDK games (SMBW): most map onto existing record formats, the replay layer is unchanged ----------
 // Singular / combined forms → plural / separate forms; state the replay layer does not have yet (conditional render, depth bounds, ...) is logged once and drawing continues (better to over-draw than to drop).
 #include "../tex/nvn_deswizzle.h"
+#ifdef DM_ANDROID
+#include "../tex/nvn_bl_tiles.h"
+#endif
 
 NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcommandHandle *h) { h_nvnCommandBufferCopyCommands(c, n, h); }   // the replay layer treats CALL and COPY alike
 // Combined texture handle (texture id | sampler id << 20) is recorded into the texture slot as is: the replay layer takes the texture from the low 20 bits and the sampler from the high bits (nvn_mtl.m NVN_RB_SAMPT)
@@ -3027,7 +3030,27 @@ static int write_region_bl(const tex_t *t, unsigned level, unsigned layer, const
 // Only the level and layers the region writes are made writable and stamped as written, not the whole storage: Vulkan's upload of a written texture takes only
 // the levels and layers whose pages were written since (gfx_vk_tex.c pkg_upload_). NieR:Automata writes regions of 512x512 arrays of 16 and 32 MB about 70
 // times a frame, and every call marked the whole array written: the replay deswizzled and uploaded all of it again, 8 to 33 MB a frame (2.8 to 12.8 ms)
-static void prepare_region(const tex_t *t, unsigned level, unsigned layer0, int nz) {
+static void prepare_region(const tex_t *t, unsigned level, unsigned layer0, int nz, const NVNcopyRegion *r, int bw, int bh, int bpb) {
+#ifdef DM_ANDROID
+    // Keep narrow compressed writes narrow in the page tracker. Preparing the whole mip
+    // for a single block otherwise dirties megabytes of unchanged guest storage.
+    nvn_bl_grid g;
+    if (t->d.target == NVN_TEXTURE_TARGET_2D && !layer0 && nz == 1 && bw > 1 && bh > 1 &&
+        !(t->d.flags & NVN_TEXTURE_FLAGS_SPARSE) && r->xoffset >= 0 && r->yoffset >= 0 && r->width > 0 && r->height > 0 &&
+        nvn_bl_grid_2d(&t->d, &t->L, level, &g)) {
+        uint64_t x = (uint64_t)(r->xoffset / bw) * bpb, y = r->yoffset / bh;
+        uint64_t end_x = x + (1 + (r->width - 1) / bw) * (uint64_t)bpb, end_y = y + 1 + (r->height - 1) / bh;
+        if (end_x <= g.width_bytes && end_y <= g.height) {
+            uint32_t left = x / 64, right = (end_x + 63) / 64;
+            uint32_t top = y / g.tile_rows, bottom = (end_y + g.tile_rows - 1) / g.tile_rows;
+            if (right - left < g.cols && bottom - top <= 32) {
+                for (uint32_t j = top; j < bottom; j++)
+                    dm_guest_write_prepare(t->mem + g.base + ((uint64_t)j * g.cols + left) * g.tile_bytes, (right - left) * g.tile_bytes);
+                return;
+            }
+        }
+    }
+#endif
     for (int z = 0; z < nz; z++) {
         uint64_t off, len;
         if (!nvn_tex_level_slice(&t->d, &t->L, level, layer0 + (unsigned)z, &off, &len)) { dm_guest_write_prepare(t->mem, t->L.size); return; }
@@ -3042,7 +3065,7 @@ static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r
     int is3d = t->d.target == NVN_TEXTURE_TARGET_3D, nz = r->depth ? r->depth : 1;
     if (!is3d) {
         size_t wb0 = (size_t)((r->width + bw - 1) / bw) * bpb, row0 = row ? row : wb0, img0 = img ? img : row0 * (size_t)((r->height + bh - 1) / bh);
-        prepare_region(t, level, layer0 + (unsigned)r->zoffset, nz);
+        prepare_region(t, level, layer0 + (unsigned)r->zoffset, nz, r, bw, bh, bpb);
         int ok = 1;
         for (int z = 0; z < nz && ok; z++) ok = !write_region_bl(t, level, layer0 + (unsigned)(r->zoffset + z), r, src + (size_t)z * img0, row0, bw, bh, bpb);
         if (ok) { mtl_tex_cpu_written(t); return; }
