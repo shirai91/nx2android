@@ -1025,6 +1025,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             if (br == R_TIMEOUT) { r = R_TIMEOUT; break; }
         }
         pthread_mutex_unlock(&G);
+        // A look at an object that is not signalled (timeout 0) belongs to the poll around it: a run of yields goes on across it (thr_yield), or its back-off never starts. Super Mario Sunshine's
+        // main thread waits for Hagi's GPU decoder thread so (main+0x35ea0: TryWaitLightEvent, then YieldThread): 530,000 yields a second, a whole core
+        if (ns == 0 && r == R_TIMEOUT && t->yrun_svc + 1 == t->nsvc) t->yrun_svc = t->nsvc;
         regs[0] = (uint64_t)r; regs[1] = idx >= 0 ? (uint64_t)idx : 0; return 1;
     }
     case 0x19: {  // CancelSynchronization(w0 thread)
