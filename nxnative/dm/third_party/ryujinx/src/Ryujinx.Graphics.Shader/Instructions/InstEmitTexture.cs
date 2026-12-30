@@ -1141,6 +1141,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
             else
             {
                 type = context.TranslatorContext.GpuAccessor.QuerySamplerType(imm);
+
+                // nx2android: a type the answer table does not have comes back as 2D. A size query that asks for a third component (depth or layers) is then
+                // no 2D one, and the extract past the 2-component result is invalid SPIR-V: Turnip's compiler crashed on it (BLUE REFLECTION's light
+                // propagation volumes, which ask only for the size of the image). 3D, as for a bindless query; the host views an array as what it is
+                if (query == TexQuery.TexHeaderDimension && (componentMask & 4) != 0 && type == SamplerType.Texture2D)
+                {
+                    type = SamplerType.Texture3D;
+                }
             }
 
             TextureFlags flags = isBindless ? TextureFlags.Bindless : TextureFlags.None;
