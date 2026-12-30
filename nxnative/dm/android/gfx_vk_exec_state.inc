@@ -12,9 +12,11 @@ static struct {
     int64_t row_stride, image_stride;
     // the open render pass
     int pass_open; uint32_t pass_w, pass_h; VkFormat cfmt[8], dfmt; VkImageAspectFlags daspect; uint32_t samples; int ncol;
+    int pool_tex_base, pool_samp_base;   // the bound texture and sampler pools (mem_handle)
+    p_tf_bind tf[4]; uint64_t tf_off[4]; int tf_on, tf_cur; uint32_t tf_verts;   // transform feedback: buffers, bytes written into each, capture on, 1 + the current control buffer's slot in g_tf_ctl (0: none), vertices captured since Begin
     VkPipeline bound_pipe; int rp_pass;   // rp_pass: the open pass began with vkCmdBeginRenderPass
 } S;
-static p_tf_bind g_tf[4]; static uint64_t g_tf_off[4]; static int g_tf_on, g_tf_in_pass; static uint32_t g_tf_verts;   // transform feedback: buffers, bytes written into each, capture on, a capture in the open pass (xfb_begin), vertices captured since Begin
+static int g_tf_in_pass;   // a transform feedback capture in the open pass (xfb_begin)
 static int g_depth_zero = 1, g_lower_left;
 void mtl_set_depth_zero(int on) { g_depth_zero = on; }
 void mtl_set_origin_lower_left(int on) { g_lower_left = on; }
@@ -35,6 +37,31 @@ static void state_reset(void) {
     S.ds.dw = 1; S.ds.df = 2; S.ds.sf_f = S.ds.sf_b = 8; S.ds.fail_f = S.ds.zfail_f = S.ds.zpass_f = S.ds.fail_b = S.ds.zfail_b = S.ds.zpass_b = 1;
     S.smask[0] = S.smask[1] = S.swmask[0] = S.swmask[1] = 0xff;
     for (int i = 0; i < 8; i++) { S.blend[i].target = i; S.blend[i].src_rgb = S.blend[i].src_a = 2; S.blend[i].dst_rgb = S.blend[i].dst_a = 1; S.blend[i].eq_rgb = S.blend[i].eq_a = 1; }
+}
+// GPU bindings belong to a queue and last across its submissions. FFX/X-2 destroys its launcher's queue before the game it starts creates one: with one state for all queues the game inherited the
+// launcher's programs, buffers and textures, whose memory it had already freed. Two queues that submit in turn (Fire Emblem: Three Houses) keep their own too
+typedef struct queue_state { uint64_t serial; typeof(S) s; struct queue_state *next; } queue_state;
+static queue_state *g_queue_states, *g_active_queue;
+static int g_state_inited;
+void mtl_queue_activate(uint64_t serial) {   // caller holds the submission lock; no pass is open between submissions
+    if (g_active_queue && g_active_queue->serial == serial) return;
+    if (g_active_queue) g_active_queue->s = S;
+    queue_state *q = g_queue_states;
+    while (q && q->serial != serial) q = q->next;
+    if (q) S = q->s;
+    else {
+        q = calloc(1, sizeof *q); if (!q) die("queue state allocation failed");
+        q->serial = serial; q->next = g_queue_states; g_queue_states = q; state_reset();
+    }
+    g_active_queue = q; g_state_inited = 1;
+}
+void mtl_queue_forget(uint64_t serial) {   // caller holds the submission lock
+    queue_state **p = &g_queue_states;
+    while (*p && (*p)->serial != serial) p = &(*p)->next;
+    if (!*p) return;
+    queue_state *q = *p; *p = q->next;
+    if (g_active_queue == q) { g_active_queue = NULL; state_reset(); }
+    free(q);
 }
 static void prewarm_start(void); static void compute_warm_start(void); static void build_dump(void); static void cskip_load(void);
 static uint64_t g_set_epoch = 1;   // the submission the descriptor set cache belongs to (stage_set)
