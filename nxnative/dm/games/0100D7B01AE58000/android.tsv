@@ -4,15 +4,20 @@
 # menu, puzzle rendering and controls work; tester completed a puzzle without issues.
 # Original 4.38 GiB alias region exhausted (AllocateAddressRegion 0x1803), then SIGSEGV.
 # +8 GiB alias headroom resolves startup; physical app_pool remains unchanged.
+# AYN Odin 3 (Snapdragon 8 Elite, Adreno 830), nx2android 0.5.1, Turnip Gen8 V39-patched, German, all 8 DLC, 2026-12-19:
+# logos, title, menus, the first e puzzle solved and its clear animation, an e2 (DLC) puzzle opened, the save loaded after the app was killed;
+# controller keys and touch in the menus. Seven starts, no crash, no [RED] lines. 60 fps, no frame late on screen; 0.6 cpu cores, the GPU 5% busy.
+# Sound goes through nn::audio AudioOut (record it with DM_AUDIO_DUMP): 36 s with no repeated blocks, 0 underruns.
+# DM_SVC_SPIN=0 and DM_VK_FDZ=0 measured there: no difference, left out. Not played: Mega, Clip and Color Picross, big puzzles, two players, docked.
 # Pixel 9 Pro / system Mali-G715: boots, but persistent rendering corruption.
 # Disabling zero-copy removes visible corruption but was reported far too slow.
 # That diagnostic option is deliberately NOT enabled here. Pixel 9a untested.
 # No custom driver is bundled or selected by this profile; no full-playthrough claim.
 status	playable
-tested	v65536 Retroid Pocket 6 (Adreno 740, Android 13); PurpleVK-public git-62ac221a33
+tested	v65536 AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Turnip)
 package	org.nx2a.t0100d7b01ae58000
 orientation	landscape
 env	DM_VK_MT_REPLAY=1
 readme_name	Picross S+
 readme_image	docs/images/picross-s-plus.png
-readme_tag	v0.4.0
+readme_tag	v0.5.1

@@ -134,7 +134,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Picross S Genesis & Master System Edition · `010089701567A000`
 - [x] Picross S Namco Legendary Edition · `010015101DEF8000`
 - [x] Picross S SNK Classics & NEOGEO Edition · `0100122023706000`
-- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 / PurpleVK only; Pixel rendering issues
+- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 (PurpleVK) and Odin 3 (Turnip); Pixel rendering issues
 - [x] Picross S2 · `0100C9600A88E000`
 - [x] Picross S3 · `010079200D330000`
 - [x] Picross S4 · `0100C250115DC000`
