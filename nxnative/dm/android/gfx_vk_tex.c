@@ -7,6 +7,7 @@
 #include "gfx_vk.h"
 #include "nvn_tex.h"
 #include "../gfx/tex/nvn_deswizzle.h"
+#include "../gfx/tex/nvn_bl_tiles.h"
 #include "nvn_hmap.h"
 #include <string.h>
 #include <math.h>
@@ -366,13 +367,44 @@ static uint64_t pkg_hash(const uint8_t *m, size_t n) {   // FNV-1a over 8-byte w
     for (; i < n; i++) h = (h ^ m[i]) * 1099511628211ull;
     return h;
 }
+// A level's dirty pages can include writes through another texture or directly into the pool.
+// Use the page stamps after protection, never just the last WriteTexels rectangle. One bounding
+// box per mip keeps the command count bounded even for scattered writes. Units: bytes and block rows.
+typedef struct { uint32_t x, y, width, height; } pkg_rect;
+static pkg_rect pkg_dirty_rect(const nvn_bl_grid *g, const void *span, const uint8_t *mem, uint64_t stamp) {
+    uint32_t x0 = g->cols, x1 = 0, y0 = g->rows, y1 = 0;
+    size_t stride = (size_t)g->cols * g->tile_bytes;
+    for (uint32_t y = 0; y < g->rows; y++) {
+        const uint8_t *row = mem + g->base + y * stride;
+        if (!nvn_dirty_since_span(span, row, stride, stamp)) continue;
+        if (y < y0) y0 = y;
+        y1 = y + 1;
+        for (uint32_t x = 0; x < x0; x++)
+            if (nvn_dirty_since_span(span, row + x * g->tile_bytes, g->tile_bytes, stamp)) { x0 = x; break; }
+        for (uint32_t x = g->cols; x > x1; x--)
+            if (nvn_dirty_since_span(span, row + (x - 1) * g->tile_bytes, g->tile_bytes, stamp)) { x1 = x; break; }
+    }
+    if (x0 >= x1) return (pkg_rect){0};
+    x0 *= 64; x1 *= 64; y0 *= g->tile_rows; y1 *= g->tile_rows;
+    if (x1 > g->width_bytes) x1 = g->width_bytes;
+    if (y1 > g->height) y1 = g->height;
+    return (pkg_rect){x0, y0, x1 - x0, y1 - y0};
+}
+// The box starts at a GOB boundary. Within a GOB each 16-byte run is contiguous.
+static void pkg_rect_copy(const nvn_bl_grid *g, pkg_rect r, const uint8_t *mem, uint8_t *dst) {
+    for (uint32_t y = 0; y < r.height; y++)
+        for (uint32_t x = 0; x < r.width; x += 16) {
+            uint64_t off = nvn_bl_offset(r.x + x, r.y + y, 0, g->cols * 64, g->height, g->th, 0);
+            memcpy(dst + (size_t)y * r.width + x, mem + g->base + off, r.width - x < 16 ? r.width - x : 16);
+        }
+}
 // since: only the levels and layers with a page written after that stamp (an upload again of an image that holds every earlier one), or NULL for all of them
 static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
     size_t n = pkg_upload_(im, t, f, track_writes, since);
     clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += n;
 }
-// → the bytes of guest storage taken: all of it, or the levels and layers written since
+// Returns the bytes uploaded for dirty rectangles, or the storage size for whole uploads.
 static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes, const uint64_t *since) {
     { static int n; const char *e = getenv("DM_VK_LOG_UPLOADS"); if (e && atoi(e) && n < 60) { n++;   // which packaged textures are (re-)uploaded
         VKLOG("upload: serial %llu %ux%ux%u nvn format %#x (vk %d) target %d levels %u layers %u flags %#x stride %u size %llu mem %p, tileH*100+pkg_block_h %d%s",
@@ -403,11 +435,17 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
     // of the replay (up to 33 MB and 12.8 ms in a fight); level by level it was 0.4-1 MB and 0.4-0.6 ms. The pages are protected and stamped before the check,
     // so a write racing it is seen either now or at the next lookup
     int part = since && track_writes && !im->pkg_sparse && !linear && !f->dec && t->L.layers == im->layers && (im->levels > 1 || im->layers > 1);
+    // Only opted-in reuploads pass a previous stamp, including single-level compressed textures.
+    int regions = since && track_writes && !im->gpu_w && !im->pkg_sparse && !im->pkg_released && im->pkg_span &&
+        im->pkg_mem == t->mem && im->pkg_len == t->L.size && !linear && !f->dec && f->bw > 1 && f->bh > 1 &&
+        t->d.target == NVN_TEXTURE_TARGET_2D && !(t->d.flags & (NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_IMAGE)) &&
+        im->layers == 1 && im->w == t->d.width && im->h == t->d.height && im->d == 1;
     if (!im->pkg_sparse && track_writes) {
         nvn_dirty_protect(t->mem, t->L.size);
         im->pkg_stamp = s0; im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
         im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
         // (a hash of all of it would cost about what the partial upload saves; the GPU-written check below uploads an image whose hash is not its storage's)
+        if (regions && im->pkg_span) part = 1; else regions = 0;
         if (part) im->pkg_nohash = 1; else { im->pkg_hash = pkg_hash(t->mem, t->L.size); im->pkg_nohash = 0; }
     }
     size_t took = 0;
@@ -418,7 +456,26 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
         uint32_t bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh; size_t pitch = (size_t)bx * bpb, slab = pitch * by * z;
         for (unsigned ly = 0; ly < im->layers; ly++) {
             uint64_t sl_off, sl_len;
-            if (part) { if (!nvn_tex_level_slice(&t->d, &t->L, lv, ly, &sl_off, &sl_len)) took += slab; else if (nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) took += sl_len; else continue; }
+            int slice = part && nvn_tex_level_slice(&t->d, &t->L, lv, ly, &sl_off, &sl_len);
+            if (slice && !nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) continue;
+            nvn_bl_grid grid;
+            if (regions && slice && nvn_bl_grid_2d(&t->d, &t->L, lv, &grid) && grid.width_bytes == pitch && grid.height == by) {
+                pkg_rect box = pkg_dirty_rect(&grid, im->pkg_span, mem, *since);
+                if (!box.width) continue;
+                size_t bytes = (size_t)box.width * box.height;
+                if (bytes < slab) {
+                    VkBuffer buf; VkDeviceSize offset;
+                    pkg_rect_copy(&grid, box, mem, vk_scratch(bytes, 16, &buf, &offset));
+                    uint32_t x = box.x / bpb * bw, y = box.y * bh, rw = box.width / bpb * bw, rh = box.height * bh;
+                    if (rw > w - x) rw = w - x;
+                    if (rh > h - y) rh = h - y;
+                    VkBufferImageCopy r = {offset, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, lv, ly, 1}, {x, y, 0}, {rw, rh, 1}};
+                    vkCmdCopyBufferToImage(cb, buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+                    took += bytes;
+                    continue;
+                }
+            }
+            if (part) took += slice && !regions ? sl_len : slab;
             VkBuffer sb; VkDeviceSize so; uint8_t *blocks = f->dec ? malloc(slab) : NULL, *dst = blocks ? blocks : vk_scratch(slab, 16, &sb, &so);
             if (f->dec && !blocks) { free(copy); return took; }
             if (linear) {   // linear storage: rows of the texture's stride, one level, one layer
@@ -558,7 +615,7 @@ static vkimg_t *vk_tex_(const tex_t *t) {
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
                 if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
-                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
+                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): dirty levels, layers or compressed rectangles; a GPU-written image whole (the GPU's levels and layers are not the storage's)
                     const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
                     pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
                 }

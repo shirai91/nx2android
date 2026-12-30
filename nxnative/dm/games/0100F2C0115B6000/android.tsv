@@ -21,6 +21,8 @@
 # 2,000 draws) went from 30 to 60 fps with 4 of 11 ten-second windows dropping frames, but the GPU went from 53 to 75 °C in 60 s, so it is not in the profile.
 # Motion aiming (2026-11-05, Turnip, docked setting): the game reads only the npad six-axis sensor (GetSixAxisSensorHandles / Start / States); with the device's
 # gyroscope feeding it (front_android.c → dm_motion_set) the user's aim followed the tablet's turns in the right directions.
+# DM_VK_PKG_PART=1 (TB323FU, Adreno 840, Turnip, v720896): walking forward in Gerudo Desert, the 5120x5120 BC4 update copied 8 KiB instead of a 12.5 MiB
+# level. Median CPU upload time fell from 13.60 to 0.09 ms over three runs per path. The load transition showed no clear replay improvement.
 # Open: 60 fps in the open world without turbo (GPU about 19 ms on Turnip); the frame step tries 60 only under 0.85 of a frame; GPU frames of 0.8-1.9 s on
 # entering a shrine (Turnip); fights show single GPU frames of 25-180 ms (DM_VK_PASS_TIMES=1 + DM_VK_PASS_SPIKE=<ms> lists such a
 # frame's passes); a flickering light ray the user saw in a sky view on Qualcomm's driver.
@@ -30,6 +32,7 @@ tested	v720896 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Andro
 package	org.nx2a.zeldatearsofthekingdom
 orientation	landscape
 setting	docked=0
+env	DM_VK_PKG_PART=1
 env	DM_VK_FDZ=0
 env	DM_NVN_ASYNC=1
 env	DM_PIN_REPLAY=prime
