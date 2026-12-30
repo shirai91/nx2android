@@ -6,7 +6,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**188 / 228 ported**
+**189 / 229 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -23,6 +23,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Atelier Resleriana: The Red Alchemist & the White Guardian · `01000F9020CD4000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · playable
+- [x] Atelier Ryza 3: Alchemist of the End & the Secret Key DX · `0100A4C023B34000` · playable
 - [x] Atelier Sophie: The Alchemist of the Mysterious Book DX · `0100D8701421C000`
 - [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `0100544020572000`
 - [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `010054A020574000`

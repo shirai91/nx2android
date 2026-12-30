@@ -784,8 +784,30 @@ static VkPipeline compute_build(vkshader_t *cs, uint64_t um, uint64_t im) {   //
 // Compute pipelines made ahead. One depends only on its shader (and integer-texel variants, rare), and building one costs Adreno 45-105 ms: Super Mario Odyssey's
 // particle emitters run on compute shaders (EffectPtcl), and the first cap throw at a breakable object built one on the replay thread (a 65 ms frame), the first scenes
 // several. A game has few (Odyssey 41), so at the first submission a background thread builds every compute shader in the bundle with no integer-texel variant (up to a cap, below)
+// DM_VK_COMPUTE_WARM_VARIANTS=<shader>:<uint>:<int>,... (hex; start-up, unset = none): integer-texel variants to make first, before the plain ones and whatever the cap says. Which
+// ones a game needs shows in its log ("variant for bindings"). Atelier Ryza 3's effects run on compute shaders of 0.2-1.3 s each: opening the synthesis screen built 11 on the replay
+// thread (a 5 s freeze), finishing an item 4 more (1.3 s)
+static void compute_warm_variants(void) {
+    const char *e = getenv("DM_VK_COMPUTE_WARM_VARIANTS"); if (!e || !*e) return;
+    int vk_shader_stage(uint64_t key);
+    int made = 0, listed = 0; uint64_t t0 = tick();
+    while (*e) {
+        unsigned long long k, um, im; int used = 0;
+        if (sscanf(e, "%llx:%llx:%llx%n", &k, &um, &im, &used) != 3 || !used || (e[used] && e[used] != ',')) { VKLOG("[RED] DM_VK_COMPUTE_WARM_VARIANTS: not <shader>:<uint>:<int> at \"%.40s\"", e); break; }
+        e += used; if (*e == ',') e++;
+        listed++;
+        uint64_t ck[3] = {k, um, im};
+        pthread_mutex_lock(&g_cpipe_mu); int have = nvn_hm_get(&g_cpipes, ck) != NULL; pthread_mutex_unlock(&g_cpipe_mu);
+        if (have || cskip_has(k) || vk_shader_stage(k) != 5) continue;
+        vkshader_t *cs = vk_shader(k, 5); if (!cs) continue;
+        VkPipeline p = compute_build(cs, um, im); made++;
+        pthread_mutex_lock(&g_cpipe_mu); if (!nvn_hm_get(&g_cpipes, ck)) nvn_hm_put(&g_cpipes, ck, p); else if (p != (void *)1) vkDestroyPipeline(V.dev, p, NULL); pthread_mutex_unlock(&g_cpipe_mu);
+    }
+    VKLOG("compute pipeline variants made ahead: %d of %d listed in %.0f ms", made, listed, (tick() - t0) / 1e6);
+}
 static void *compute_warm(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk compute warm"); setpriority(PRIO_PROCESS, 0, 10);
+    compute_warm_variants();
     int vk_shader_keys(uint32_t stage, uint64_t *out, int max); static uint64_t keys[4096]; int n = vk_shader_keys(5, keys, 4096), made = 0; uint64_t t0 = tick();
     // A bundle with many compute shaders is left to the replay: Monster Hunter Rise's (4096 or more) held ~550 MB more from the title on, and a Retroid Pocket 5
     // (Adreno 650, 8 GB) ran out of GPU memory loading the first area (vkAllocateMemory -2 at a 4 MB pool). DM_VK_COMPUTE_WARM_MAX (start-up, default 256): the most made ahead
