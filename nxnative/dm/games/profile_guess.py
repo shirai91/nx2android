@@ -277,7 +277,7 @@ def mem_used(patched, modules):
     for m in modules:
         hdr = dict(re.findall(r'^# (\w+)\t(\S+)', (Path(patched) / f'{m}.fixups.tsv').read_text(errors='replace'), re.M))
         if int(hdr.get('PATCH_OFF', '0'), 16) < 0:   # patch area before the base: the image is IMAGE_SIZE, the part beyond the file is bss
-            size = int(hdr['IMAGE_SIZE'], 16); big += size - int(hdr['FILE_IMAGE_LEN'], 16)
+            size = int(hdr['IMAGE_SIZE'], 16); big += size - int(hdr.get('BACK_LEN', '0'), 16) - int(hdr['FILE_IMAGE_LEN'], 16)
         else: size = ((Path(patched) / f'{m}.patched.bin').stat().st_size + 0x3FFF) & ~0x3FFF
         total += size
     need = ((total + 0x1FFFFF) & ~0x1FFFFF) - big
