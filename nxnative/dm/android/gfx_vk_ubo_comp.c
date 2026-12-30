@@ -107,12 +107,43 @@ done:
 // cannot see that through the shifts and the function variables the values pass through, so every component is its own scalar load at a run-time offset.
 // Crash Team Racing Nitro-Fueled's skinning vertex shader aa6513a5485a1bc5 makes 322 such loads per vertex, ~42 ms of a ~48 ms frame on the Odin 2 (Turnip).
 // Each integer is followed as (R >> s) + c, R an id whose low bits are known zero (a product by a constant, a left shift), through OpIAdd and OpISub by a
-// constant, OpShiftRightLogical, OpBitwiseAnd with 2^t - 1, OpBitcast, OpCopyObject, and function variables stored once (in the entry block or the load's
-// block). A chain whose last index is then a constant gets that constant, and its vector index becomes (R >> s) + c written out before the chain, so loads
-// of one row share a base and differ by constants. R is used only where it dominates the chain: defined in the entry block or the chain's own block.
+// constant, OpShiftRightLogical, OpBitwiseAnd with 2^t - 1, OpBitcast, OpCopyObject, and function variables stored once (in a block that dominates the
+// load's). A chain whose last index is then a constant gets that constant, and its vector index becomes (R >> s) + c written out before the chain, so loads
+// of one row share a base and differ by constants. R is used only where it dominates the chain (R's block dominates the store's, which dominates the load's, so the value loaded is the current R's in a loop too).
+// Atelier Resleriana's surface shaders work out a light's row offset in the light loop, then read its shadow matrix behind an if: 12 to 24 of ~50 reads each.
 enum { FVAR = 1, FVAR_BAD = 2, INT32 = 4, HAS = 8, KCONST = 16 };
 typedef struct { uint32_t r, c; uint8_t s; } aff_t;   // value = (r >> s) + c; r == 0: the constant c
 
+// which blocks dominate which: a bit set per block (row b, bit d: d dominates b), found by the usual fixed point over the branches. no[label id] = the block's
+// row + 1, *stride = words per row. NULL (no memory, a module over 4096 blocks): the caller knows only the entry block and a block itself
+static uint32_t *dominators(const uint32_t *w, uint32_t nw, uint32_t first_fn, uint32_t bound, uint32_t *no, uint32_t *stride) {
+    uint32_t nb = 0, ne = 0, ce = 0, (*edge)[2] = NULL;
+    for (uint32_t i = first_fn; i < nw; i += w[i] >> 16) if ((w[i] & 0xffff) == 248 && w[i + 1] < bound) no[w[i + 1]] = ++nb;
+    if (!nb || nb > 4096) return NULL;
+    uint32_t st = (nb + 31) / 32, *dom = malloc((size_t)nb * st * 4), cur = 0; uint8_t *start = calloc(nb, 1);
+    if (!dom || !start) goto fail;
+    for (uint32_t i = first_fn, n, first = 0; i < nw; i += n) {
+        uint32_t op = w[i] & 0xffff; n = w[i] >> 16;
+        if (op == 54) first = 1;
+        else if (op == 248) { cur = no[w[i + 1]] - 1; if (first) start[cur] = 1; first = 0; }
+        else if (op == 249 || op == 250 || op == 251) {   // OpBranch, OpBranchConditional, OpSwitch (a literal that happens to be a label's id: an edge too many, so only ever fewer dominators)
+            for (uint32_t k = op == 249 ? 1 : 2; k < n; k++) if (w[i + k] < bound && no[w[i + k]]) {
+                if (ne == ce) { ce = ce ? ce * 2 : 256; void *q = realloc(edge, (size_t)ce * sizeof *edge); if (!q) goto fail; edge = q; }
+                edge[ne][0] = cur; edge[ne++][1] = no[w[i + k]] - 1; }
+        }
+    }
+    for (uint32_t b = 0; b < nb; b++) { memset(&dom[b * st], start[b] ? 0 : 0xff, (size_t)st * 4); if (start[b]) dom[b * st + b / 32] |= 1u << (b & 31); }
+    for (int again = 1; again;) {
+        again = 0;
+        for (uint32_t e = 0; e < ne; e++) {
+            uint32_t *d = &dom[edge[e][1] * st], b = edge[e][1]; const uint32_t *s = &dom[edge[e][0] * st];
+            for (uint32_t k = 0; k < st; k++) { uint32_t x = d[k] & (s[k] | (k == b / 32 ? 1u << (b & 31) : 0)); if (x != d[k]) { d[k] = x; again = 1; } }
+        }
+    }
+    free(edge); free(start); *stride = st; return dom;
+fail:
+    free(edge); free(dom); free(start); return NULL;
+}
 
 uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *nsites) {
     *nsites = 0;
@@ -120,10 +151,10 @@ uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw,
     uint32_t bound = w[3];
     uint8_t *flag = calloc(bound, 1), *fl = calloc(bound, 1), *align = calloc(bound, 1); aff_t *a = calloc(bound, sizeof *a);
     uint32_t *type = calloc(bound, 4), *ptr_sc = calloc(bound, 4), *ptr_to = calloc(bound, 4), *aux = calloc(bound, 4), *rtype = calloc(bound, 4), *blk = calloc(bound, 4);
-    uint32_t *nstore = calloc(bound, 4), *sval = calloc(bound, 4), *sblk = calloc(bound, 4);
+    uint32_t *nstore = calloc(bound, 4), *sval = calloc(bound, 4), *sblk = calloc(bound, 4), *bno = calloc(bound, 4), *dom = NULL, dst = 0;
     uint32_t (*kt)[3] = NULL; uint32_t nk = 0, ck = 0;   // integer constants: type, value, id (the module's, then new ones)
     out_t f = {0}, o = {0}; uint32_t *res = NULL, first_fn = 0, nb = bound, nnew = 0, sites = 0;
-    if (!flag || !fl || !align || !a || !type || !ptr_sc || !ptr_to || !aux || !rtype || !blk || !nstore || !sval || !sblk) goto done;
+    if (!flag || !fl || !align || !a || !type || !ptr_sc || !ptr_to || !aux || !rtype || !blk || !nstore || !sval || !sblk || !bno) goto done;
 #define KPUT(t, v, id) do { if (nk == ck) { ck = ck ? ck * 2 : 256; void *p = realloc(kt, (size_t)ck * sizeof *kt); if (!p) goto done; kt = p; } \
                             kt[nk][0] = (t); kt[nk][1] = (v); kt[nk][2] = (id); nk++; } while (0)
     for (uint32_t i = 5; i < nw;) {
@@ -155,9 +186,12 @@ uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw,
     }
     if (!first_fn) goto done;
     uint32_t cur = 0, entry = 0;
+    dom = dominators(w, nw, first_fn, bound, bno, &dst);
 #define AFF(x) ((x) < bound && fl[x] & HAS ? a[x] : (aff_t){(x), 0, 0})
 #define ROOT(id, al) do { a[id] = (aff_t){(id), 0, 0}; align[id] = (uint8_t)((al) > 31 ? 31 : (al)); fl[id] |= HAS; } while (0)
-#define OK(r) (!(r) || blk[r] == entry || blk[r] == cur)
+#define DOMS(b) ((b) == entry || (b) == cur || (dom && (b) && cur && bno[w[(b) + 1]] && bno[w[cur + 1]] && \
+                 dom[(bno[w[cur + 1]] - 1) * dst + (bno[w[(b) + 1]] - 1) / 32] >> ((bno[w[(b) + 1]] - 1) & 31) & 1))   // the block at b dominates the current one
+#define OK(r) (!(r) || DOMS(blk[r]))
 #define TZ(v) ((v) ? (uint32_t)__builtin_ctz(v) : 32u)
     for (uint32_t i = first_fn; i < nw;) {
         uint32_t n = w[i] >> 16, op = w[i] & 0xffff;
@@ -171,7 +205,7 @@ uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw,
         int isint = id && id < bound && w[i + 1] < bound && fl[w[i + 1]] & INT32;
         if (isint && op == 61 && n >= 4) {
             uint32_t p = w[i + 3];
-            if (p < bound && (fl[p] & (FVAR | FVAR_BAD)) == FVAR && nstore[p] == 1 && sval[p] && (sblk[p] == entry || sblk[p] == cur)) {
+            if (p < bound && (fl[p] & (FVAR | FVAR_BAD)) == FVAR && nstore[p] == 1 && sval[p] && DOMS(sblk[p])) {
                 aff_t v = AFF(sval[p]); if (OK(v.r)) { a[id] = v; fl[id] |= HAS; } else ROOT(id, 0);
             } else ROOT(id, 0);
         } else if (isint && (op == 124 || op == 83) && n == 4) {   // OpBitcast, OpCopyObject
@@ -215,7 +249,7 @@ uint32_t *spv_ubo_const_component(const uint32_t *w, uint32_t nw, uint32_t *onw,
         if (op == 248 && n == 2) { cur = i; if (!entry) entry = cur; }
         if ((op == 65 || op == 66) && n >= 6 && n <= 24 && chain_vec(w, i, n, bound, flag, type, ptr_to, aux)) {
             uint32_t L = w[i + n - 1], P = w[i + n - 2]; aff_t l = AFF(L), p = AFF(P);
-            int pchg = P < bound && fl[P] & HAS && (p.r != P || p.s || p.c) && (!p.r || blk[p.r] == entry || blk[p.r] == cur);
+            int pchg = P < bound && fl[P] & HAS && (p.r != P || p.s || p.c) && OK(p.r);
             if (L < bound && P < bound && fl[L] & HAS && !l.r && l.c < 4 && rtype[L] && rtype[P]) {
                 uint32_t ch[24], tp = rtype[P], tl = rtype[L], v = 0, kl; memcpy(ch, &w[i], (size_t)n * 4);
                 KGET(tl, l.c, kl); ch[n - 1] = kl;
@@ -245,8 +279,9 @@ done:
 #undef AFF
 #undef ROOT
 #undef OK
+#undef DOMS
 #undef TZ
-    free(f.w); free(o.w); free(flag); free(fl); free(align); free(a); free(type); free(ptr_sc); free(ptr_to); free(aux); free(rtype); free(blk); free(nstore); free(sval); free(sblk); free(kt);
+    free(f.w); free(o.w); free(flag); free(fl); free(align); free(a); free(type); free(ptr_sc); free(ptr_to); free(aux); free(rtype); free(blk); free(nstore); free(sval); free(sblk); free(bno); free(dom); free(kt);
     (void)nnew;
     return res;
 }
