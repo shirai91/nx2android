@@ -313,6 +313,11 @@ static void *thread_main(void *p) {
     crash_thread_init();
     guest_thread_init();
     G_lock(); while (!t->started) pthread_cond_wait(&t->cv, &G); pthread_mutex_unlock(&G);
+    if (g_is_arm32) {
+        arm32_thread_init(arm32_addr((const void *)t->stack_top));
+        arm32_call(arm32_addr((const void *)t->entry), (uint32_t)t->arg, 0, 0, 0);
+        die("guest thread entry returned (arm32)");
+    }
     dm_thread_enter(t->entry, t->arg, t->stack_top);   // Does not return: the guest must exit through ExitThread
     die("guest thread entry returned");
 }
@@ -329,6 +334,7 @@ static void thread_exit(thr_t *t) {
     t->exited = 1;
     wake_sync_waiters(t);   // Synchronization waiters on this thread re-check
     pthread_setspecific(g_keythr, NULL);
+    if (g_is_arm32) arm32_thread_done();
     if (t->closed) thr_free(t);
     pthread_mutex_unlock(&G);
     pthread_exit(NULL);
@@ -529,6 +535,7 @@ static void thr_bt(thr_t *t) {
                 char hx[420]; int h = 0; for (int k = 0; k < 128; k += 4) h += snprintf(hx + h, sizeof hx - h, "%08x ", *(uint32_t *)(raw + k));
                 uint64_t vt = *(uint64_t *)raw; module_t *vm_ = module_of((void *)vt); char vs[64] = ""; if (vm_) snprintf(vs, sizeof vs, " (first 8 bytes = %s+%#llx)", vm_->name, vt - (uint64_t)vm_->base);
                 fprintf(stderr, "[dm]   %#x x%d → 128 bytes from %#llx%s: %s\n", t->handle, i, a, vs, hx); } }
+        if (g_is_arm32) { void arm32_thread_dump(mach_port_t port, uint64_t pc, const uint64_t *x); arm32_thread_dump(t->mport, __darwin_arm_thread_state64_get_pc(st), (const uint64_t *)st.__x); }
         uint64_t fp = __darwin_arm_thread_state64_get_fp(st), lr = __darwin_arm_thread_state64_get_lr(st);
         // Threads running guest code: print the 1 KiB above the stack top as is (the registers saved by the outer frames are in there, so the wait object and resource address can be recovered afterwards)
         if (t->wkind == 0 && module_of((void *)__darwin_arm_thread_state64_get_pc(st))) { uint64_t sp = __darwin_arm_thread_state64_get_sp(st), stk[128]; vm_size_t g = 0;   // Printed only if pc is inside a guest module: a thread in sleep / yield has its pc in a system library, and the stack is not worth looking at
@@ -1069,6 +1076,16 @@ void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on 
     if (!create) { create = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
                    getw = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
                    getr = guest_sym("_ZN2nn2os30GetReadableHandleOfSystemEventEPKNS0_15SystemEventTypeE"); }
+    if (g_is_arm32) {   // the SDK's functions are 32-bit code: called through the translation
+        uint32_t ev32 = arm32_addr(ev), r32 = arm32_call(arm32_addr((const void *)create), ev32, (uint32_t)autoclear, 1, 0);
+        if (r32) die("CreateSystemEvent failed %#x", r32);
+        wh = arm32_call(arm32_addr((const void *)getw), ev32, 0, 0, 0); uint32_t rh32 = getr ? arm32_call(arm32_addr((const void *)getr), ev32, 0, 0, 0) : 0;
+        pthread_mutex_lock(&g_se_lock);
+        if (g_nse >= (int)(sizeof g_se / sizeof g_se[0])) die("SystemEvent binding table full");
+        g_se[g_nse].ev = ev; g_se[g_nse].wh = wh; g_se[g_nse++].rh = rh32;
+        pthread_mutex_unlock(&g_se_lock);
+        return;
+    }
     uint32_t r = create(ev, autoclear, 1);
     if (r) die("CreateSystemEvent failed %#x", r);
     wh = getw(ev);

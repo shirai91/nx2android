@@ -206,6 +206,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
       fprintf(stderr, " sp=%#llx thread %#x '%s'\n", DM_UC_SS(uc)->__sp, (unsigned)me, nm); }
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, DM_UC_SS(uc)->__x[i], i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
+    if (g_is_arm32) { void arm32_thread_dump(mach_port_t port, uint64_t pc, const uint64_t *x); mach_port_t me = mach_thread_self(); arm32_thread_dump(me, DM_UC_SS(uc)->__pc, (const uint64_t *)DM_UC_SS(uc)->__x); }
     for (int i = 0; i < g_nnote_hook; i++) g_note_hook[i]();   // (before the long dumps below: the most useful lines come first)
     // What the registers point at: the first six words of each readable target (read with vm_read_overwrite, which fails instead of faulting); a word inside a module prints as a module offset, so an object's vtable names its class
     for (int i = 0; i < 29; i++) {
