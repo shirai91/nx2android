@@ -18,6 +18,10 @@ def function(src, signature):
 
 @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
 class TextureRegions(unittest.TestCase):
+    def test_totk_opts_in(self):
+        profile = (DM / 'games/0100F2C0115B6000/android.tsv').read_text(encoding='utf-8')
+        self.assertIn('env\tDM_VK_PKG_PART=1', profile.splitlines())
+
     def test_compressed_updates(self):
         hle = (DM / 'gfx/nvn/hle_nvn.c').read_text(encoding='utf-8')
         vk = (DM / 'android/gfx_vk_tex.c').read_text(encoding='utf-8')

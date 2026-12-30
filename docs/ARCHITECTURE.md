@@ -193,14 +193,16 @@ needs `env DM_NVN_CPU_TEX2D_FIRST_USE=1`. With `env DM_NVN_CPU_NO_ACCESS_IMAGE_F
 uncompressed 2D colour `IMAGE` can upload initial data from `CPU_NO_ACCESS` storage once without
 CPU write tracking. Both paths check for GPU-written aliases.
 
-For repeat uploads of CPU-written, natively compressed 2D textures, Android
-marks the block-linear tile rows touched by a narrow NVN WriteTexels operation.
-After protecting storage, Vulkan checks the page generations since the previous
-upload, including writes through other views of the pool. It copies one bounding
-rectangle per dirty mip, rounded out to whole tiles and clipped to the image
-edge. First uploads, GPU-written images, sparse or linear storage and CPU-decoded
-formats keep their previous paths. This runs independently of the optional
-`DM_VK_PKG_PART` level/layer filter.
+The live profile switch `DM_VK_PKG_PART` defaults to 0. Android then prepares
+the written levels and layers for NVN WriteTexels and reuploads the whole
+texture with a fresh hash. With `DM_VK_PKG_PART=1`, Vulkan skips clean levels
+and layers. For narrow writes to block-linear compressed 2D textures, WriteTexels
+prepares only the affected tile rows. After protecting storage, Vulkan checks
+page generations since the previous upload, including writes through other
+views of the pool. For eligible natively compressed 2D textures it copies one
+tile-aligned bounding rectangle per dirty mip, clipped to the image edge.
+First uploads, GPU-written images, sparse or linear storage and CPU-decoded
+formats keep their previous upload paths.
 
 **Super resolution** (the pause menu's Game tab, `settings.txt` `sr=`; off by default): a window texture whose picture grows by at least a sixteenth when it is fitted to the window (a Switch game's 1920x1080 picture on a 2560x1600 tablet) is drawn into the swapchain image (or the pre-rotated copy) by Snapdragon Game Super Resolution 1.0's edge-direction fragment shader (`dm/android/shaders/sr.frag`: the base bilinear sample, its 12 taps as four `textureGather` reads, a fast-Lanczos kernel stretched along the direction the taps vote for, and the sharpening step, all in one pass; its taps clamp to the picture's crop, so a window or vi crop never reads the texels beside it) instead of the hardware blit, which only bilinearly enlarges. The upscale is one draw in the present's own submission: it reads the game's picture once and writes the composited image once, the overlay draws in the same rendering scope after it, and no intermediate image holds the upscaled frame. It needs dynamic rendering, a 2D single-sample window texture and a view, sampler and pipeline the device grants, and falls back to the blit (with one `[RED]` line) when any is missing. `DM_VK_SR=0/1` overrides the setting for a device run. The filter works on the stored values of a UNORM window texture and on the linear values of an sRGB one. Its Sharpness slider (the pause menu's row, `sharpness=`; 0 by default) moves the three values the published shader fixes: the edge threshold falls from 8/255 to 2/255, so near-flat texture is refined too, the sharpen multiplier rises from 2.0 to 8.0, and its step may pass the neighbouring texels' range (by up to 35 percent of the overshoot) and widen from 23/255 to 70/255. At 0 none of them moves and the shader is as published, with no halo at an edge; at 100 edges ring the way an emulator's sharpness at 100 does. The shader is BSD-3-Clause (`dm/android/shaders/sgsr1.LICENSE`).
 

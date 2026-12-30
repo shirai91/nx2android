@@ -435,8 +435,8 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
     // of the replay (up to 33 MB and 12.8 ms in a fight); level by level it was 0.4-1 MB and 0.4-0.6 ms. The pages are protected and stamped before the check,
     // so a write racing it is seen either now or at the next lookup
     int part = since && track_writes && !im->pkg_sparse && !linear && !f->dec && t->L.layers == im->layers && (im->levels > 1 || im->layers > 1);
-    uint64_t old = im->pkg_stamp;
-    int regions = track_writes && !im->gpu_w && !im->pkg_sparse && !im->pkg_released && im->pkg_span &&
+    // Only opted-in reuploads pass a previous stamp, including single-level compressed textures.
+    int regions = since && track_writes && !im->gpu_w && !im->pkg_sparse && !im->pkg_released && im->pkg_span &&
         im->pkg_mem == t->mem && im->pkg_len == t->L.size && !linear && !f->dec && f->bw > 1 && f->bh > 1 &&
         t->d.target == NVN_TEXTURE_TARGET_2D && !(t->d.flags & (NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_IMAGE)) &&
         im->layers == 1 && im->w == t->d.width && im->h == t->d.height && im->d == 1;
@@ -445,7 +445,7 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
         im->pkg_stamp = s0; im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
         im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
         // (a hash of all of it would cost about what the partial upload saves; the GPU-written check below uploads an image whose hash is not its storage's)
-        if (regions && im->pkg_span) { part = 1; since = &old; } else regions = 0;
+        if (regions && im->pkg_span) part = 1; else regions = 0;
         if (part) im->pkg_nohash = 1; else { im->pkg_hash = pkg_hash(t->mem, t->L.size); im->pkg_nohash = 0; }
     }
     size_t took = 0;
@@ -460,7 +460,7 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
             if (slice && !nvn_dirty_since_span(im->pkg_span, t->mem + sl_off, sl_len, *since)) continue;
             nvn_bl_grid grid;
             if (regions && slice && nvn_bl_grid_2d(&t->d, &t->L, lv, &grid) && grid.width_bytes == pitch && grid.height == by) {
-                pkg_rect box = pkg_dirty_rect(&grid, im->pkg_span, mem, old);
+                pkg_rect box = pkg_dirty_rect(&grid, im->pkg_span, mem, *since);
                 if (!box.width) continue;
                 size_t bytes = (size_t)box.width * box.height;
                 if (bytes < slab) {
@@ -615,7 +615,7 @@ static vkimg_t *vk_tex_(const tex_t *t) {
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
                 if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
-                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
+                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): dirty levels, layers or compressed rectangles; a GPU-written image whole (the GPU's levels and layers are not the storage's)
                     const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
                     pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
                 }

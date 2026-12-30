@@ -26,10 +26,13 @@ static vkfmt_t fmt;
 static unsigned page;
 static uint64_t gen, stamps[8192], g_pkg_raced;
 static uint8_t *scratch, *image[16];
-static size_t allocated;
+static size_t allocated, prepared;
+static const char *pkg_part_env;
+#define getenv(name) (!strcmp(name, "DM_VK_PKG_PART") ? pkg_part_env : NULL)
 static void dm_guest_write_prepare(void *ptr, size_t size) {
     size_t off = (uint8_t *)ptr - t.mem;
     assert(size && off + size <= t.L.size);
+    prepared += size;
     for (size_t i = off / page; i <= (off + size - 1) / page; i++) stamps[i] = ++gen;
 }
 static int nvn_dirty_since_span(const void *span, const void *ptr, size_t size, uint64_t stamp) {
@@ -69,6 +72,7 @@ static void sink(int cb, const VkBufferImageCopy *r) {
 static void write_box(unsigned lv, NVNcopyRegion r, int value) {
     size_t row = (r.width+fmt.bw-1)/fmt.bw*fmt.bpb+16;
     memset(scratch, value, row*((r.height+fmt.bh-1)/fmt.bh));
+    prepared = 0;
     prepare_region(&t,lv,0,1,&r,fmt.bw,fmt.bh,fmt.bpb);
     assert(!write_region_bl(&t,lv,0,&r,scratch,row,fmt.bw,fmt.bh,fmt.bpb));
 }
@@ -89,13 +93,29 @@ static void run(int format, unsigned w, unsigned h, int block_height) {
     vkimg_t im={.w=w,.h=h,.d=1,.levels=7,.layers=1,.aspect=1,.layout=1,.packaged=1};
     for (unsigned i=0;i<7;i++) image[i]=malloc(((w>>i)+bw-1)/bw*bpb*(((h>>i)+bh-1)/bh));
     assert(pkg_upload_(&im,&t,&fmt,1,NULL)==t.L.size);
-    write_box(0,(NVNcopyRegion){32*bw,128*bh,0,3*bw,2*bh,1},1);
-    size_t partial = pkg_upload_(&im,&t,&fmt,1,NULL);
+    NVNcopyRegion box={32*bw,128*bh,0,3*bw,2*bh,1};
+    uint64_t off,len;
+    assert(nvn_tex_level_slice(&t.d,&t.L,0,0,&off,&len));
+    // The default and explicit opt-out prepare the level once and refresh the whole image hash.
+    for (int i=0;i<2;i++) {
+        pkg_part_env=i ? "0" : NULL;
+        write_box(0,box,10+i);
+        assert(prepared==len);
+        assert(pkg_upload_(&im,&t,&fmt,1,NULL)==t.L.size);
+        assert(!im.pkg_nohash && im.pkg_hash==pkg_hash(t.mem,t.L.size));
+        check(&im);
+    }
+    pkg_part_env="1";
+    write_box(0,box,1);
+    assert(prepared && prepared<len/4);
+    uint64_t old=im.pkg_stamp;
+    size_t partial = pkg_upload_(&im,&t,&fmt,1,&old);
     assert(partial && partial<t.L.size/4 && im.pkg_nohash);
     check(&im);
     // A lone update at the edge must clip a partial compression block to the actual mip extent.
     write_box(0,(NVNcopyRegion){(w-1)/bw*bw,(h-1)/bh*bh,0,(w-1)%bw+1,(h-1)%bh+1,1},5);
-    partial = pkg_upload_(&im,&t,&fmt,1,NULL);
+    old=im.pkg_stamp;
+    partial = pkg_upload_(&im,&t,&fmt,1,&old);
     assert(partial && partial<t.L.size/4); check(&im);
     // Overlapping writes, a different mip and a direct pool write.
     write_box(0,(NVNcopyRegion){7*bw,7*bh,0,23*bw,19*bh,1},2);
@@ -103,7 +123,15 @@ static void run(int format, unsigned w, unsigned h, int block_height) {
     write_box(1,(NVNcopyRegion){0,0,0,2*bw,2*bh,1},4);
     uint8_t *p=t.mem+nvn_tex_level_offset(&t.d,4);
     dm_guest_write_prepare(p,1); *p=6;
-    pkg_upload_(&im,&t,&fmt,1,NULL); check(&im);
+    old=im.pkg_stamp;
+    pkg_upload_(&im,&t,&fmt,1,&old); check(&im);
+    // Disabling partial updates live restores a current hash on the next upload.
+    pkg_part_env="0";
+    write_box(0,box,8);
+    assert(prepared==len && pkg_upload_(&im,&t,&fmt,1,NULL)==t.L.size);
+    assert(!im.pkg_nohash && im.pkg_hash==pkg_hash(t.mem,t.L.size));
+    check(&im);
+    pkg_part_env="1";
     im.pkg_released=1;
     assert(pkg_upload_(&im,&t,&fmt,1,NULL)==t.L.size && !im.pkg_nohash);
     im.gpu_w=1;

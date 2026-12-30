@@ -3035,7 +3035,8 @@ static void prepare_region(const tex_t *t, unsigned level, unsigned layer0, int 
     // Keep narrow compressed writes narrow in the page tracker. Preparing the whole mip
     // for a single block otherwise dirties megabytes of unchanged guest storage.
     nvn_bl_grid g;
-    if (t->d.target == NVN_TEXTURE_TARGET_2D && !layer0 && nz == 1 && bw > 1 && bh > 1 &&
+    const char *pkg_part = getenv("DM_VK_PKG_PART");
+    if (pkg_part && atoi(pkg_part) && t->d.target == NVN_TEXTURE_TARGET_2D && !layer0 && nz == 1 && bw > 1 && bh > 1 &&
         !(t->d.flags & NVN_TEXTURE_FLAGS_SPARSE) && r->xoffset >= 0 && r->yoffset >= 0 && r->width > 0 && r->height > 0 &&
         nvn_bl_grid_2d(&t->d, &t->L, level, &g)) {
         uint64_t x = (uint64_t)(r->xoffset / bw) * bpb, y = r->yoffset / bh;
