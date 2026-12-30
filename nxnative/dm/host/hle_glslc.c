@@ -31,7 +31,13 @@ int dm_glslc_gpu_code(int *major, int *minor) {
         typedef struct { uint32_t w[16]; } glslc_version_t;
         glslc_version_t (*get)(void) = (glslc_version_t (*)(void))guest_sym("glslcGetVersion");
         v[0] = v[1] = 0;
-        if (get) { glslc_version_t r = get(); v[0] = (int)r.w[2]; v[1] = (int)r.w[3]; LOG("glslc: GLSLC API %u.%u, GPU code version %d.%d", r.w[0], r.w[1], v[0], v[1]); }
+        if (get) {
+            glslc_version_t r = {0};
+            if (g_is_arm32) {   // guest code: run through its translation, the result in memory at r0
+                uint32_t p = arm32_stack_push(&r, sizeof r); arm32_call(arm32_addr((const void *)get), p, 0, 0, 0); memcpy(&r, arm32_ptr(p), sizeof r); arm32_stack_pop(sizeof r);
+            } else r = get();
+            v[0] = (int)r.w[2]; v[1] = (int)r.w[3]; LOG("glslc: GLSLC API %u.%u, GPU code version %d.%d", r.w[0], r.w[1], v[0], v[1]);
+        }
     }
     *major = v[0]; *minor = v[1];
     return v[0] > 0;
