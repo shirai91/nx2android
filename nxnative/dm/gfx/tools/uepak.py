@@ -37,7 +37,7 @@
 #        uepak.py job <RomFS> <main NSO> <work dir> [<Mac host> <rewritten modules>]   the shader code archives of every pak, and an Oodle job of their Oodle-compressed shaders (LZ4 ones
 #                                                                       decoded at once); IoStore shader libraries (UE 5.6) decoded at once through the game's Oodle in the host (OodleHost)
 #        uepak.py finish <work dir> <out dir>                           after the host has run the job: the archives with every shader decoded
-import ctypes, json, os, struct, sys, zlib
+import ctypes, hashlib, json, os, re, struct, sys, zlib
 
 PAK_MAGIC, ARCHIVE_VERSION = 0x5A6F12E1, 2
 JOB_MAGIC, OUT_MAGIC = 0x4a4f4d44, 0x524f4d44   # "DMOJ", "DMOR" (hle_oodle.c)
@@ -481,6 +481,56 @@ def io_archive(toc, i, decode):
     out += struct.pack('<I', 0) + struct.pack(f'<I{len(idx)}I', len(idx), *idx)
     return bytes(out) + b''.join(code)
 
+def lz4_record(d, i):
+    """The LZ4 block whose record's LSLG is at d[i]: (its start, its length, the record), or None. The record's first bytes are the block's first literals, after its token and, when there are
+    15 or more of them, the literal length's extra bytes (73 for 7; ff 03 for 18), and the block's i32 length is in front of the token"""
+    import lz4.block   # (requirements.txt; imported here, not under the decode's except, so a missing module stops the split instead of skipping every LZ4 record)
+    for k in range(1, 7):
+        j = i - k; n = int.from_bytes(d[j - 4:j], 'little') if j >= 4 else 0
+        if not 8 <= n <= len(d) - j: continue
+        try: s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
+        except (lz4.block.LZ4BlockError, ValueError): continue
+        if lslg(s): return j, n, s
+    return None
+
+def lz4_inline(d):
+    """The shaders kept inline in cooked Unreal Engine 4.26 / 4.27 data (a material's export bundle, Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin): [(frequency, LSLG record)]. Each is an entry
+    of FShaderMapResourceCode: i32 length, the LZ4 block (lz4_record), i32 raw size, u8 frequency. A block without its raw size after it is not such an entry"""
+    out = []
+    for m in re.finditer(b'LSLG', d):
+        got = lz4_record(d, m.start())
+        if got and (e := got[0] + got[1]) + 5 <= len(d) and int.from_bytes(d[e:e + 4], 'little') == len(got[2]): out.append((d[e + 4], got[2]))
+    return out
+
+def inline_archive(recs):
+    """[(frequency, LSLG record)] as a version 2 shader code archive with every shader decoded (the form the shader tools read; no shader maps: the records are unique by their bytes and
+    frequency, in the order they were found)"""
+    seen, keep = set(), []
+    for fr, r in recs:
+        k = (hashlib.sha1(r).digest(), fr)
+        if k not in seen: seen.add(k); keep.append((fr, r))
+    n = len(keep)
+    out = bytearray(struct.pack('<II', ARCHIVE_VERSION, 0) + struct.pack('<I', n) + b''.join(hashlib.sha1(r).digest() for _, r in keep) + struct.pack('<I', 0) + struct.pack('<I', n)); off = 0
+    for fr, r in keep: out += struct.pack('<QIIB', off, len(r), len(r), fr); off += len(r)
+    out += struct.pack('<I', 0) + struct.pack('<I', 0)
+    return bytes(out) + b''.join(r for _, r in keep)
+
+def inline_shaders(p, pak):
+    """The shader code archive (inline_archive) of an opened pak without archives whose shaders are inline: the engine's in its GlobalShaderCache-*.bin, the materials' in the export bundles of the
+    Unreal 4.26 IoStore containers beside it (Tetris Effect: Connected; a pak whose index is not encrypted goes the split's way instead, inline_set). None without either of them: the global
+    shaders alone are not read. ValueError when the containers cannot be read or hold no shader"""
+    cache = [x for x in p.files if os.path.basename(x).startswith('GlobalShaderCache') and x.endswith('.bin')]
+    tocs = io_inline_tocs(os.path.dirname(pak) or '.')
+    if not cache or not tocs: return None
+    inl = [r for x in cache for r in lz4_inline(p.read(x))]; bundles = 0
+    for tp in tocs:
+        try:
+            t = Toc(tp)
+            for i in t.of_type_any(IO_EXPORT_BUNDLE): bundles += 1; inl += lz4_inline(t.read(i))
+        except (IndexError, struct.error) as e: raise ValueError(f'{tp}: truncated ({e})') from e
+    if not inl: raise ValueError(f'{pak}: no shader found in {len(cache)} global shader cache(s) and {bundles} export bundle(s) beside it')
+    return inline_archive(inl)
+
 def io_shader_tocs(romfs):
     """The IoStore containers under the RomFS that hold Unreal Engine 5 shader libraries"""
     out = []
@@ -602,6 +652,11 @@ def job(romfs, main_nso, work, decode=None):
             key = find_key(img, lo, hi, pak)
             if key is None: raise ValueError(f'{pak}: the index is encrypted and no window of main decrypts it')
         p = Pak(pak, key)
+        if not any(x.endswith('.ushaderbytecode') for x in p.files) and (b := inline_shaders(p, pak)):
+            name = f'ShaderArchive-Inline-{os.path.splitext(os.path.basename(pak))[0]}.ushaderbytecode'
+            open(os.path.join(work, 'archives', name), 'wb').write(b)
+            listing.append(dict(name=name, pak=os.path.relpath(pak, romfs), path='export bundles', shaders=len(archive(b)['shaders']), compressed=0, compression='inline, LZ4'))
+            continue
         for path in sorted(x for x in p.files if x.endswith('.ushaderbytecode')):
             b = p.read(path); a = archive(b); name = os.path.basename(path)
             comp = [i for i, (_, size, raw, _) in enumerate(a['shaders']) if size != raw]

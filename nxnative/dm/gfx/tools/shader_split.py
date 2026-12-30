@@ -1651,19 +1651,12 @@ def ue_inline_shaders(d, label, out):
         try: s = z.decompress(d[i:i + n])
         except zlib.error: continue
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
-    import lz4.block   # (requirements.txt; imported here, not under the decode's except, so a missing module stops the split instead of skipping every LZ4 record)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
         if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
-        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_set): the record's first bytes are the block's first literals, after its token and, when there are 15 or more
-        # of them, the literal length's extra bytes (73 for 7; ff 03 for 18), and the block's i32 length is in front of the token. 1,530 of 1,530 in the global shader cache and
-        # 47,720 in the materials' .uexp decoded this way, none left over
-        for k in range(1, 7):
-            j = i - k; n = int.from_bytes(d[j - 4:j], 'little') if j >= 4 else 0
-            if not 8 <= n <= len(d) - j: continue
-            try: s = lz4.block.decompress(d[j:j + n], uncompressed_size=1 << 22)
-            except (lz4.block.LZ4BlockError, ValueError): continue
-            if uepak.lslg(s): take(s, j); break
+        # An LZ4 block (ASTRONEER, an inline version 11 pak: uepak.inline_set). 1,530 of 1,530 in the global shader cache and 47,720 in the materials' .uexp decoded this way, none left over
+        got = uepak.lz4_record(d, i)
+        if got: take(got[2], got[0])
 
 def ue_modern_pack(path):
     """Whether the file is an Unreal modern pak (version 11) or an IoStore container (.utoc / .ucas): the shaders of a modern Unreal game live in the shader code archives the decode stage
