@@ -76,6 +76,8 @@ class Options:
     mt_replay: bool = False            # multithread replay: DM_VK_MT_REPLAY=1 in env.txt (dm/android/gfx_vk_dq.c), after the profile's env rows
     touch: bool = False                # a game played by touch: the on-screen gamepad starts hidden (TOUCH_SETTINGS), so it takes none of the game's touches
     no_menu_button: bool = False       # no on-screen menu button: DM_MENU_BUTTON=0 in env.txt (dm/android/front_android.c g_menu_btn); Back opens the menu (issue #397)
+    menu_button: bool = False          # --menu-button: the on-screen menu button even when the configuration says menu_button off
+    settings: str = None               # --settings: the pause menu's first-launch defaults (name=value separated by spaces) instead of the configuration's settings key
     native_keyboard: bool = False      # optional Unicode Android IME (requires SDK/JDK)
     external_display: bool = False     # compile the optional external-screen activity with the Android SDK
     vercode_offset: int = 0            # added to the APK's versionCode: a rebuild of the same game version installs over a build with a higher one (version_code)
@@ -309,10 +311,34 @@ def inspect(folder, keys=None):
     return info
 
 
+def check_settings(rows, where):
+    """The pause menu defaults against the table a profile's setting rows are checked with, and the player's own; BuildError names every wrong one"""
+    known = {**android_profile.SETTINGS, **android_profile.PLAYER_SETTINGS}
+    values = lambda k: known[k][0] + (f' to {known[k][-1]}' if len(known[k]) > 9 else ''.join(f' or {v}' for v in known[k][1:]))
+    bad = [f'{k}={v} ({k} takes {values(k)})' if k in known else f'{k}={v} (there is no setting {k!r}; known: {", ".join(known)})' for k, v in rows.items() if v not in known.get(k, ())]
+    if bad: raise BuildError(f'{where}: ' + '; '.join(bad))
+
+
+def pick_language(asked, configured, have):
+    """The game language to pack: asked (--language), else configured (config.json, porter.local.json), else English; have: the game's languages.
+    A language asked for that the game lacks stops the port; the configured one is a wish for every port, so a game without it is ported in English (logged)"""
+    lang_in = asked or configured
+    if lang_in and lang_in.strip().lower() == 'system': return 'system'
+    want = nsp.language_code(lang_in) if lang_in else 'en-US'
+    if not want: raise BuildError(f'unknown game language {lang_in!r}')
+    try: return nsp.game_language(want, bool(lang_in), have)
+    except BuildError:
+        if asked: raise
+        lang = nsp.game_language('en-US', False, have)
+        say(f'the game has no {want} (the configured language {lang_in!r}); its languages: {nsp.language_list(have)}: falling back to {lang}')
+        return lang
+
+
 class Port:
     def __init__(self, opts):
         self.o = opts
         self.cfg = config.load()
+        self.cfg_settings = {}   # the configuration's pause menu defaults (settings), read in _run
         self.result = {}
         self.unpacked = {}   # NSZ / XCZ → its NSP in <build folder>/tmp/dumps/, while the port needs it
 
@@ -337,6 +363,13 @@ class Port:
             o.dump, o.folder = o.folder, o.folder.parent
         elif not o.folder.is_dir(): raise BuildError(f'not a folder: {o.folder}')
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
+        # the configured defaults (config.json, porter.local.json) where the command line gave none
+        if not o.vulkan_driver and (d := self.cfg.get('vulkan_driver')): o.vulkan_driver = d; say(f'Vulkan driver from the configuration (vulkan_driver): {d}')
+        if not o.no_menu_button and not o.menu_button and self.cfg.get('menu_button', '').lower() == 'off': o.no_menu_button = True; say('no on-screen menu button (configuration menu_button off)')
+        try: self.cfg_settings = config.settings_rows({'settings': o.settings} if o.settings is not None else self.cfg)
+        except ValueError as e: raise BuildError(f'{"--settings" if o.settings is not None else "configuration settings"}: {e}')
+        check_settings(self.cfg_settings, '--settings' if o.settings is not None else 'configuration settings')
+        if self.cfg_settings: say(('pause menu defaults (--settings): ' if o.settings is not None else 'pause menu defaults from the configuration (settings): ') + ' '.join(f'{k}={v}' for k, v in self.cfg_settings.items()))
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
         if o.vulkan_driver:   # a .so, or a driver's folder with its meta.json (porter/driver.py library)
@@ -553,14 +586,8 @@ class Port:
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
-        lang_in = o.language or self.cfg.get('language')
         self.languages = nacp.languages(self.game / 'control.nacp') or nacp.languages(self.base / 'control.nacp')
-        if lang_in and lang_in.strip().lower() == 'system':
-            self.lang = 'system'
-        else:
-            want = nsp.language_code(lang_in) if lang_in else 'en-US'
-            if not want: raise BuildError(f'unknown game language {lang_in!r}')
-            self.lang = nsp.game_language(want, bool(lang_in), self.languages)
+        self.lang = pick_language(o.language, self.cfg.get('language'), self.languages)
         say(f'app: {self.app_name} {self.display} ({self.package}), game language {self.lang}')
 
     def mem_profile(self):
@@ -1396,7 +1423,7 @@ class Port:
                              aoc=self.aoc, sysdata=self.sysdata, romfs_mods=getattr(self, 'mod_romfs', []), language=self.lang, languages=self.languages, package=self.package,
                              env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else [])
                              + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else []) + ([f'DM_PRESENT_ASPECT={self.o.aspect}'] if self.o.aspect else [])
-                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings=TOUCH_SETTINGS if self.o.touch else None,
+                             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings={**self.cfg_settings, **(TOUCH_SETTINGS if self.o.touch else {})} or None,
                              files={**self.fps_files, **font_files, **list_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
