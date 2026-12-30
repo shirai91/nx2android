@@ -25,6 +25,10 @@ def main():
     files = tracked('nxnative')   # the committed engine and profiles only: no local builds, keys or game files
     for f in files:
         d = APP / f; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / f, d)
+    # The translator of 32-bit games' code, built here: a player has no C compiler (build_ipa_from_nsp.py rewrite32)
+    cc = os.environ.get('CC') or next((c for c in map(shutil.which, ('clang', 'cc', 'gcc')) if c), None) or sys.exit('a C compiler (clang or gcc) is needed to build arm32_xlate')
+    exe = APP / 'nxnative/dm/tools/bin' / ('arm32_xlate.exe' if os.name == 'nt' else 'arm32_xlate'); exe.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([cc, '-O2', '-w'] + (['-static'] if 'gcc' in Path(cc).name else []) + [f'-I{ROOT / "nxnative/dm/host"}', str(ROOT / 'nxnative/dm/tools/arm32_xlate.c'), '-o', str(exe)], check=True)
     for src, dst in (('packaging/INSTALL.md', 'INSTALL.md'), ('README.md', 'README.md'), ('docs/ARCHITECTURE.md', 'docs/ARCHITECTURE.md'), ('docs/DEVELOPMENT_GUIDE.md', 'docs/DEVELOPMENT_GUIDE.md'), ('nxnative/LICENSE', 'LICENSE')):
         (APP / dst).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / src, APP / dst)
     shutil.copytree(ROOT / 'docs/images', APP / 'docs/images', dirs_exist_ok=True)   # the README's games table
