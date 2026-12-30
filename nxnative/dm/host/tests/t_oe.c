@@ -13,6 +13,7 @@ void dm_gfx_suspend(int on) { (void)on; }
 static int hid_opmode_calls; void dm_hid_opmode_changed(void) { hid_opmode_calls++; }   // hle_hid.c
 // The notification event (hle_thread.c binds a kernel event): the unit test only tracks whether it is signalled
 static int ev_bound, ev_sig;
+void *hle_own_event(void *host) { return host; }
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; ev_bound = 1; }
 void hle_signal_system_event(void *g) { (void)g; ev_sig = 1; }
 void hle_clear_system_event(void *g) { (void)g; ev_sig = 0; }

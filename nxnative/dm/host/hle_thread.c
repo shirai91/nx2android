@@ -313,6 +313,11 @@ static void *thread_main(void *p) {
     crash_thread_init();
     guest_thread_init();
     G_lock(); while (!t->started) pthread_cond_wait(&t->cv, &G); pthread_mutex_unlock(&G);
+    if (g_is_arm32) {
+        arm32_thread_init(arm32_addr((const void *)t->stack_top));
+        arm32_call(arm32_addr((const void *)t->entry), (uint32_t)t->arg, 0, 0, 0);
+        die("guest thread entry returned (arm32)");
+    }
     dm_thread_enter(t->entry, t->arg, t->stack_top);   // Does not return: the guest must exit through ExitThread
     die("guest thread entry returned");
 }
@@ -329,6 +334,7 @@ static void thread_exit(thr_t *t) {
     t->exited = 1;
     wake_sync_waiters(t);   // Synchronization waiters on this thread re-check
     pthread_setspecific(g_keythr, NULL);
+    if (g_is_arm32) arm32_thread_done();
     if (t->closed) thr_free(t);
     pthread_mutex_unlock(&G);
     pthread_exit(NULL);
@@ -1061,6 +1067,17 @@ static void h_close_event(uint32_t h) {   // holding G: an event handle (either 
 // Real device: the service hands the read end of a kernel event to the client, and the guest waits on it through SDK nn::os. Host: on a guest thread, call the SDK's own
 // CreateSystemEvent(inter-process=true), and the SDK creates the kernel event through SVC 0x45; the write-end handle is recorded, after which any thread (including the host audio thread) can signal it.
 // The binding table (g_se) sits with the handle table at the top: CloseHandle unbinds through it
+// The storage of an event the host itself owns and hands to the game (a page's exit event, notifications). A 32-bit game reaches only its 4 GiB window: its copy lies in the
+// window's auxiliary pool, one per host buffer (of at most 0x100 bytes), and every use goes through here
+void *hle_own_event(void *host) {
+    if (!g_is_arm32) return host;
+    static struct { void *host; uint32_t g32; } own[16]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    int i = 0; while (i < n && own[i].host != host) i++;
+    if (i == n) { if (n == 16) die("hle_own_event: table full"); own[n].host = host; own[n++].g32 = arm32_alloc_aux(0x100, 16); }
+    uint32_t g = own[i].g32; pthread_mutex_unlock(&mu);
+    return arm32_ptr(g);
+}
 void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on a guest thread (it has to execute SDK code)
     pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
     if (wh) return;
@@ -1069,6 +1086,16 @@ void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on 
     if (!create) { create = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
                    getw = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
                    getr = guest_sym("_ZN2nn2os30GetReadableHandleOfSystemEventEPKNS0_15SystemEventTypeE"); }
+    if (g_is_arm32) {   // the SDK's functions are 32-bit code: called through the translation
+        uint32_t ev32 = arm32_addr(ev), r32 = arm32_call(arm32_addr((const void *)create), ev32, (uint32_t)autoclear, 1, 0);
+        if (r32) die("CreateSystemEvent failed %#x", r32);
+        wh = arm32_call(arm32_addr((const void *)getw), ev32, 0, 0, 0); uint32_t rh32 = getr ? arm32_call(arm32_addr((const void *)getr), ev32, 0, 0, 0) : 0;
+        pthread_mutex_lock(&g_se_lock);
+        if (g_nse >= (int)(sizeof g_se / sizeof g_se[0])) die("SystemEvent binding table full");
+        g_se[g_nse].ev = ev; g_se[g_nse].wh = wh; g_se[g_nse++].rh = rh32;
+        pthread_mutex_unlock(&g_se_lock);
+        return;
+    }
     uint32_t r = create(ev, autoclear, 1);
     if (r) die("CreateSystemEvent failed %#x", r);
     wh = getw(ev);

@@ -17,17 +17,38 @@ def load(path):
         img[mo:mo + sz] = raw
     return bytes(img)
 
-def dynsyms(img):
+def dyntags(img, fmt='<qQ'):
     mod0 = struct.unpack_from('<I', img, 4)[0]
     assert img[mod0:mod0 + 4] == b'MOD0', 'no MOD0'
     dyn = mod0 + struct.unpack_from('<i', img, mod0 + 4)[0]
-    tags = {}
-    for i in range(4096):
-        t, v = struct.unpack_from('<qQ', img, dyn + i * 16)
+    tags, n = {}, struct.calcsize(fmt)
+    for i in range(min(4096, (len(img) - dyn) // n)):
+        t, v = struct.unpack_from(fmt, img, dyn + i * n)
         if t == 0: break
         tags.setdefault(t, v)
-    if 6 not in tags or 5 not in tags:   # every 64-bit module has both (rtld too); a 32-bit (AArch32) game's are ELF32, 8-byte entries read here as nonsense (Rune Factory 4 Special, issue #161)
-        raise ValueError('no DT_SYMTAB / DT_STRTAB in the dynamic section: not a 64-bit NSO (a 32-bit game\'s modules have ELF32 entries)')
+    return tags
+
+def is_elf32(img):
+    """Whether a module is a 32-bit (AArch32) one: its dynamic entries make sense only as ELF32's 8 bytes (DT_SYMTAB and DT_STRTAB, which every module has)"""
+    t = dyntags(img)
+    if 5 in t and 6 in t: return False
+    t = dyntags(img, '<iI')
+    return 5 in t and 6 in t and max(t[5], t[6]) < len(img)
+
+def dynsyms32(img):   # (name, defined, binding) as dynsyms, from an ELF32 module
+    tags = dyntags(img, '<iI'); symtab, strtab = tags[6], tags[5]
+    n = struct.unpack_from('<I', img, tags[4] + 4)[0] if 4 in tags else (strtab - symtab) // 16
+    out = []
+    for i in range(1, n):
+        name, value, size, info, other, shndx = struct.unpack_from('<IIIBBH', img, symtab + i * 16)
+        s = img[strtab + name:img.index(b'\0', strtab + name)].decode('latin1')
+        if s: out.append((s, shndx != 0, info >> 4))
+    return out
+
+def dynsyms(img):
+    if is_elf32(img): return dynsyms32(img)
+    tags = dyntags(img)
+    if 6 not in tags or 5 not in tags: raise ValueError('no DT_SYMTAB / DT_STRTAB in the dynamic section: not an NSO module')
     symtab, strtab = tags[6], tags[5]
     n = struct.unpack_from('<I', img, tags[4] + 4)[0] if 4 in tags else (strtab - symtab) // 24
     out = []
