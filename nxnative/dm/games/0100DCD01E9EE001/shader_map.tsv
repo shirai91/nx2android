@@ -1,0 +1,21 @@
+# kind: evidence  LUNAR Remastered Collection shaders (provisional profile) (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
+# column 5 records where each key first appears; this game has no PC version to pair with
+package	index	stage	dm_ctl_sha16	source
+ps_romfs.bin	0	pixel	bebe9db15336f046	/data.cpk/sysbin/nx/shader/system/movie_frag.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	0	vertex	ce0f7db020ac83e0	/data.cpk/sysbin/nx/shader/system/movie_vert.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	1	pixel	fa9b956a7c8d3289	/data.cpk/sysbin/nx/shader/system/posteffect/blur_1.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	1	vertex	73beac4a7cbad562	/data.cpk/sysbin/nx/shader/system/posteffect/blur_1.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	2	pixel	1b54cdfcb5c683ca	/data.cpk/sysbin/nx/shader/system/posteffect/blur_2.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	2	vertex	483b2d7cd893f85b	/data.cpk/sysbin/nx/shader/system/posteffect/blur_2.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	3	pixel	c16b5a8a311dfc7c	/data.cpk/sysbin/nx/shader/system/posteffect/copy.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	3	vertex	4fcc480650c82dff	/data.cpk/sysbin/nx/shader/system/posteffect/copy.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	4	pixel	a301f1cdd822a057	/data.cpk/sysbin/nx/shader/system/posteffect/dof.ps.bnsh#BNSH@0x0#var0
+ps_romfs.bin	5	pixel	52414f4f03e0c472	/data.cpk/sysbin/nx/shader/system/posteffect/final.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	4	vertex	99e46e7b59fc95ae	/data.cpk/sysbin/nx/shader/system/posteffect/final.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	6	pixel	d36d2822dd0d9b89	/data.cpk/sysbin/nx/shader/system/posteffect/glare_1.ps.bnsh#BNSH@0x0#var0
+vs_romfs.bin	5	vertex	f94cfc254d990da7	/data.cpk/sysbin/nx/shader/system/posteffect/glare_1.vs.bnsh#BNSH@0x0#var0
+ps_romfs.bin	7	pixel	d3f6c4e32e417045	/data.cpk/sysbin/nx/shader/system/posteffect/glare_2.ps.bnsh#BNSH@0x0#var0
+ps_romfs.bin	8	pixel	62f18f2f60e01fa6	/data.cpk/sysbin/nx/shader/system/ps_prim_2d_crt.ps.bnsh#BNSH@0x0#var0
+ps_romfs.bin	9	pixel	7fb35f9ed67e24cd	/data.cpk/sysbin/nx/shader/system/ps_prim_2d_crt2.ps.bnsh#BNSH@0x0#var0
+ps_romfs.bin	10	pixel	2cc22878585a151e	/data.cpk/sysbin/nx/shader/system/ps_prim_2d_font.ps.bnsh#BNSH@0x0#var0
+ps_romfs.bin	11	pixel	e7b1f102713c0b9e	/data.cpk/sysbin/nx/shader/system/ps_prim_2d_sys_alphatest.ps.bnsh#BNSH@0x0#var0
