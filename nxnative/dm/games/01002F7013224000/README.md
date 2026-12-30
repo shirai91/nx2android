@@ -16,6 +16,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | Row | What it does |
 |---|---|
 | `DM_NVN_CPU_TEX2D_FIRST_USE=1` | 1 = 2D textures the CPU writes are uploaded at their first use, not at creation |
+| `DM_VK_PACE_MEASURE=1` | 1 = the panel's vsync is measured from the frames' actual present times, and the game and the display cadence are paced on it instead of 1/60 s |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
@@ -27,17 +28,21 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Frame rate
 
 - 30 fps in the world, as on the Switch; menus and loading screens run at 60.
-- The game's speed follows its frame rate: forced to 60 fps, the player walks at about 0.7x speed. Keep the game's own 30 fps.
+- 60 fps with porter's `--fps60` (60 fps toggle). The game's speed stays normal: game time follows real time, and a run forward shows the same picture at the same moment as at 30. In a run to the side the camera
+  swings round about 0.1 s later than at 30. On the AYN Odin 3 the town held 60 while running and turning the camera, with the GPU busy for 5 to 11 ms of each 16.7 ms frame. Fights and story scenes are
+  unchecked at 60, and slower devices may not hold it.
+- Every shown frame gets the same number of the game's fixed steps (`patches.py`): 2 at 30 fps, 1 at 60. Without that the camera jumps a little about once a second in a steady turn.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 | Adreno 740 | system | 1.0.2 | `v0.4.0` | plays: the title, a loaded save, the town outdoors |
+| AYN Odin 3 | Adreno 830 | MrPurple Turnip T30 | 1.0.2 | `v0.5.1` | plays: a loaded save, the town, at 30 and at 60 fps |
 
 ## Options
 
-- None: the default options work.
+- None needed. `--fps60` is optional, see [Frame rate](#frame-rate).
 
 ## Quirks and known issues
 

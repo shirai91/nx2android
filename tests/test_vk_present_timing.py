@@ -240,6 +240,55 @@ int main(void) {
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_measured_vsync(self):
+        """DM_VK_PACE_MEASURE: the panel's vsync from actual present times, and the game's period in it"""
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the measured vsync check')
+        src = SOURCE.read_text(encoding='utf-8')
+        cut = (csrc.between(src, 'typedef struct { uint64_t t0, last, n, span, per; } vsync_est;', '\nstatic void vsync_est_add(') + '\n'
+               + csrc.function(src, 'static void vsync_est_add(') + csrc.function(src, 'static uint64_t vsync_period('))
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+''' + cut + r'''
+static uint64_t t = 1000000000ull, seed = 1;
+static void feed(vsync_est *e, double vsync, int k, int n, uint64_t nominal) {   // n frames, each k vsyncs after the last, up to 20 us of jitter
+    double at = (double)t;
+    for (int i = 0; i < n; i++) { at += vsync * k; seed = seed * 6364136223846793005ull + 1442695040888963407ull; vsync_est_add(e, (uint64_t)at + (seed >> 33) % 20000, nominal); }
+    t = (uint64_t)at;
+}
+static int near_(uint64_t a, double b, double ppm) { double d = (double)a - b; return (d < 0 ? -d : d) * 1e6 <= b * ppm; }
+int main(void) {
+    const uint64_t n60 = 16666667, n120 = 8333333; const double odin3 = 16758300;
+    vsync_est e = {0};
+    feed(&e, odin3, 2, 60, n60); assert(e.per == 0);   // under 4 s: not known
+    feed(&e, odin3, 2, 100, n60); assert(near_(e.per, odin3, 20));
+    feed(&e, odin3, 2, 4000, n60); assert(near_(e.per, odin3, 25));
+    uint64_t p = e.per;
+    t += 700000000ull; feed(&e, odin3, 2, 20, n60); assert(e.per == p);   // a load: the window starts again, the period stays
+    t += 5000000; feed(&e, odin3, 1, 20, n60); assert(e.per == p);        // a gap that is no whole number of vsyncs
+    vsync_est_add(&e, t - 100000000ull, n60); assert(e.per == p);         // an older time
+    feed(&e, 8379150, 2, 10, n120); assert(e.per == 0);                   // the display went to 120 Hz
+    feed(&e, 8379150, 2, 400, n120); assert(near_(e.per, 8379150, 20));
+    // the game's period follows a panel near 60 Hz, a multiple or a half of it, and no other
+    assert(vsync_period(33333333, 0) == 33333333 && vsync_period(0, 16758300) == 0);
+    assert(near_(vsync_period(33333333, 16758300), 2 * odin3, 1) && near_(vsync_period(16666666, 16758300), odin3, 1));
+    assert(near_(vsync_period(33333333, 8379150), 2 * odin3, 1) && near_(vsync_period(33333333, 33516600), 2 * odin3, 1));
+    assert(vsync_period(33333333, 6944444) == 33333333 && vsync_period(33333333, 11111111) == 33333333 && vsync_period(33333333, 6060606) == 33333333);
+    // a panel at its nominal rate changes nothing that shows
+    assert(near_(vsync_period(33333333, 16666667), 33333333, 1));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='nx2a_present_vsync_') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
