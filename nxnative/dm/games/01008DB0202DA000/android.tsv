@@ -1,0 +1,23 @@
+# Dōkyūsei: Bangin' Summer - Home Edition on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Artemis Engine (iMel, Lua scripts in root.pfs archives) on SDK 17.5.1.
+# It renders with OpenGL ES 3.2 through the device's driver (gl_android.c), GLSL compiled at run time: no shader split and no translation. Sound through the audio renderer.
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13), update 1.0.1, English (the game has English and Chinese only), handheld, 2026-12-21:
+# - the logo, the notice, the title, the manual, the name entry (the host's controller keyboard), the first scenes in the room, the opening movie to its end with no key pressed
+#   (at 60 fps; at 30 its picture and sound kept to the clock for the 34 s watched), the first free choice.
+# - a console's save imported with `porter saves import`, saving, and loading after the app was killed.
+# - 412 s of sound recorded (DM_AUDREN_DUMP), 184 s of it not silent: no repeated block, no gap, 0 underruns once sound plays. The log's catch-up renders grow by about 65 a second at the default;
+#   DM_AUDREN_CATCHUP_FRAMES=200 stops them and gives the same samples, so it is not set.
+# - 60 fps at interval 1 as on the Switch, or 30: it steps by the time that really passed (the title's music starts after 10.2 s at 60 and 10.5 s at 30). Title screen, 6 s: 1.76 billion cpu cycles at
+#   30 against 2.29 at 60. The movies are 60 fps.
+# Found with it and fixed in the core: the 30 fps ceiling for OpenGL ES games (gl_android.c frame_vsyncs), a renderer event the game destroys right after the open (hle_audren.c ev_alive: 6 of 22
+# starts died, then 0 of 46), the text of a cancelled software keyboard (hle_swkbd.c).
+# The thin dark edge around the opening movie is in the video file.
+# Not played: the story past the first choice, the ending movies, the extras, docked mode, the touch gamepad and touch input.
+status	playable
+tested	1.0.1 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.dokyuseibanginsummer
+orientation	landscape
+vulkan_driver	turnip
+pacing	fixed30
+env	DM_FPS_CHOICE=1
+readme_image	docs/images/dokyusei-bangin-summer-home-edition.jpg
+readme_tag	v0.5.1
