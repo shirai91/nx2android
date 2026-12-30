@@ -649,7 +649,12 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
         case RK_IMG: case RK_IMG_UBO: {
             if (nii >= sizeof ii / sizeof *ii) die("[RED] [vk] storage image descriptor exceeds capacity");
             uint64_t h = b->kind == RK_IMG ? (b->reg >= 0 && b->reg < 32 ? S.img[st][b->reg] : 0) : mem_handle(ubo_word(st, b->reg, b->off));
-            tex_desc_for(st, b, h, &ii[nii], 1); wr->pImageInfo = &ii[nii++]; wr->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; nw++;
+            // An image declared with no format is a float image in the module: over a view of an integer format it needs the shader's retyped variant, as a sampled one does
+            // (gfx_vk_shader.c spv_int_images). One declared with an integer format is typed that way already. EA SPORTS FC 27 (Frostbite) mixes its players' skin, face and hair
+            // textures in compute shaders (d1248709ecfb8d8f) that read an RGBA8 image through an R32_UINT view (r32ui) and write the packed texel back through the same view with
+            // SUST.P (no format): through the float image each texel was 0, so arms and legs were cut out by their masks and heads were black
+            int num = tex_desc_for(st, b, h, &ii[nii], 1); wr->pImageInfo = &ii[nii++]; wr->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; nw++;
+            if (num && !b->fmt && i < 64) { if (num == 1) g_num_um |= 1ull << i; else g_num_im |= 1ull << i; }
             continue; }
         case RK_TBUF: case RK_TBUF_UBO: case RK_IMG_TBUF: {
             if (nbv >= sizeof bv / sizeof *bv) die("[RED] [vk] texel buffer descriptor exceeds capacity");
