@@ -101,8 +101,8 @@ HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: DM_LAUNCH
     static _Atomic int popped; char t[LAUNCH_PARAM_MAX];
     if (out) *out = 0;
     if (!buf || !n || launch_choice(t) < 0 || atomic_exchange(&popped, 1)) return 0;   // it is popped: a second call finds none
-    size_t len = strlen(t) + 1; if (len > n) { LOG("[RED] launch parameter \"%s\" is longer than the game's buffer (%zu bytes): left out", t, n); return 0; }
-    memset(buf, 0, n); memcpy(buf, t, len); if (out) *out = len;
+    memset(buf, 0, n); size_t len = launch_param_bytes(t, getenv("DM_LANG"), buf, n); if (!len) { LOG("[RED] launch parameter \"%s\" is longer than the game's buffer (%zu bytes): left out", t, n); return 0; }
+    if (out) *out = len;
     LOG("launch parameter \"%s\" (DM_LAUNCH_PARAMS)", t); return 1;
 }
 // Tears of the Kingdom (SDK 20.5.22): the index of the program that launched this one in a multi-program application. The SDK asks the applet proxy, which the host never opens
