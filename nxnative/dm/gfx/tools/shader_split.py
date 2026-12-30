@@ -41,6 +41,7 @@
 #       with shader_octane on (game.tsv), so no other game's split changes
 #   · Alchemy IGA archives (Crash Team Racing Nitro-Fueled: archives/*.pak, IGA version 13): members stored or in LZMA1 chunks of 0x8000 bytes; the GLSLC outputs in its members
 #       (shaders_nx.pak) are read, see iga_members; migrated from seedds nxnative (dm/gfx/tools/iga.py) and read for every game as there
+#   · one stage per file (GRANDIA HD Collection: *.ncso, shaders/*.bin): u32 control length, control section, u32 code length, code area, see sized_sections
 #   · NMPL shader archives (Village in the Shade: data/shader_1_00.dat, an 'FAFULLFSF' pack, stored): one entry per stage, 'NMPL_NVN' + 0xc11c + 'SHADER' then u32 ×8 {0x30, control offset,
 #       code offset, ?, control length, code length, ?, ?} (offsets from the entry); an 'NMPL_DXC' entry of the PC build sits before each. Vertex / pixel alternate, paired in order, see nmpl_shaders
 #   · Falcom packs (Ys VIII: data.dat, 14.6 GB, 'FAFULLFS', stored): whole GLSLC outputs as members (nxshader/*.nvn), read through the pack's own table, see falcom_members
@@ -761,6 +762,18 @@ def pg_sized_shader(d, label):
     why = check(label, st, ctl, code)
     if why: red(f'{label} ({st}): {why}')
     return [(f'{label}#PGSO', st, ctl, code)]
+
+def sized_sections(d, label):
+    """One stage in a file of its own: u32 control length, control section, u32 code length, code area, nothing else (GRANDIA HD Collection: the first game's 10 *.ncso, the second's 74 shaders/*.bin). Both
+    lengths must fill the file exactly and agree with the control section's own (+0x20, +0x704), so no title or file name is needed; [] for any other file"""
+    if len(d) < 0x770 or d[4:8] != CTL_MAGIC: return []
+    nctl = struct.unpack_from('<I', d)[0]
+    if nctl < 0x760 or nctl & 3 or nctl + 8 > len(d): return []
+    ncode = struct.unpack_from('<I', d, 4 + nctl)[0]
+    ctl, code = d[4:4 + nctl], d[8 + nctl:]
+    if ncode != len(code) or struct.unpack_from('<I', ctl, 0x20)[0] != nctl: return []
+    st = glslc_stage(ctl, code)
+    return [(f'{label}#SIZED', st, ctl, code)] if st and not check(label, st, ctl, code) else []
 
 MTARC, MTSPK = b'ARC\0', b'SPK\0'
 def mtarc_members(d, label):
@@ -1770,6 +1783,7 @@ def scan_blob(d, label, out):
         return
     if d[:4] in PG_STAGES and len(d) >= 0x18 and d[(o := struct.unpack_from('<I', d, 0xc)[0]):o + 4] == CTL_MAGIC: out.extend(pg_shader(d, label)); return
     if pg := pg_sized_shader(d, label): out.extend(pg); return
+    if one := sized_sections(d, label): out.extend(one); return
     for m in re.finditer(b'BNSH\0\0\0\0', d):
         size = struct.unpack_from('<I', d, m.start() + 0x1c)[0]
         if m.start() + size <= len(d) and d[m.start() + 0x60:m.start() + 0x64] == b'grsc': out.extend(bnsh_shaders(d, m.start(), label))
@@ -1787,7 +1801,7 @@ def ps_inputs(code):
     """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
     return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
 
-SINGLE_STAGE = ('#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#TTDAT@', '#GLSLC@', '#TFXO@', '#ZLIB@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#SIZED', '#RAW@', '#OCT@', '#SHDR#', '#PHYRE@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); and control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs
@@ -2482,6 +2496,9 @@ def scan_file(args):
     if d[:4] == b'Yaz0': d = yaz0(d)
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:   # a loose Phyre effect or GPU program
         found += phyre_shaders(d, '/' + rel)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if d[4:8] == CTL_MAGIC and (one := sized_sections(d, '/' + rel)):   # one stage in a file of its own, before the shader prefilter
+        found += one
         return rel, uniq_keys(found), var_pairs(found), trees
     if d[:8] == DBX:   # whole-file DrinkBox SHADERS container (also after decompression)
         found += dbx_shaders(d, '/' + rel)
