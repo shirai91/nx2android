@@ -86,6 +86,8 @@ static VkResult vkCreateGraphicsPipelines(VkDevice dev, VkPipelineCache cache, u
 }
 """
 
+PK_OK = "static int pk_ok(const pkey *k, vkshader_t *const stg[5]) { (void)stg; (void)k; return 1; }   /* no patch pipelines here */\n"
+
 PROBE = r"""
 int main(int argc, char **argv) {
     assert(argc == 2);
@@ -118,7 +120,7 @@ int main(int argc, char **argv) {
         if (test >= 6) setenv("DM_VK_SCALED_FETCH", "1", 1);
         if (test == 7) no_variant = 1;
     }
-    vkshader_t v = {0}, *stages[3] = {&v}; stage_vs = &v;
+    vkshader_t v = {0}, *stages[5] = {&v}; stage_vs = &v;
     VkPipeline result = build_pipeline(&k, VK_NULL_HANDLE, stages);
     if (test == 0) {
         // Different failed keys sharing a format stay rejected without repeating its warning.
@@ -143,12 +145,12 @@ class VertexFormatSupport(unittest.TestCase):
         source = unit("nxnative/dm/android/gfx_vk_exec.c")
         formats = between(source, "static VkFormat vertex_format(", "static VkPrimitiveTopology topo(")
         key = between(source, "typedef struct {\n    uint64_t key[3];", "static nvn_hmap g_pipes")
-        builder = function(source, "static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[3]) {")
+        builder = function(source, "static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg_in[5]) {")
         headers = REPO / "nxnative/dm/third_party/vulkan-headers/include"
         with tempfile.TemporaryDirectory() as folder:
             probe = Path(folder) / "probe.c"
             binary = Path(folder) / "probe"
-            probe.write_text(STUBS + formats + key + builder + PROBE, encoding="utf-8")
+            probe.write_text(STUBS + formats + key + PK_OK + builder + PROBE, encoding="utf-8")
             compile_result = subprocess.run(
                 ["cc", "-std=gnu11", "-I", str(headers), str(probe), "-o", str(binary)],
                 capture_output=True, text=True,
