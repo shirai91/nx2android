@@ -108,6 +108,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             Add(Instruction.Negate,                   AggregateType.Scalar, AggregateType.Scalar);
             Add(Instruction.PackDouble2x32,           AggregateType.FP64,   AggregateType.U32,     AggregateType.U32);
             Add(Instruction.PackHalf2x16,             AggregateType.U32,    AggregateType.FP32,    AggregateType.FP32);
+            Add(Instruction.QuadBroadcast,            AggregateType.FP32,   AggregateType.FP32,    AggregateType.U32);
             Add(Instruction.ReciprocalSquareRoot,     AggregateType.Scalar, AggregateType.Scalar);
             Add(Instruction.Return,                   AggregateType.Void,   AggregateType.U32);
             Add(Instruction.Round,                    AggregateType.Scalar, AggregateType.Scalar);
