@@ -341,6 +341,23 @@ void dm_thread_returned(void) { die("guest thread entry function returned (Horiz
 //   · running guest code: send SIGUSR2; the handler saves the ucontext and waits there for the resume (guest code holds no host locks, so the handler may take G);
 //   · inside host code (HLE functions etc.): the handler does not stop it; the requester resends every 100 µs until the thread is back in guest code or enters an SVC.
 module_t *module_of(const void *p);
+// How far below sp the rewriter's block around pc keeps the guest's registers: 32 bytes hold them at most sites, but a block in code that has given its frame back keeps them below those bytes
+// (patch_nso.py FREED), and one whose instruction moves sp 112 bytes down. The block gives them back with ldp / ldur [sp, #-n], with sp lowered around it where n is too big. That load
+// comes before the b that leaves the patch area; a jump table's block has more branches, all inside it, and the load after them
+static int in_patch(const module_t *m, int64_t off) { return m->patch_off < 0 ? off < 0 : off >= m->patch_off; }
+static uint64_t parked_below(uint64_t pc) {
+    const module_t *m = module_of((void *)pc); int64_t off = (int64_t)(pc - (uint64_t)m->base), adj = 0;
+    for (int i = 0; i < 4096 && in_patch(m, off); i++, off += 4) {
+        uint32_t w = *(const uint32_t *)(m->base + off); int64_t n = 0;
+        if ((w & 0xFFC003E0) == 0xA94003E0) n = ((int32_t)(w << 10) >> 25) * 8;        // ldp xA, xB, [sp, #n]
+        else if ((w & 0xFFE00FE0) == 0xF84003E0) n = (int32_t)(w << 11) >> 23;          // ldur xA, [sp, #n]
+        else if ((w & 0xFF8003FF) == 0xD10003FF) adj -= (int64_t)((w >> 10) & 0xFFF) << (w >> 22 & 1 ? 12 : 0);   // sub sp, sp, #n
+        else if ((w & 0xFF8003FF) == 0x910003FF) adj += (int64_t)((w >> 10) & 0xFFF) << (w >> 22 & 1 ? 12 : 0);   // add sp, sp, #n
+        else if ((w & 0xFC000000) == 0x14000000) off += ((int32_t)(w << 6) >> 6) * 4 - 4;   // b
+        if (n < 0) { n += adj; return n < -16 ? (uint64_t)(-n + 16) & ~15ull : 32; }
+    }
+    return 32;
+}
 static void on_pause_sig(int sig, siginfo_t *si, void *uc_) {
     (void)sig; (void)si;
     thr_t *t = pthread_getspecific(g_keythr);
@@ -351,11 +368,11 @@ static void on_pause_sig(int sig, siginfo_t *si, void *uc_) {
     if (t->pause_req) {
         for (int i = 0; i < 29; i++) t->ctx_x[i] = ss->__x[i];
         // x18 is the Apple platform register: the rewriter keeps the guest's x18 in its thread slot (patch_nso.py K18), and compiled game code may hold an object pointer there,
-        // which a collector scanning this context (IL2CPP's, through GetThreadContext3) would otherwise not see. The rewriter's x18 sequences also park two registers up to 24 bytes
-        // below sp for a few instructions, so the reported sp is 32 bytes lower: the collector scans the stack upward from it, and a few extra words cost a conservative scan nothing
+        // which a collector scanning this context (IL2CPP's, through GetThreadContext3) would otherwise not see. The rewriter's x18 sequences also park two registers below sp for a few
+        // instructions (parked_below), so the reported sp is that much lower: the collector scans the stack upward from it, and a few extra words cost a conservative scan nothing
         t->ctx_x[18] = (uint64_t)(uintptr_t)dm_tsd_get(g_key18);
         t->ctx_fp = __darwin_arm_thread_state64_get_fp(*ss); t->ctx_lr = __darwin_arm_thread_state64_get_lr(*ss);
-        t->ctx_sp = __darwin_arm_thread_state64_get_sp(*ss) - 32; t->ctx_pc = __darwin_arm_thread_state64_get_pc(*ss); t->ctx_pstate = ss->__cpsr;
+        t->ctx_sp = __darwin_arm_thread_state64_get_sp(*ss) - parked_below(__darwin_arm_thread_state64_get_pc(*ss)); t->ctx_pc = __darwin_arm_thread_state64_get_pc(*ss); t->ctx_pstate = ss->__cpsr;
         memcpy(t->ctx_v, DM_UC_V(uc), sizeof t->ctx_v); t->ctx_fpcr = DM_UC_FPCR(uc); t->ctx_fpsr = DM_UC_FPSR(uc);
         t->ctx_ok = 1; t->paused = 1; pthread_cond_broadcast(&t->pcv);
         while (t->pause_req) pthread_cond_wait(&t->pcv, &G);
