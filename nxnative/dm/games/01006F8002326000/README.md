@@ -17,6 +17,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 |---|---|
 | `DM_VK_CB_DRAWS=0` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_VK_ASYNC_PIPE=0` | 0 = new pipelines are built on the replay thread, not in the background |
+| `DM_VK_PROGRAM_PREP=1` | 1 = the shaders of every program in the data pack's vk_programs.bin (porter writes it for such a profile) are compiled before play, once for each driver, with … |
 | `DM_YIELD_BACKOFF=0` | back off after this many ms of repeated yields (ms[:start ms]); 0 = plain spin |
 | `DM_LAN=1` | local wireless play over the LAN (ldn): 1 = on, for a game whose profile sets it (the pause menu's Multiplayer tab; Local Play starts on unless the player … |
 
@@ -37,11 +38,13 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | not recorded | 3.0.3 (v2228224) | `v0.4.0` | playable |
+| AYN Thor (Android 13) | Adreno 740 | Turnip (StevenMX v27.0.0-R4, patched) | 3.0.3 with 3 DLC | `v0.5.1` | a short stretch of play: the island at night, the house, a walk; German |
 
 ## Options
 
-- Not recorded.
+- Docked mode (pause menu) draws a visibly sharper picture.
 
 ## Quirks and known issues
 
+- The first start prepares the game's shaders and shows the progress (about 2 minutes on an AYN Thor); so does the first start with another driver. Start, Back or a tap skips the wait, and the game then stutters at first.
 - Local play over Wi-Fi with Switches that run ldn_mitm (Atmosphère 1.11.2 needs ldn_mitm 1.21.2).

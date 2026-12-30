@@ -10,6 +10,8 @@
 # DM_VK_ASYNC_PIPE=0: new pipelines are built at once. Built in the background, a draw waits out of the frame until its pipeline is ready, and on a clean start the
 # first Nook Inc. scene showed one whole black frame (screen recording, 2026-11-07); things seen for the first time flashed black (user report on the release
 # build). Built at once: 0 black frames; the cost is in the loading screens (frames up to 307 ms there), then 30 fps (worst 37 ms).
+# DM_VK_PROGRAM_PREP=1: that cost was longer on the AYN Thor (Adreno 740, Turnip v27.0.0-R4-patch, 2026-12-25). Island, house and a walk from an empty store: 399 pipelines
+# in play took 13.7 s, 33 frames over 60 ms, the longest 4.1 s. With the 6,047 pairs compiled before the first start (131 s, once): 389 took 0.43 s, 11 frames, the longest 0.38 s.
 # DM_YIELD_BACKOFF=0: repeated yields stay plain yields (no short sleeps). The loads yield about 30,000 times a second (svc 0xb, DM_HLECOUNT; 2,000 a second in play),
 # and the back-off's sleeps stretched them: title to island 11.9-12.6 s of black screen, 10.3 s without (Y700, 2026-11-08, 3 + 2 runs); the game's CPU in play 107% of a
 # core either way. The first night's save screen (the tips screen after K.K.) lasted about 40 s, its commit 14 s in (24 ms from the first write to the swap).
@@ -23,6 +25,7 @@ package	org.nx2a.animalcrossing
 orientation	landscape
 env	DM_VK_CB_DRAWS=0
 env	DM_VK_ASYNC_PIPE=0
+env	DM_VK_PROGRAM_PREP=1
 env	DM_YIELD_BACKOFF=0
 env	DM_LAN=1
 readme_image	docs/images/animal-crossing-new-horizons.jpg
