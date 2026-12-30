@@ -527,7 +527,7 @@ static vkimg_t *vk_tex_(const tex_t *t) {
         if (keyed) evict_overlaps(k.pool, t->off, (int64_t)t->L.size);
         im = img_new(t, vk_fmt(k.d.format)); if (!im) { pthread_mutex_unlock(&g_img_mu); return NULL; }
         if (k.family) im->family_formats = texture_family_bit(t->d.format);
-        im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
+        im->addr = (uint64_t)(uintptr_t)t->mem; im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
         if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); imgpool_add(im, &k); } else nvn_hm_put(&g_by_serial, &t->serial, im);
     }
     im->used = g_tex_frame;
@@ -683,12 +683,12 @@ static int mem_any(const uint8_t *p, uint64_t n) {   // whether any byte is non-
 }
 // An uncompressed texture may alias a render target. Its CPU storage is not authoritative
 // after the GPU wrote any overlapping image, even when this description is looked up for the first time.
-static int cpu_storage_gpu_written(const tex_t *t) {
-    int written = 0;
+static int cpu_storage_gpu_written(const tex_t *t) {   // by address: an image made through the physical pool behind t's virtual one, or the other way round, counts too
+    int written = 0; uint64_t lo = (uint64_t)(uintptr_t)t->mem, hi = lo + t->L.size;
     pthread_mutex_lock(&g_img_mu);
     for (uint32_t i = 0; i < g_by_key.cap; i++) {
         const vkimg_t *im = g_by_key.vals[i];
-        if (im && im->gpu_w && im->pool == (uint64_t)(uintptr_t)t->pool && im->off < t->off + (int64_t)t->L.size && t->off < im->off + im->size) { written = 1; break; }
+        if (im && im->gpu_w && im->addr && im->addr < hi && lo < im->addr + (uint64_t)im->size) { written = 1; break; }
     }
     pthread_mutex_unlock(&g_img_mu);
     return written;
@@ -696,7 +696,11 @@ static int cpu_storage_gpu_written(const tex_t *t) {
 static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     static int on = -1; if (on < 0) { const char *e = getenv("DM_NVN_STORAGE_FIRST_USE"); on = !e || atoi(e) != 0; }
     if (!on || !t->pool || t->has_layout || t->d.samples > 1) return 0;
-    if (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) return 0;
+    // A sparse virtual pool is read through its page table (packaged_tex). One mapped whole onto a physical pool is that pool's memory (nvnMemoryPoolMapVirtual's alias), so its textures
+    // count like any other's: EA SPORTS FC 27 (Frostbite) streams every material texture into one 512 MB virtual pool (BC1 to BC7, flags 0, no packaged layout), and with virtual
+    // pools left out all of them were images of zeros: pitch, stands, players and kits black under correct light
+    // One mapped in part has its alias before or past the physical pool where nothing is mapped, and one not mapped yet has none: such a texture's range is in no pool, and it stays out
+    if (sparse_tex(t) || ((t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) && !vk_pool_holds((uint64_t)(uintptr_t)t->mem, t->L.size))) return 0;
     // A BC format decoded on the CPU (f->dec != 0, f->compressed == 0) is still block-compressed in guest memory.
     int guest_comp = f->compressed || f->dec;
     // CPU-filled 2D tables need the same first upload as compressed/3D textures. NieR's
@@ -714,7 +718,9 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     // row: Rune Factory 5 and both NieR:Automata profiles set the 2D switch and leave this row off, so their textures do not change
     if (t->d.flags & ((DM_GAME_TEX_CPU_UNCACHED && guest_comp ? 0 : NVN_TEXTURE_FLAGS_COMPRESSIBLE) | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
                       (t->d.target == NVN_TEXTURE_TARGET_2D && tex2d && DM_GAME_TEX_SPARSE_UPLOAD ? 0 : NVN_TEXTURE_FLAGS_SPARSE))) return 0;
-    int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0;
+    // A virtual pool's own flags say CPU_NO_ACCESS whoever fills the physical pool behind it (FC 27's players' skin colours, RGBA8 sRGB 512x512 with 10 levels, are streamed in like the BC
+    // textures beside them; the kit compositor read zeros and wrote black arms and legs)
+    int no_cpu = (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) != 0 && !(t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL);
     int initial_only = 0;
     // IMAGE (a render target or storage image) does not exclude a compressed texture: BC and ASTC are neither, so its bytes at first use are the CPU's.
     if (!guest_comp && (t->d.flags & NVN_TEXTURE_FLAGS_IMAGE)) {
