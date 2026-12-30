@@ -336,7 +336,7 @@ unchanged.
 | shaders | `shader_split.py` (the DLC's own shaders too, `aoc/` given as `DM_SPLIT_AOC`), then `shader_vk.py` (SPIR-V, each module zstd-compressed in the bundle: 3.5x smaller, about 2 s more for the largest bundle; uncompressed in a Python without zstd) with the translator built from the repository's source (`dm/gfx/tools/dmsh_xlate` over `dm/third_party/ryujinx`, once per player in their nx2android folder), plus the shaders captured on the device (below) | `shader/pkg`, `android/shaders.dmsv`, `android/captured_shaders/` |
 | host | `dm/android/build.py --release` with the player's NDK (`--debug`: a development build, debug information and `DM_CTL`) | `android/host/libdmhost.so` (`android/host-debug/`) |
 | apk | `dm/android/apk/mkapk.py`, signed with the player's own key, with the game's gamepad theme only (`dm/android/themes/themes.tsv`: its pack, else the ergo pack) as `assets/overlay/`, and the overlay's font with its licenses (`dm/third_party/fusion-pixel-font`) as `assets/font/` | `<out>/<App>.apk` |
-| data | The files the app reads from `/sdcard/Android/data/<package>/files` | `<out>/<App>-data/{mods,RomFS (packed files with android.tsv `romfs zstd`),aoc,sysdata,RomFSmods (with `--mod`),shaders.dmsv,nintendo_ext.ttf,env.txt,settings.txt,nx2a-data.json}` (+ `fpslock.tsv` with `--fps60`); the button-icon font is made in `android/font/` |
+| data | The files the app reads from `/sdcard/Android/data/<package>/files` | `<out>/<App>-data/{mods,RomFS (loose, profile zstd or one NXRF image),aoc,sysdata,RomFSmods (with `--mod`),shaders.dmsv,nintendo_ext.ttf,env.txt,settings.txt,nx2a-data.json}` (+ `fpslock.tsv` with `--fps60`); the button-icon font is made in `android/font/` |
 | install | `adb install`, the profile's `requires` checked against the device, the data pack pushed (optional); `--romfs-at`: the RomFS read from a folder already on the device (below) | |
 
 An NSP or XCI contains NCA entries. If LibHac cannot open an entry's header,
@@ -460,9 +460,67 @@ For an Unreal NVN game with virtual address memory, the survey expands the guest
 
 **A game that runs at 60 on the Switch, 30 by default** (`fps_ceiling 30` in its `game.tsv`; Cardfight!! Vanguard Dear Days 2 and Pokémon Mystery Dungeon Rescue Team DX set it). Such a game (Pokémon Mystery Dungeon asks for interval 2 under `present_interval display`, which the display mode ignores) steps by the time that really passed, so presentation can hold it at 30 without slowing it: the adaptive frame rate never steps above 30 (`perf_android.c` `fps_cap_step`, from `gfx_vk_present.c` `dm_fps_ceiling`), and `--fps60` writes `DM_FPS_CEILING=0`, which lifts it. A game whose host frame step is on (`dm_fps_state`) gets no ceiling whatever its profile says. OpenGL ES games are held the same way (`gl_android.c` `frame_vsyncs`: at least two vsyncs a frame). `fps_target` keeps its meaning (the frame step's or the engine limiter's target).
 
+**Direct RomFS image** (opt-in `porter port --romfs-container`, GUI **Store RomFS in one uncompressed file**).
+This takes precedence over a profile's per-file zstd setting. The data stage writes one
+`RomFS/romfs-<sha256>.nxrf` and sets `DM_ROMFS_IMAGE` to its basename. The installer can still relocate
+the folder with `DM_ROMFS`. A content-derived name distinguishes edits of equal size during installation.
+The pack manifest records a fingerprint of the index and source metadata to reuse an unchanged image on a later port.
+Large images travel directly to their destination in 64 MiB binary adb shell writes. Each write checks the length,
+and a retry hashes the incomplete prefix before appending. Completed images are matched by name and size.
+The installer and runtime do not rehash the payload on every install or launch. A damaged payload of the right size
+can require removing the bad image and reinstalling.
+
+`porter/romfs_image.py` and `dm/host/romfs_image.h` share the NXRF layout. All integers are little endian.
+The 32-byte header holds magic NXRF, version 1, node count and string pool length (four bytes each),
+then absolute data offset and file length (eight bytes each). Each 24-byte node holds a 32-bit name offset,
+a 32-bit word encoding the parent ID in bits 1–31 and kind in bit 0 (0 directory, 1 file), then a pair
+of 64-bit values. For directories these are the first direct child and number of children in breadth-first
+order. For files these are the absolute payload offset and byte length. Node zero is the root with an empty name.
+
+The nodes are followed by a path hash table, NUL-terminated UTF-8 component names, an eight-byte XXH3-64
+checksum of those three regions and contiguous uncompressed payloads. The packer hashes normalized paths
+with XXH3-64 (default seed, no leading slash). Each slot holds a 32-bit node ID (zero is empty) and the high
+32 bits of the hash. The capacity is the smallest power of two that keeps the non-root nodes at or below
+two-thirds occupancy. The low bits select the starting slot for linear probing. On a fingerprint match,
+the reader compares the full path backwards via the parent IDs. After 128 probes it can still binary-search
+the sorted directory ranges. Directory iteration walks the same contiguous child ranges as before.
+The host checks the checksum, tree structure, parent links and payload ranges at MountRom. The index stays in
+RAM (256 MiB limit). Once the host publishes a mount, file opens, directory opens and entry type
+queries on an image without overlays read the immutable index without taking the host path mutex.
+Loose mods take precedence through the locked resolver. Directory iteration still protects its cursor.
+
+Each open of an image file returns a virtual handle containing a slot and generation. An atomic slot
+records the generation, open mode and node ID. Reads snapshot the node and use bounded `pread` on
+the mount's shared descriptor. Close invalidates the slot without closing the image or disrupting a
+read already in progress. Loose files, DLC and saves keep their host descriptors. Existing indexed
+images need no repacking. Rebuild pre-release images made before the hash table was added.
+
+**Path lookup measurements.** The Y700 tablet ran `devtools/bench_romfs_lookup.c` against 304,254 files
+and 2,667 directories. Both readers resolved every path to its expected entry. Times in ms are medians of
+ten runs per reader, alternating which ran first and pinning both to CPU 7. Each timed lookup workload
+followed a warm-up pass. Mount measures the first index load in each process with the OS cache shared.
+
+| Operation | Directory binary search | Embedded hash |
+|---|---:|---:|
+| Mount index | 20.84 | 24.37 |
+| 100,000 shuffled file hits | 45.28 | 26.31 |
+| 100,000 misses (suffix added to file names) | 37.54 | 4.24 |
+| 100,000 hits cycling through 128 files | 17.42 | 2.95 |
+| 8,192 lookups, descriptor duplicates, reads of up to 4 KiB each and closes | 13.63 | 10.91 |
+| Index size including header (MiB) | 19.06 | 23.06 |
+
+Build the benchmark with the Android NDK at `-O2 -I nxnative/dm/host`. For the baseline, use
+`-DTREE_BASELINE` and point `-I` at a directory containing `romfs_image.h` from commit `9bf6bb87`.
+Run each binary with its matching image. For this test both indexes were stored in sparse files under
+`/data/local/tmp`, and both binaries received the same installed image on internal storage as the second
+argument for the actual reads. The benchmark translates the payload offset by the difference in index sizes.
+This isolates lookup and cached read cost. It excludes path normalization, overlays, cold storage and gameplay.
+`devtools/bench_romfs_image.c` separately compares the container with plain tar on synthetic small files,
+using directory search for both to isolate the cost of scanning tar headers.
+
 **Compressed RomFS** (a profile's `android.tsv` `romfs zstd`; `raw`, the default, for every other game). A Switch game's NCAs keep their sections compressed, so its extracted RomFS can be larger than the NSPs (Cardfight!! Vanguard Dear Days 2: 21 GB of XCI and update, 30.6 GB of RomFS). For such a profile the port stores each RomFS file of 64 KB or more that comes out at most 92 % of its size as a packed file of the same name in the pack (`porter/romfs_pack.py`: a 32-byte `NXZR` header, a block table, 256 KB blocks, each a zstd frame or stored as it is), written one block at a time into `<build>/android/romfs_zstd/<version>/` and reused by later ports; the other files stay hard links to the extraction. `env.txt` gets `DM_ROMFS_ZSTD=1`, and the Android host reads such a file of a read-only mount as the original (`hle_fs.c` `zf_*`: opens, reads that decompress only the blocks they cover, with decoders from a small shared pool, file sizes, and the sizes in directory listings of read-only mounts). The installer compares and pushes the pack's files as they are, so a port that turns it on pushes the packed files once. Packed files are no RomFS another app can read, so such a pack is refused with `--romfs-push` or an `--romfs-at` folder other than `app` and `sd` (`install.packed_romfs`), also when an earlier install left one on the device. `--romfs-at sd`'s card folder is the app's own, which no other app reads, so a compressed pack goes there too.
 
-**RomFS list** (only with the game data on the SD card, `--romfs-at sd`). Every data pack gets `romfs.lst`, unless the profile's `android.tsv` has `romfs_list no` (`porter/romfs_list.py`): every directory of the extracted RomFS with its entries' names, types and sizes (the original size of a packed file). An install with the RomFS in the card folder pushes it and adds `DM_ROMFS_LIST` to the device's `env.txt`, as `CARD_ENV`'s rows; any other install leaves it out and removes an earlier one, and the app reads the file system. The host fills its name index from the list when the game mounts its RomFS (`hle_fs.c` `romfs_list_load`) and answers directory listings, entry counts, entry types and name lookups of that mount without the file system. A listing from the file system is a readdir and a stat a file (an open too with a compressed RomFS), which adds up in a folder of tens of thousands of files: Rune Factory 5 waited 10 s for one such folder at boot from an SD card, and over 40 s with a compressed RomFS. A file put into the RomFS on the device by hand is not seen (without the `DM_ROMFS_LIST` row in the device's `env.txt` it is); mods installed with `--mod` are, and with one the listings read the file system. A list that is damaged or missing is left alone with a `[RED]` line, and the directories are read as without one.
+**RomFS list** (only with the game data on the SD card, `--romfs-at sd`). NXRF already contains its directory index. Other data packs get `romfs.lst`, unless the profile's `android.tsv` has `romfs_list no` (`porter/romfs_list.py`): every directory of the extracted RomFS with its entries' names, types and sizes (the original size of a packed file). An install with the RomFS in the card folder pushes it and adds `DM_ROMFS_LIST` to the device's `env.txt`, as `CARD_ENV`'s rows; any other install leaves it out and removes an earlier one, and the app reads the file system. The host fills its name index from the list when the game mounts its RomFS (`hle_fs.c` `romfs_list_load`) and answers directory listings, entry counts, entry types and name lookups of that mount without the file system. A listing from the file system is a readdir and a stat a file (an open too with a compressed RomFS), which adds up in a folder of tens of thousands of files: Rune Factory 5 waited 10 s for one such folder at boot from an SD card, and over 40 s with a compressed RomFS. A file put into the RomFS on the device by hand is not seen (without the `DM_ROMFS_LIST` row in the device's `env.txt` it is); mods installed with `--mod` are, and with one the listings read the file system. A list that is damaged or missing is left alone with a `[RED]` line, and the directories are read as without one.
 
 Events: with `--progress json`, every line on stdout is one JSON object, the protocol of upstream's NSP script: `stage`, `step`, `progress`, `stage_end`, `say`; `porter` adds `result` (the outputs) at the end. A line starting `[RED] ` in a `say` is an error or warning.
 

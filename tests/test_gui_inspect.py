@@ -215,6 +215,26 @@ class SdCardWarning(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_container_is_opt_in_independent_of_install_and_storage(self):
+        with patch.object(PortTab, 'refresh_devices'):
+            tab = PortTab(None)
+        self.addCleanup(tab.deleteLater)
+        tab.folder.setText('/games/x')
+        calls = []
+        with patch('gui.app.config.load', return_value={'keys': '/k'}), patch.object(tab, 'run', side_effect=calls.append):
+            tab.install.setChecked(False)
+            tab.start()
+            self.assertNotIn('--romfs-container', calls[-1])
+            tab.romfs_container.setChecked(True)
+            tab.start()
+            self.assertIn('--romfs-container', calls[-1])
+            self.assertNotIn('--install', calls[-1])
+            tab.install.setChecked(True)
+            tab.romfs_sd.setChecked(True)
+            tab.start()
+            self.assertIn('--romfs-container', calls[-1])
+            self.assertEqual(calls[-1][calls[-1].index('--romfs-at') + 1], 'sd')
+
     def test_shown_only_while_the_sd_box_is_on(self):
         with patch.object(PortTab, 'refresh_devices'):
             tab = PortTab(None)

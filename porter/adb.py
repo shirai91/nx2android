@@ -319,9 +319,49 @@ class Adb:
                 if progress: progress(done, total, f'{len(part)} files')
         for rel, p, size in [(r, p, s) for r, p, s in todo if s > chunk]:
             base = done
-            self.push_file(p, f'{remote}/{rel}', chunk, progress=progress and (lambda d, t, note: progress(base + d, total, note)))
+            if re.fullmatch(r'romfs-[0-9a-f]{64}\.nxrf', p.name):
+                self.push_image(p, f'{remote}/{rel}', chunk, have.get(rel, 0),
+                                progress=progress and (lambda d: progress(base + d, total, 'RomFS image')))
+            else:
+                self.push_file(p, f'{remote}/{rel}', chunk, progress=progress and (lambda d, t, note: progress(base + d, total, note)))
             done += size
         return total
+
+    def push_image(self, local, dst, chunk, have, progress=None):
+        """Write bounded binary chunks directly. Storing all pieces before joining a multi-GB
+        image would require twice its space. The content-specific name keeps an older version
+        separate. Resume a short image only after checking its prefix against the source."""
+        size = local.stat().st_size
+        q = shlex.quote(dst)
+        with local.open('rb') as f:
+            pos = 0
+            if 0 < have < size:
+                self.log(f'Verifying {have / 2**20:.0f} MiB of the interrupted RomFS image')
+                remote = self.shell(f'sha256sum {q}', timeout=max(600, have // (2 << 20))).split()
+                digest = hashlib.sha256()
+                while f.tell() < have:
+                    block = f.read(min(1 << 20, have - f.tell()))
+                    if not block: raise AdbError('RomFS image changed during the push')
+                    digest.update(block)
+                if remote and remote[0] == digest.hexdigest(): pos = have
+                else: f.seek(0)
+            while pos < size:
+                data = f.read(min(chunk, size - pos))
+                if not data: raise AdbError('RomFS image changed during the push')
+                # -T disables the pseudo-terminal (arbitrary binary input). Never retry a blind append.
+                guard = f'[ "$(stat -c %s {q})" = {pos} ] && ' if pos else ''
+                script = f'[ ! -L {q} ] && {guard}cat {">>" if pos else ">"} {q} && stat -c %s {q}'
+                try:
+                    r = subprocess.run(self.cmd('shell', '-T', script), input=data, capture_output=True,
+                                       timeout=max(self.timeout, 600), env=self.env)
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    raise AdbError(f'RomFS image transfer interrupted at {pos} bytes: {e}') from e
+                pos += len(data)
+                del data
+                if r.returncode or r.stdout.strip() != str(pos).encode():
+                    raise AdbError(f'RomFS image transfer failed (expected {pos} bytes): ' +
+                                   (r.stderr or r.stdout).decode(errors='replace')[-400:])
+                if progress: progress(pos)
 
     def push_tars(self, local, remote, small, progress=None):
         """small [(relative path, local path, size)] → remote, as tar archives of at most TAR_BYTES / TAR_FILES built beside local, pushed in one transfer each and

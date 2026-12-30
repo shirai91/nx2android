@@ -1,4 +1,4 @@
-# The RomFS list: every directory of the game's RomFS with its entries' names, types and sizes, as romfs.lst in every data pack (unless the profile's android.tsv says romfs_list no). The installer
+# The RomFS list: every directory of the game's RomFS with its entries' names, types and sizes, as romfs.lst in every non-container data pack (unless the profile's android.tsv says romfs_list no). The installer
 # puts it on the device, with the DM_ROMFS_LIST row in env.txt, only when the RomFS goes onto the SD card (--romfs-at sd, install.py). The host
 # (dm/host/hle_fs.c romfs_list_load, DM_ROMFS_LIST) answers the game's directory listings and name lookups from it. Without it each listing is a readdir and a stat a file (a packed file is
 # opened too, for its original size), which an SD card answers slowly: Rune Factory 5 waited 10 s to over 40 s at boot for one folder of 43,697 files.

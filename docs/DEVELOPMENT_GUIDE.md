@@ -56,6 +56,21 @@ failing game's whole module.
 
 The APK (`NeoTheWorldEndsWithYou.apk`) and the data pack (`NeoTheWorldEndsWithYou-data/`) appear in the game folder (`-o` picks another). `python -m porter install <App>-data` installs a port made earlier; with `--romfs-at <folder on the device>` the app reads the game's RomFS from a folder already there (an emulator's dump of the same version) instead of a copy in its files folder ([ARCHITECTURE.md](ARCHITECTURE.md#the-port), A RomFS already on the device). The first port takes a while (extraction, rewriting the game's code, translating its shaders); later ones reuse what has not changed. `python -m porter -h` lists the commands.
 
+For a game with many small files, tick **Game data → Store RomFS in one uncompressed file** before pressing **Port**.
+The default stays off. The CLI equivalent is `python -m porter port <game> --romfs-container`.
+Install the resulting APK and data together. **Install** alone cannot convert a previous port.
+For internal storage enter `app` under **RomFS on the device** (`--install --romfs-at app`).
+For the card tick **Game data on the SD card** (`--install --romfs-at sd`).
+A custom folder should be empty and dedicated to this image. Enable **Push** on the first install there.
+A folder of loose files from an emulator cannot substitute for an image.
+
+The packer embeds the full-path hash table in the single `.nxrf` file. Install the updated
+`requirements.txt` when running from source. Rebuild and transfer any image made before the hash table was added.
+The device reads the image directly. It needs a filesystem that can hold the entire file (FAT32 stops below 4 GiB).
+Allow room on the computer for one extra copy of the base RomFS and on the device for the new file alongside any earlier copy.
+Porter can resume an interrupted transfer by checking the existing prefix. Replacing any base file can require sending a whole new image.
+Keep mods in the Mods field so changing them leaves the base image reusable. The index uses some RAM and random reads still depend on storage speed.
+
 Set **Game language** to **Follow Android system language** in the GUI, or pass `--language system`.
 At launch the Android host maps the device's locale to a language supported by the game.
 Restart the app after changing the device language.

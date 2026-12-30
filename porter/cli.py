@@ -20,6 +20,7 @@ def _parser():
     po.add_argument('--icon', default=None, metavar='FILE', help='a picture (PNG, JPEG) as the app\'s icon instead of the game\'s own, e.g. for one game of a collection whose games '
                     'all carry the collection\'s icon; one that is not square is cut to its middle, and the launcher shows it to the edge of its shape (default: the game\'s icon)')
     po.add_argument('--install', action='store_true', help='install on the connected device afterwards')
+    po.add_argument('--romfs-container', action='store_true', help='store the RomFS in one indexed, uncompressed file and read it directly on Android')
     po.add_argument('--device', default='', help='adb serial of the device to install on')
     po.add_argument('--replace-signer', action='store_true', help='uninstall an app of the same package signed with another key first (deletes its saves)')
     po.add_argument('--debug', action='store_true', help='a development build: debug information, debuggable, DM_CTL key presses')
