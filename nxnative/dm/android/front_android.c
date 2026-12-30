@@ -1833,6 +1833,28 @@ static void open_access_page(ANativeActivity *act, int sdk) {   // the app's All
     } while (0);
     LOG("[RED] RomFS: Android's All files access page could not be opened: open it by hand (Settings > Apps > the game)");
 }
+// The app ends and starts again (hle_oe.c: a game that goes back to its application's launcher): the launcher intent in a new, cleared task, then this process ends, and Android starts
+// a new one for the activity it was asked for. On a thread of its own: the caller is a guest thread, whose thread register is the game's
+static void *relaunch_body(void *u) {
+    (void)u; JNIEnv *E; if ((*g_act->vm)->AttachCurrentThread(g_act->vm, &E, NULL) != JNI_OK) return NULL;
+    jobject a = g_act->clazz; jclass cA = (*E)->GetObjectClass(E, a); jmethodID mPkg = (*E)->GetMethodID(E, cA, "getPackageName", "()Ljava/lang/String;");
+    jstring pkg = mPkg ? (*E)->CallObjectMethod(E, a, mPkg) : NULL;
+    jmethodID mPm = jx(E) || !pkg ? NULL : (*E)->GetMethodID(E, cA, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    jobject pm = mPm ? (*E)->CallObjectMethod(E, a, mPm) : NULL;
+    jmethodID mGet = jx(E) || !pm ? NULL : (*E)->GetMethodID(E, (*E)->GetObjectClass(E, pm), "getLaunchIntentForPackage", "(Ljava/lang/String;)Landroid/content/Intent;");
+    jobject it = mGet ? (*E)->CallObjectMethod(E, pm, mGet, pkg) : NULL;
+    if (!jx(E) && it) {
+        jmethodID mFl = (*E)->GetMethodID(E, (*E)->GetObjectClass(E, it), "addFlags", "(I)Landroid/content/Intent;"), mStart = (*E)->GetMethodID(E, cA, "startActivity", "(Landroid/content/Intent;)V");
+        if (mFl) (*E)->CallObjectMethod(E, it, mFl, (jint)0x10008000);   // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK
+        if (mFl && mStart && !jx(E)) { (*E)->CallVoidMethod(E, a, mStart, it); if (!jx(E)) _exit(0); }   // at once: an activity made in this process would end with it, and the app would stay closed
+    }
+    (*g_act->vm)->DetachCurrentThread(g_act->vm); return NULL;
+}
+extern void mtl_drain(void);   // the backend's work done and its pipeline cache written
+void dm_app_relaunch(void) {   // returns only when the app could not start itself again; the caller ends it then
+    mtl_drain(); dm_perf_gpu_release();   // before the new activity is asked for: both can take a while, and the app ends in any case
+    pthread_t t; if (g_act && !pthread_create(&t, NULL, relaunch_body, NULL)) pthread_join(t, NULL);
+}
 static int romfs_readable(ANativeActivity *act, int sdk) {   // 0: the game cannot read its RomFS, and the app ends
     const char *r = getenv("DM_ROMFS"), *own[] = {g_root, act->internalDataPath}; char rr[4096], orr[4096];
     const char *rp = r && realpath(r, rr) ? rr : r;   // canonical paths: /sdcard/… is the /storage/emulated/0/… Android names the files folder by

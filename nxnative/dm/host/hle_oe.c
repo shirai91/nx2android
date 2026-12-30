@@ -88,14 +88,41 @@ HLE_FORCE("_ZN2nn2oe15EnableRecordingEv", "video recording switch; the host has 
 // Applet resource user ID (ARUID, the number am assigns to this process): the host has no am, and the SDK's own getter returns 0. SDK 20's OpenAudioRenderer (the CPU rendering + manual execution path, sdk+0x221730)
 //   aborts when it gets 0 (The Legend of Zelda: Breath of the Wild 1.9.0); SDK 16 did not check. Report a fixed non-zero ID, used only as an identifier
 HLE_FORCE("_ZN2nn6applet23GetAppletResourceUserIdEv", "applet resource user ID; the host returns a fixed non-zero value", uint64_t, h_applet_Aruid, void) { return 0x80; }
-// Launch parameter (present only when another program launched this one with one; returns bool): the host never passes one
-HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: none", unsigned, h_oe_PopLaunchParam, size_t *out, void *buf, size_t n) { (void)buf; (void)n; if (out) *out = 0; return 0; }
+// Launch parameter (present only when another program launched this one with one; returns bool): none, unless the profile lists what the application's launcher would pass
+// (DM_LAUNCH_PARAMS, launch_params.h). LUNAR Remastered Collection's launcher starts its two games with -R (remastered) or -O (original), and a port of one game has no launcher to pick in
+#include "launch_params.h"
+static int launch_choice(char *out) {   // the index of the choice in the list and its text; -1 = no list
+    const char *list = getenv("DM_LAUNCH_PARAMS"), *root = getenv("DM_ROOT"); if (!list || !*list) return -1;
+    char p[1024], saved[LAUNCH_PARAM_MAX] = ""; snprintf(p, sizeof p, "%s/launch_param.txt", root ? root : ".");
+    FILE *f = fopen(p, "r"); if (f) { if (fgets(saved, sizeof saved, f)) saved[strcspn(saved, "\r\n")] = 0; fclose(f); }
+    int i = launch_param_index(list, saved); launch_param_at(list, i, out); return i;
+}
+HLE_FORCE("_ZN2nn2oe21TryPopLaunchParameterEPmPvm", "launch parameter: DM_LAUNCH_PARAMS' choice, else none", unsigned, h_oe_PopLaunchParam, size_t *out, void *buf, size_t n) {
+    static _Atomic int popped; char t[LAUNCH_PARAM_MAX];
+    if (out) *out = 0;
+    if (!buf || !n || launch_choice(t) < 0 || atomic_exchange(&popped, 1)) return 0;   // it is popped: a second call finds none
+    size_t len = strlen(t) + 1; if (len > n) { LOG("[RED] launch parameter \"%s\" is longer than the game's buffer (%zu bytes): left out", t, n); return 0; }
+    memset(buf, 0, n); memcpy(buf, t, len); if (out) *out = len;
+    LOG("launch parameter \"%s\" (DM_LAUNCH_PARAMS)", t); return 1;
+}
 // Tears of the Kingdom (SDK 20.5.22): the index of the program that launched this one in a multi-program application. The SDK asks the applet proxy, which the host never opens
 // (null read in applet::GetPreviousProgramIndex right after the window setup); -1 = launched from the home menu
 HLE_FORCE("_ZN2nn2oe23GetPreviousProgramIndexEv", "previous program index: launched from HOME, -1", int, h_oe_PrevProgram, void) { return -1; }
-// Launch another program of a multi-program application (Octopath Traveler 0 imports it); on hardware it does not return. The host has only this program: logged, and the game carries on
-HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {
-    (void)param; LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n);
+// Launch another program of a multi-program application (Octopath Traveler 0 imports it); on hardware it does not return. The host has only this program: logged, and the game carries on.
+// With DM_LAUNCH_PARAMS, program 0 is the launcher the player would pick another start in: the next choice of the list is saved and the app starts again with it. LUNAR's games have an
+// undefined instruction after the call, so returning ended them
+__attribute__((weak)) void dm_app_relaunch(void) {}   // front_android.c: ends the app and starts it again; returns only when it could not, with the GPU's work drained and its clock control given back
+HLE_FORCE("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: the host runs only this one (logged; DM_LAUNCH_PARAMS: program 0 starts the app again with the next choice)", void, h_oe_ExecProgram, int index, const void *param, size_t n) {
+    (void)param; char t[LAUNCH_PARAM_MAX]; int i = index ? -1 : launch_choice(t);
+    if (i >= 0) {
+        const char *list = getenv("DM_LAUNCH_PARAMS"), *root = getenv("DM_ROOT"); char p[1024]; launch_param_at(list, launch_param_next(list, i), t);
+        snprintf(p, sizeof p, "%s/launch_param.txt", root ? root : "."); FILE *f = fopen(p, "w");
+        if (f) { fprintf(f, "%s\n", t); fclose(f); } else LOG("[RED] launch parameter: cannot write %s", p);
+        LOG("oe::ExecuteProgram(0): the application's launcher; the app starts again with launch parameter \"%s\"", t);
+        dm_app_relaunch(); LOG("[RED] the app could not start itself again: it ends");
+        _exit(0);   // (no exit handlers: the game's other threads still run)
+    }
+    LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n);
 }
 HLE_FORCE("_ZN2nn2oe16DisableRecordingEv", "video recording switch; the host has no system recording", void, h_oe_DisableRec, void) {}
 // Silence the game's sound in system video captures (through am; FINAL FANTASY RESONANCE imports both): the host records nothing
