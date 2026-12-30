@@ -1,0 +1,173 @@
+"""frostbite.py on a synthetic Frostbite RomFS: layout.toc's install chunks, a superbundle toc whose one bundle has a CompiledBytecode resource and a texture, the bundle manifest in a cas file,
+the item's blocks (stored and through a decoder) and the VNVN record's code area and control section."""
+import importlib.util
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/gfx/tools'
+sys.path.insert(0, str(TOOLS))
+import frostbite as fb
+
+CHUNK = 0xA3A00DE1   # installpackage_00's persistentIndex in EA SPORTS FC 27
+
+
+def load_split(game):   # shader_split.py under a game's profile, which it reads at import
+    spec = importlib.util.spec_from_file_location('split_fb_' + game, TOOLS / 'shader_split.py'); m = importlib.util.module_from_spec(spec)
+    with patch.dict(os.environ, {'DM_GAME': game}): spec.loader.exec_module(m)
+    return m
+
+
+def leb(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7f; n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n: return bytes(out)
+
+
+def dbo(kind, name, body):   # one DbObject value: a type byte with bit 7 for an unnamed one, its name, its body
+    return bytes([kind | (0x80 if name is None else 0)]) + (b'' if name is None else name.encode() + b'\0') + body
+
+
+def dbo_obj(name, items, kind=2): body = b''.join(items) + b'\0'; return dbo(kind, name, leb(len(body)) + body)
+def dbo_str(name, s): b = s.encode() + b'\0'; return dbo(7, name, leb(len(b)) + b)
+def dbo_i32(name, v): return dbo(8, name, struct.pack('<i', v))
+
+
+def toc_file(body): return fb.TOC_MAGIC + bytes(fb.TOC_BODY - 4) + body
+
+
+def block(data, codec=0, stored=None):   # an item block: stored bytes as they are, or what a decoder is given
+    s = data if stored is None else stored
+    return struct.pack('>IBBH', len(data), codec, 0x70 | len(s) >> 16, len(s) & 0xffff) + s
+
+
+def vnvn(code, ctl, magic=b'VNVN', version=9):   # one register mapping in the first list
+    head = magic + struct.pack('<IHHI', 0, version, 0, 0) + b'\0' + struct.pack('<H', 1) + bytes(4) + struct.pack('<HHHH', 0, 0, 0, 0)
+    co = len(head) + 24; ko = co + len(code)
+    rec = head + struct.pack('<4IQ', co, len(code), ko, len(ctl), 0) + code + ctl
+    return bytes([5, 0, 8, 0]) + bytes(0x1c) + rec
+
+
+def manifest(res):   # res: [(name, size, type)] → the manifest as the cas file stores it
+    names = b''; offs = []
+    for n, _, _ in res: offs.append(len(names)); names += n.encode() + b'\0'
+    tot = len(res); body_head = 0x20 + 20 * tot + 8 * tot + 4 * tot + 24 * tot
+    hdr = struct.pack('<8I', fb.BUNDLE_MAGIC, tot, 0, tot, 0, body_head, 0, 0) + bytes(20 * tot)
+    hdr += b''.join(struct.pack('<II', o, s) for o, (_, s, _) in zip(offs, res)) + b''.join(struct.pack('<I', t) for _, _, t in res) + bytes(24 * tot) + names
+    return struct.pack('>I', len(hdr)) + hdr
+
+
+class FrostbiteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); r = Path(self.tmp.name)
+        self.code = struct.pack('<I', 0x12345678) + bytes(0x60)
+        self.ctl = bytes.fromhex('34127698') + bytes(0x87c); self.ctl = self.ctl[:0x704] + struct.pack('<I', len(self.code)) + self.ctl[0x708:]
+        self.shader = vnvn(self.code, self.ctl); tex = b'texture data'
+        res = [('shaders/bytecode/0001', len(self.shader), fb.COMPILED_BYTECODE), ('textures/a', len(tex), fb.name_hash('Texture'))]
+        man = manifest(res); items = [block(self.shader), block(tex)]
+        cas = man + b''.join(items)
+        (r / 'Data/NX/superbundlelayout/installpackage_00').mkdir(parents=True)
+        (r / 'Data/NX/superbundlelayout/installpackage_00/cas_01.cas').write_bytes(cas)
+        chunks = dbo_obj('installChunks', [dbo_obj(None, [dbo_str('name', 'superbundlelayout/installpackage_00'), dbo_str('installBundle', ''),
+                                                         dbo_i32('persistentIndex', CHUNK - (1 << 32))])], kind=1)
+        (r / 'Data/layout.toc').write_bytes(toc_file(dbo_obj(None, [dbo_obj('installManifest', [chunks])])))
+        cid = bytes([0, 0]) + struct.pack('>IH', CHUNK, 1)
+        ents = [(len(man), 0)] + [(len(i), len(man) + sum(len(x) for x in items[:k])) for k, i in enumerate(items)]
+        n = len(ents); data = struct.pack('>9I', 0, 0, 0x24 + 8 + 8 * n, n, 0x24, 0x24, 0x24, 0, n) + cid
+        for size, off in ents: data += struct.pack('>II', off, size)
+        data += bytes([0x84] + [0] * (n - 1))
+        body = struct.pack('>24I', 0, 0x60, 1, *([0] * 21)) + struct.pack('>IIQ', 0, 0x40000000 | len(data), 0x70) + data
+        (r / 'Data/NX/test.toc').write_bytes(toc_file(body))
+        self.root, self.items, self.man = str(r), items, man
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_name_hash(self):
+        self.assertEqual(fb.COMPILED_BYTECODE, 0x0e2b02f7)
+        self.assertEqual(fb.name_hash('Texture'), 0x6bde20ba)
+        self.assertEqual(fb.name_hash('ShaderBlockDepotResource'), 0x73312045)
+
+    def test_resources_of_a_type(self):
+        self.assertTrue(fb.is_frostbite(self.root))
+        res = fb.resources(self.root, fb.COMPILED_BYTECODE)
+        self.assertEqual(list(res.values()), [(len(self.shader), 'shaders/bytecode/0001')])
+        (cas, off, stored), = res
+        self.assertEqual(Path(cas).parts[-2:], ('installpackage_00', 'cas_01.cas'))
+        self.assertEqual((off, stored), (len(self.man), len(self.items[0])))
+
+    def test_external_superbundle(self):
+        root = Path(self.root)
+        chunks = dbo_obj('installChunks', [dbo_obj(None, [dbo_str('name', 'first')]),
+                                           dbo_obj(None, [dbo_str('name', 'second')])], kind=1)
+        (root / 'Data/layout.toc').write_bytes(toc_file(dbo_obj(None, [dbo_obj('installManifest', [chunks])])))
+        # One big-endian resource in a Patch file of chunk 1. The manifest itself lives in test.sb.
+        body = struct.pack('>8I', fb.BUNDLE_MAGIC, 1, 0, 1, 0, 88, 0, 0) + bytes(20)
+        body += struct.pack('>3I', 0, 42, fb.COMPILED_BYTECODE) + bytes(24) + b'example\0'
+        man = struct.pack('>I', len(body)) + body
+        p = 32 + len(man)
+        sb = struct.pack('>8I', 32, len(man), p + 12, 1, p, p, p, 0) + man
+        sb += struct.pack('>4BII', 0, 1, 1, 2, 123, 30) + bytes([1])
+        (root / 'Data/NX/test.sb').write_bytes(bytes(4) + sb)
+        toc = struct.pack('>24I', 0, 0x60, 1, *([0] * 21)) + struct.pack('>IIQ', 0, len(sb), 4)
+        (root / 'Data/NX/test.toc').write_bytes(toc_file(toc))
+        self.assertEqual(fb.resources(self.root, fb.COMPILED_BYTECODE),
+                         {(str(root / 'Patch/NX/second/cas_02.cas'), 123, 30): (42, 'example')})
+
+    def test_patch_table_references_base_cas_on_same_platform(self):
+        root = Path(self.root)
+        (root / 'Data/NX').rename(root / 'Data/Sprout')
+        (root / 'Patch/Sprout').mkdir(parents=True)
+        (root / 'Data/Sprout/test.toc').rename(root / 'Patch/Sprout/test.toc')
+        (cas, _, _), = fb.resources(self.root, fb.COMPILED_BYTECODE)
+        self.assertEqual(Path(cas), root / 'Data/Sprout/superbundlelayout/installpackage_00/cas_01.cas')
+
+    def test_read_and_nvn_shader(self):
+        (cas, off, stored), (size, _) = next(iter(fb.resources(self.root, fb.COMPILED_BYTECODE).items()))
+        d = Path(cas).read_bytes()
+        b = fb.read(d, off, stored, size, None)
+        self.assertEqual(b, self.shader)
+        self.assertEqual(fb.nvn_shader(b), (self.code, self.ctl))
+
+    def test_nvn2_record(self):
+        code = bytes(0x200)
+        ctl = bytearray(0xe0)
+        struct.pack_into('<II', ctl, 0, 0x98761234, 0xc9)
+        struct.pack_into('<I', ctl, 0x44, len(code))
+        shader = vnvn(code, ctl, b'2NVN', 28)
+        self.assertEqual(fb.nvn_shader(shader), (code, ctl))
+        with self.assertRaisesRegex(ValueError, '2NVN record'): fb.nvn_shader(shader[:-1])
+
+    def test_decoded_blocks(self):
+        data = b'0123456789' * 10
+        for codec in (0x15, 0x19):
+            d = block(data[:60], codec, b'A' * 7) + block(data[60:])
+            seen = []
+            def decode(comp, n): seen.append((comp, n)); return data[:n]
+            self.assertEqual(fb.read(d, 0, len(d), len(data), decode), data)
+            self.assertEqual(seen, [(b'A' * 7, 60)])
+
+    def test_the_split_reads_the_shader(self):
+        split = load_split('0100B0C0086B0000'); files = [(os.path.join(d, n), os.path.relpath(os.path.join(d, n), self.root).replace(os.sep, '/')) for d, _, ns in os.walk(self.root) for n in ns]
+        jobs, taken = split.frostbite_jobs(files)
+        self.assertEqual(len(jobs), 1); self.assertEqual({Path(p).name for p in taken}, {'layout.toc', 'test.toc', 'cas_01.cas'})
+        path, rel, (tag, ents) = jobs[0]; out = []
+        with patch.object(split, 'glslc_stage', return_value='vs'), patch.object(split, 'check', return_value=None): split.frostbite_shaders(path, rel, ents, out)
+        self.assertEqual(tag, split.FB_CAS)
+        self.assertEqual(out, [('/Data/NX/superbundlelayout/installpackage_00/cas_01.cas#shaders/bytecode/0001', 'vs', self.ctl, self.code)])
+
+    def test_key_skip(self):
+        """shader_key_skip: control sections that differ only in the bytes left out have one key and are one shader"""
+        a, b, c = bytearray(0x880), bytearray(0x880), bytearray(0x880); b[0x7d4] = 1; c[0x7f0] = 1; code = b'code'
+        skip, plain = load_split('0100B0C0086B0000'), load_split('0100B0C0086B0000'); skip.KEY_SKIP = (0x7d0, 0x18)   # a profile's shader_key_skip 0x7d0+0x18
+        self.assertEqual(skip.skey(bytes(a), code), skip.skey(bytes(b), code)); self.assertNotEqual(skip.skey(bytes(a), code), skip.skey(bytes(c), code))
+        self.assertTrue(skip.same_shader((bytes(a), code), (bytes(b), code))); self.assertFalse(skip.same_shader((bytes(a), code), (bytes(c), code)))
+        self.assertNotEqual(plain.skey(bytes(a), code), plain.skey(bytes(b), code)); self.assertFalse(plain.same_shader((bytes(a), code), (bytes(b), code)))
+
+
+if __name__ == '__main__': unittest.main()
