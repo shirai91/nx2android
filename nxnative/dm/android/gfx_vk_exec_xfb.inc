@@ -16,7 +16,7 @@ static uint32_t xfb_verts(int prim, uint32_t n) {   // vertices a capture writes
 // counter buffer, 16 bytes for each control buffer's slot (one u32 a feedback buffer), which the next capture of the sequence starts from and DrawTransformFeedback draws by
 // (vkCmdDrawIndirectByteCountEXT). Without it the particle update wrote nothing: no red particles at husks, none rising at a send-off, no glow on far items
 enum { TFC = 4096 }; static struct { uint64_t ctl; uint32_t verts; uint8_t gs, ctr_ok, dirty; } g_tf_ctl[TFC];
-static VkBuffer g_tfc_buf; static int g_tfc_cur = -1, g_bc_slot = -1;   // the counter buffer; the slot of the open sequence; a DrawTransformFeedback drawn by its counter
+static VkBuffer g_tfc_buf; static int g_bc_slot = -1;   // the counter buffer; the slot of the open sequence; a DrawTransformFeedback drawn by its counter
 static int tfc_ready(void) {
     static int failed; if (g_tfc_buf || failed) return g_tfc_buf != VK_NULL_HANDLE;
     if (!vkCmdDrawIndirectByteCountEXT) { failed = 1; VKRED_ONCE(91, "transform feedback from a geometry shader: no vkCmdDrawIndirectByteCountEXT, its captures are dropped"); return 0; }
@@ -38,49 +38,49 @@ static void graphics_updates_ready(void) {
                 vk_ubd_overlaps((uintptr_t)t->mem, t->L.size)) { vk_end_pass_land(); return; }
     }
     const vkshader_t *s = xfb_shader();
-    if (g_tf_on && V.has_xfb && g_xfb_on && s && s->xfb) for (int i = 0; i < 4; i++)
-        if (s->xfb_stride[i] && g_tf[i].addr && vk_ubd_overlaps(g_tf[i].addr, g_tf[i].size)) { vk_end_pass_land(); return; }
+    if (S.tf_on && V.has_xfb && g_xfb_on && s && s->xfb) for (int i = 0; i < 4; i++)
+        if (s->xfb_stride[i] && S.tf[i].addr && vk_ubd_overlaps(S.tf[i].addr, S.tf[i].size)) { vk_end_pass_land(); return; }
 }
 static int xfb_begin(VkCommandBuffer cb) {   // inside the pass, after the pipeline is bound; 1 when a capture began, 2 when it counts on the GPU (a geometry shader)
     vkshader_t *vs = xfb_shader();
-    if (!g_tf_on || !V.has_xfb || !vs || !vs->xfb || !g_xfb_on) return 0;
+    if (!S.tf_on || !V.has_xfb || !vs || !vs->xfb || !g_xfb_on) return 0;
     int gs = vs == S.sh[2];
-    if (gs && (g_tfc_cur < 0 || !tfc_ready())) return 0;
+    if (gs && (!S.tf_cur || !tfc_ready())) return 0;
     vk_readback_unknown();   // capture extents need not match the input vertex count
     VkBuffer b[4]; VkDeviceSize o[4], n[4];
     for (int k = 0; k < 4; k++) {
-        uint64_t from = gs ? 0 : g_tf_off[k];   // a counted capture is bound at the buffer's start: the counter says where it goes on
-        vkpool_t *p = g_tf[k].addr ? vk_pool_of(g_tf[k].addr + from, 4) : NULL;
-        if (vs->xfb_stride[k] && p && from < g_tf[k].size && vk_buf_at(g_tf[k].addr + from, 4, &b[k], &o[k])) {
-            n[k] = g_tf[k].size - from; if (o[k] - p->boff + n[k] > p->hi - p->lo) n[k] = p->hi - p->lo - (o[k] - p->boff);   // (o is the buffer's offset: a slab slot's starts at boff)
+        uint64_t from = gs ? 0 : S.tf_off[k];   // a counted capture is bound at the buffer's start: the counter says where it goes on
+        vkpool_t *p = S.tf[k].addr ? vk_pool_of(S.tf[k].addr + from, 4) : NULL;
+        if (vs->xfb_stride[k] && p && from < S.tf[k].size && vk_buf_at(S.tf[k].addr + from, 4, &b[k], &o[k])) {
+            n[k] = S.tf[k].size - from; if (o[k] - p->boff + n[k] > p->hi - p->lo) n[k] = p->hi - p->lo - (o[k] - p->boff);   // (o is the buffer's offset: a slab slot's starts at boff)
         } else { vk_scratch(64, 64, &b[k], &o[k]); n[k] = 64; if (vs->xfb_stride[k]) VKRED_ONCE(83, "transform feedback buffer %d unbound, full or outside the memory pools: its capture is dropped", k); }
     }
     vkCmdBindTransformFeedbackBuffersEXT(cb, 0, 4, b, o, n);
-    if (gs) { VkBuffer cbs[4] = {g_tfc_buf, g_tfc_buf, g_tfc_buf, g_tfc_buf}; VkDeviceSize co[4]; for (int k = 0; k < 4; k++) co[k] = (VkDeviceSize)g_tfc_cur * 16 + 4 * k;
-        int resume = g_tf_ctl[g_tfc_cur].ctr_ok; vkCmdBeginTransformFeedbackEXT(cb, 0, 4, resume ? cbs : NULL, resume ? co : NULL); return 2; }
+    if (gs) { VkBuffer cbs[4] = {g_tfc_buf, g_tfc_buf, g_tfc_buf, g_tfc_buf}; VkDeviceSize co[4]; for (int k = 0; k < 4; k++) co[k] = (VkDeviceSize)(S.tf_cur - 1) * 16 + 4 * k;
+        int resume = g_tf_ctl[S.tf_cur - 1].ctr_ok; vkCmdBeginTransformFeedbackEXT(cb, 0, 4, resume ? cbs : NULL, resume ? co : NULL); return 2; }
     vkCmdBeginTransformFeedbackEXT(cb, 0, 0, NULL, NULL);
     return 1;
 }
 static void xfb_end(VkCommandBuffer cb, int prim, uint32_t count, uint32_t inst, int xf) {   // after the draw: the capture ends and the bytes it wrote are counted
     void vk_gpu_wrote(uint64_t a, uint64_t n);
     if (xf == 2) {
-        VkBuffer cbs[4] = {g_tfc_buf, g_tfc_buf, g_tfc_buf, g_tfc_buf}; VkDeviceSize co[4]; for (int k = 0; k < 4; k++) co[k] = (VkDeviceSize)g_tfc_cur * 16 + 4 * k;
-        vkCmdEndTransformFeedbackEXT(cb, 0, 4, cbs, co); g_tf_in_pass = 1; g_tf_ctl[g_tfc_cur].dirty = 1;
-        g_tf_ctl[g_tfc_cur].ctr_ok = 1; g_tf_ctl[g_tfc_cur].gs = 1;
-        for (int k = 0; k < 4; k++) if (S.sh[2]->xfb_stride[k] && g_tf[k].addr) vk_gpu_wrote(g_tf[k].addr, g_tf[k].size);   // how much is only known on the GPU
-        { static int n; if (n++ < 4) VKLOG("transform feedback: geometry shader %016llx captured, counted on the GPU (control buffer %#llx)", (unsigned long long)S.sh[2]->key, (unsigned long long)g_tf_ctl[g_tfc_cur].ctl); }
+        VkBuffer cbs[4] = {g_tfc_buf, g_tfc_buf, g_tfc_buf, g_tfc_buf}; VkDeviceSize co[4]; for (int k = 0; k < 4; k++) co[k] = (VkDeviceSize)(S.tf_cur - 1) * 16 + 4 * k;
+        vkCmdEndTransformFeedbackEXT(cb, 0, 4, cbs, co); g_tf_in_pass = 1; g_tf_ctl[S.tf_cur - 1].dirty = 1;
+        g_tf_ctl[S.tf_cur - 1].ctr_ok = 1; g_tf_ctl[S.tf_cur - 1].gs = 1;
+        for (int k = 0; k < 4; k++) if (S.sh[2]->xfb_stride[k] && S.tf[k].addr) vk_gpu_wrote(S.tf[k].addr, S.tf[k].size);   // how much is only known on the GPU
+        { static int n; if (n++ < 4) VKLOG("transform feedback: geometry shader %016llx captured, counted on the GPU (control buffer %#llx)", (unsigned long long)S.sh[2]->key, (unsigned long long)g_tf_ctl[S.tf_cur - 1].ctl); }
         return;
     }
     vkCmdEndTransformFeedbackEXT(cb, 0, 0, NULL, NULL);
-    uint32_t v = xfb_verts(prim, count) * (inst ? inst : 1); g_tf_in_pass = 1; g_tf_verts += v;
+    uint32_t v = xfb_verts(prim, count) * (inst ? inst : 1); g_tf_in_pass = 1; S.tf_verts += v;
     for (int k = 0; k < 4; k++) {
-        uint64_t m = (uint64_t)v * S.sh[0]->xfb_stride[k]; if (!m || !g_tf[k].addr) continue;
-        if (g_tf_off[k] + m > g_tf[k].size) m = g_tf[k].size > g_tf_off[k] ? g_tf[k].size - g_tf_off[k] : 0;
-        if (m) vk_gpu_wrote(g_tf[k].addr + g_tf_off[k], m);
-        g_tf_off[k] += m;
+        uint64_t m = (uint64_t)v * S.sh[0]->xfb_stride[k]; if (!m || !S.tf[k].addr) continue;
+        if (S.tf_off[k] + m > S.tf[k].size) m = S.tf[k].size > S.tf_off[k] ? S.tf[k].size - S.tf_off[k] : 0;
+        if (m) vk_gpu_wrote(S.tf[k].addr + S.tf_off[k], m);
+        S.tf_off[k] += m;
     }
 }
-// DrawTransformFeedback draws the vertices the captures ended into one control buffer wrote: counted since Begin (g_tf_verts) and kept by control buffer address at End / Pause
+// DrawTransformFeedback draws the vertices the captures ended into one control buffer wrote: counted since Begin (S.tf_verts) and kept by control buffer address at End / Pause
 // (a table by address: Xenoblade Chronicles 3 gives every particle emitter a control buffer of its own, hundreds of them, 32 bytes apart)
 static int tf_ctl_slot(uint64_t ctl, int add) {   // the entry of a control buffer; with add, a new one (the oldest in its probe range is replaced when they are all taken)
     unsigned h = (unsigned)((ctl >> 5) * 2654435761u) % TFC;
@@ -89,12 +89,12 @@ static int tf_ctl_slot(uint64_t ctl, int add) {   // the entry of a control buff
 }
 static void tf_state(const p_tf_state *t) {
     switch (t->what & 3) {
-    case 0: memset(g_tf_off, 0, sizeof g_tf_off); g_tf_verts = 0; g_tf_on = 1;   // Begin: written from the start of each buffer
-        g_tfc_cur = tf_ctl_slot(t->ctl, 1); g_tf_ctl[g_tfc_cur].ctl = t->ctl; g_tf_ctl[g_tfc_cur].ctr_ok = 0; g_tf_ctl[g_tfc_cur].gs = 0; break;
-    case 3: g_tf_on = 1; g_tfc_cur = tf_ctl_slot(t->ctl, 1); if (g_tf_ctl[g_tfc_cur].ctl != t->ctl) { g_tf_ctl[g_tfc_cur].ctl = t->ctl; g_tf_ctl[g_tfc_cur].ctr_ok = 0; g_tf_ctl[g_tfc_cur].gs = 0; } break;   // Resume: on from the bytes written
-    default: g_tf_on = 0;                                                // End / Pause: what was captured is read by later draws (as vertices), after the barrier the next pass begins with
+    case 0: memset(S.tf_off, 0, sizeof S.tf_off); S.tf_verts = 0; S.tf_on = 1;   // Begin: written from the start of each buffer
+        S.tf_cur = tf_ctl_slot(t->ctl, 1) + 1; g_tf_ctl[S.tf_cur - 1].ctl = t->ctl; g_tf_ctl[S.tf_cur - 1].ctr_ok = 0; g_tf_ctl[S.tf_cur - 1].gs = 0; break;
+    case 3: S.tf_on = 1; S.tf_cur = tf_ctl_slot(t->ctl, 1) + 1; if (g_tf_ctl[S.tf_cur - 1].ctl != t->ctl) { g_tf_ctl[S.tf_cur - 1].ctl = t->ctl; g_tf_ctl[S.tf_cur - 1].ctr_ok = 0; g_tf_ctl[S.tf_cur - 1].gs = 0; } break;   // Resume: on from the bytes written
+    default: S.tf_on = 0;                                                // End / Pause: what was captured is read by later draws (as vertices), after the barrier the next pass begins with
         if (g_tf_in_pass) { vk_end_pass(); g_tf_in_pass = 0; }
-        int i = tf_ctl_slot(t->ctl, 1); g_tf_ctl[i].ctl = t->ctl; g_tf_ctl[i].verts = g_tf_verts;
+        int i = tf_ctl_slot(t->ctl, 1); g_tf_ctl[i].ctl = t->ctl; g_tf_ctl[i].verts = S.tf_verts;
         if (g_tf_ctl[i].gs && g_tf_ctl[i].dirty) {   // a counted capture: its bytes into the game's control buffer too (+0, one u32 a feedback buffer), for anything that reads it there
             VkBuffer b; VkDeviceSize o; g_tf_ctl[i].dirty = 0;
             if (vk_ubd_overlaps(t->ctl, 16)) vk_end_pass_land();
@@ -241,7 +241,7 @@ static int gs_split_inputs_safe(vkshader_t *gs, uint64_t ibuf, uint64_t in) {
 }
 static int gs_split_draw(int prim, uint64_t indirect, uint64_t ibuf, uint64_t in) {
     if (!S.sh[2] || !g_gs_split || !vk_quirk(VQ_GS_SPLIT)) return 0;
-    if (g_gs_split_mode || indirect || g_tf_on || g_bc_slot >= 0 || !S.sh[0] || S.sh[0]->xfb || shader_wmem(S.sh[0]) || g_spv_alt) return 0;
+    if (g_gs_split_mode || indirect || S.tf_on || g_bc_slot >= 0 || !S.sh[0] || S.sh[0]->xfb || shader_wmem(S.sh[0]) || g_spv_alt) return 0;
     vkshader_t *gs = vk_shader_gs_topo(S.sh[2], topo(prim == 7 ? 4 : prim));
     if (!gs || (S.sh[1] && (S.sh[1]->in_locs & ~gs->out_locs))) return 0;
     return vk_shader_gs_split_ready(gs) && gs_split_inputs_safe(gs, ibuf, in);
@@ -608,7 +608,7 @@ static void draw(const p_draw *d) {
     VkBuffer mcb = VK_NULL_HANDLE; VkDeviceSize mco = 0; if (mdi_group(d->mdi_cnt, d->ind, d->mdi_i, d->mdi_max, d->mdi_stride, 16, &mcb, &mco)) return;
     int prim = d->prim;
     VkBuffer qib = VK_NULL_HANDLE; VkDeviceSize qio = 0;   // an indirect quad draw's records, rewritten as indexed ones (before prepare_draw: the rewrite ends the pass)
-    if (d->ind && prim == 7 && !g_tf_on) quad_indirect(d->ind, mcb ? d->mdi_max : 1, mcb ? d->mdi_stride : 16, &qib, &qio);
+    if (d->ind && prim == 7 && !S.tf_on) quad_indirect(d->ind, mcb ? d->mdi_max : 1, mcb ? d->mdi_stride : 16, &qib, &qio);
     VkBuffer xind = VK_NULL_HANDLE; VkDeviceSize xindo = 0;
     if (g_cross_bridge && d->ind && !qib && !nvn_sparse_address_pool(d->ind, 1)) {
         uint64_t ind_bytes = mcb ? (uint64_t)d->mdi_stride * (uint64_t)d->mdi_max : 16;
@@ -632,7 +632,7 @@ static void draw(const p_draw *d) {
         VKLOG("unusual draw: count %u instances %u indirect %#llx prim %d first %d", (unsigned)d->count, inst, (unsigned long long)d->ind, d->prim, d->first); } }
     if (d->ind) {
         VkBuffer b; VkDeviceSize o;
-        if (g_tf_on && S.sh[0] && S.sh[0]->xfb) VKRED_ONCE(84, "indirect draw under transform feedback: not captured");
+        if (S.tf_on && S.sh[0] && S.sh[0]->xfb) VKRED_ONCE(84, "indirect draw under transform feedback: not captured");
         if (qib) {   // quads: the rewritten records over the quad index buffer
             uint32_t nq = QUAD_MAX; bc_index(cb, quad_index_buffer(&nq), 0, VK_INDEX_TYPE_UINT32);
             if (!(dbg_draw() & 1) && g_ok) { if (mcb) vkCmdDrawIndexedIndirectCount(cb, qib, qio, mcb, mco, (uint32_t)d->mdi_max, 20); else vkCmdDrawIndexedIndirect(cb, qib, qio, 1, 20); }
@@ -646,7 +646,7 @@ static void draw(const p_draw *d) {
     if (prim == 7) {   // quads: the triangle list indices of one static buffer (built once), the first vertex as the vertex offset
         uint32_t nq = (uint32_t)d->count / 4; if (!nq) return;
         vbuf_bound(cb, (uint32_t)d->first, nq * 4, (uint32_t)d->base_instance, inst);
-        if (g_tf_on && S.sh[0] && S.sh[0]->xfb) VKRED_ONCE(85, "quads under transform feedback: not captured");
+        if (S.tf_on && S.sh[0] && S.sh[0]->xfb) VKRED_ONCE(85, "quads under transform feedback: not captured");
         VkBuffer qb = quad_index_buffer(&nq);
         bc_index(cb, qb, 0, VK_INDEX_TYPE_UINT32); if (!(dbg_draw() & 1) && g_ok) vkCmdDrawIndexed(cb, nq * 6, inst, 0, g_var_now == 4 ? 0 : d->first, (uint32_t)d->base_instance); return; }
     if (prim == 2) VKRED_ONCE(54, "line loops drawn as line strips");
