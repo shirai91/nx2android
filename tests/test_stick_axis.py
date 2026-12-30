@@ -48,5 +48,31 @@ int main(void) {
             subprocess.run([str(exe)], check=True)
 
 
+
+    def test_custom_deadzone_and_rescale(self):
+        import os
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the stick check')
+        harness = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include "stick_axis.h"
+int main(void) {
+    assert(dm_stick_axis(0.04f) == 0);
+    assert(dm_stick_axis(0.06f) > 0 && dm_stick_axis(0.06f) < 600);
+    assert(dm_stick_axis(-0.06f) < 0 && dm_stick_axis(-0.06f) > -600);
+    assert(dm_stick_axis(1.0f) == DM_STICK_MAX && dm_stick_axis(-1.0f) == -DM_STICK_MAX);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / 'stick2.c', Path(tmp) / 'stick2'
+            src.write_text(harness)
+            subprocess.run([cc, '-std=c11', '-Wall', '-Werror', f'-I{DM / "android"}', f'-I{DM / "host"}', str(src), '-o', str(exe), '-lm'], check=True)
+            env = dict(os.environ, DM_STICK_DEADZONE='0.05', DM_STICK_RESCALE='1')
+            subprocess.run([str(exe)], env=env, check=True)
+
+
 if __name__ == '__main__':
     unittest.main()
