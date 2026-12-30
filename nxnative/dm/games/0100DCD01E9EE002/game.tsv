@@ -1,0 +1,34 @@
+# LUNAR 2: Eternal Blue Complete (Remastered Collection): program 2 of LUNAR Remastered Collection (0100DCD01E9EE000; program 0 is the launcher), own engine + CRIWARE, SDK 18.3.2, update v196608 = 1.0.3. Values from the survey, checked by a run on the AYN Thor.
+
+# ---- Identity ----
+title_id	0100DCD01E9EE002
+program_id	0100DCD01E9EE002
+
+# ---- App ----
+name	LUNAR 2: Eternal Blue Complete (Remastered Collection)
+ipa	LunarEternalBlue.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v1	1.0.3	main=339936de341db6d2b7af51796e455c0d	subsdk0=14765b1d77b12d8654ea87a61c65e2b1	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v1
+shader_versions	v1
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	data2.cpk
+zip_store	.cpk:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB − 631 MB of bss (counted as used memory): a 2816 MB heap region
+mem_reserve	0xe0000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	LUNAR 2: Eternal Blue Complete (Remastered Collection) shaders
