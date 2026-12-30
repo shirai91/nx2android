@@ -12,6 +12,30 @@ static void *need(const char *n) { void *p = guest_sym(n); if (!p) die("host gue
 // an entry shim: first register the thread as host-created (hle_thread.c dm_yield_to_core_peers does not wait for them), then run fn
 typedef struct { void (*fn)(void *); void *arg; } spawn_arg;
 void dm_thread_mark_host(void);
+// A 32-bit game: the ThreadType, the stack and the entry must be guest addresses. The SDK creates the thread as for any other (handle, TLS and allocator are in place); its entry is the host
+// trampoline "__dm_spawn" (hle_arm32.c), which gets the number of the spawn here and runs it on the new thread
+typedef struct { uint32_t tt32, stack32; size_t stack_size; spawn_arg a; uint64_t joined_ns; } gthr32_t;
+static gthr32_t g_t32[64]; static int g_nt32; static pthread_mutex_t g_t32_mu = PTHREAD_MUTEX_INITIALIZER;
+void dm_spawn32_run(uint32_t i) { spawn_arg a = g_t32[i].a; dm_thread_mark_host(); a.fn(a.arg); }
+static uint32_t need32(const char *n) { return arm32_addr(need(n)); }
+static void *spawn32(void (*fn)(void *), void *arg, int prio, size_t stack_size) {
+    stack_size = (stack_size + 0xfff) & ~(size_t)0xfff;
+    pthread_mutex_lock(&g_t32_mu); uint64_t now = now_ns(); int i = 0;
+    while (i < g_nt32 && !(g_t32[i].stack_size == stack_size && g_t32[i].joined_ns && now - g_t32[i].joined_ns > 100000000ull)) i++;   // (a joined thread's, as gthr_t's reuse below)
+    if (i == 64) die("host guest thread: more than 64");
+    if (i == g_nt32) { g_t32[i].tt32 = arm32_alloc_aux(0x200, 16); g_t32[i].stack32 = arm32_alloc_aux(stack_size, 0x1000); g_t32[i].stack_size = stack_size; g_nt32++; }
+    gthr32_t *g = &g_t32[i]; g->joined_ns = 0; g->a = (spawn_arg){fn, arg};
+    pthread_mutex_unlock(&g_t32_mu);
+    memset(arm32_ptr(g->tt32), 0, 0x200);
+    uint32_t rc = arm32_call6(need32("_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_ji"), g->tt32, arm32_hle_register("__dm_spawn"), (uint32_t)i, g->stack32, (uint32_t)stack_size, (uint32_t)prio);
+    if (rc) die("host guest thread: CreateThread failed %#x", rc);
+    arm32_call(need32("_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE"), g->tt32, 0, 0, 0);
+    return g;
+}
+static void join32(gthr32_t *g) {
+    arm32_call(need32("_ZN2nn2os10WaitThreadEPNS0_10ThreadTypeE"), g->tt32, 0, 0, 0); arm32_call(need32("_ZN2nn2os13DestroyThreadEPNS0_10ThreadTypeE"), g->tt32, 0, 0, 0);
+    pthread_mutex_lock(&g_t32_mu); g->joined_ns = now_ns(); pthread_mutex_unlock(&g_t32_mu);
+}
 static void spawn_tramp(void *p) { spawn_arg a = *(spawn_arg *)p; free(p); dm_thread_mark_host(); a.fn(a.arg); }
 // What one spawn makes: the ThreadType first (its address is the handle the caller keeps), then its stack. A joined thread's go to a free list for the next spawn of that stack size
 // rather than to free(): the thread exits on that stack (hle_thread.c thread_exit, pthread_exit after WaitThread can return), and reuse only happens at a later spawn. Freed never,
@@ -21,6 +45,7 @@ enum { GTHR_REUSE_NS = 100 * 1000000 };   // WaitThread returns when the thread 
                                           // taken again only this long after the join. (A game frees its own threads' stacks right after WaitThread, with the same window: not this file's)
 static gthr_t *g_gfree[8]; static int g_ngfree; static pthread_mutex_t g_gmu = PTHREAD_MUTEX_INITIALIZER;
 void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size) {
+    if (g_is_arm32) return spawn32(fn, arg, prio, stack_size);
     spawn_arg *sa = malloc(sizeof *sa); if (!sa) die("host guest thread: allocation failed"); sa->fn = fn; sa->arg = arg; fn = spawn_tramp; arg = sa;
     stack_size = (stack_size + 0xfff) & ~(size_t)0xfff;
     gthr_t *g = NULL;
@@ -39,6 +64,7 @@ void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stac
     return tt;
 }
 void dm_guest_thread_join(void *tt) {
+    if (g_is_arm32) { join32(tt); return; }
     ((tt_fn)need("_ZN2nn2os10WaitThreadEPNS0_10ThreadTypeE"))(tt); ((tt_fn)need("_ZN2nn2os13DestroyThreadEPNS0_10ThreadTypeE"))(tt);
     gthr_t *g = (gthr_t *)tt; int kept = 0; g->joined_ns = now_ns();
     pthread_mutex_lock(&g_gmu); if (g_ngfree < (int)(sizeof g_gfree / sizeof *g_gfree)) { g_gfree[g_ngfree++] = g; kept = 1; } pthread_mutex_unlock(&g_gmu);
@@ -59,7 +85,7 @@ static void selftest_body(void *arg) {
 }
 static void park_body(void *arg) { (void)arg; for (;;) sleep(3600); }   // resident (=2): simulates the pre-decode thread staying alive for the whole run, occupying the handle
 void dm_guest_spawn_selftest(void) {
-    const char *e = getenv("DM_GUEST_SPAWN_TEST"); if (!e) return;
+    const char *e = getenv("DM_GUEST_SPAWN_TEST"); if (!e || g_is_arm32) return;
     if (atoi(e) == 2) { dm_guest_thread_spawn(park_body, NULL, 16, 16 << 10); LOG("host guest thread self-check: start a resident thread (later game thread handles shift up by one)"); }
     void *tt = dm_guest_thread_spawn(selftest_body, NULL, 16, 64 << 10);
     dm_guest_thread_join(tt);

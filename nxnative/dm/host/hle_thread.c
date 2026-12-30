@@ -313,6 +313,11 @@ static void *thread_main(void *p) {
     crash_thread_init();
     guest_thread_init();
     G_lock(); while (!t->started) pthread_cond_wait(&t->cv, &G); pthread_mutex_unlock(&G);
+    if (g_is_arm32) {
+        arm32_thread_init(arm32_addr((const void *)t->stack_top));
+        arm32_call(arm32_addr((const void *)t->entry), (uint32_t)t->arg, 0, 0, 0);
+        die("guest thread entry returned (arm32)");
+    }
     dm_thread_enter(t->entry, t->arg, t->stack_top);   // Does not return: the guest must exit through ExitThread
     die("guest thread entry returned");
 }
@@ -329,6 +334,7 @@ static void thread_exit(thr_t *t) {
     t->exited = 1;
     wake_sync_waiters(t);   // Synchronization waiters on this thread re-check
     pthread_setspecific(g_keythr, NULL);
+    if (g_is_arm32) arm32_thread_done();
     if (t->closed) thr_free(t);
     pthread_mutex_unlock(&G);
     pthread_exit(NULL);
@@ -1069,6 +1075,16 @@ void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on 
     if (!create) { create = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
                    getw = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
                    getr = guest_sym("_ZN2nn2os30GetReadableHandleOfSystemEventEPKNS0_15SystemEventTypeE"); }
+    if (g_is_arm32) {   // the SDK's functions are 32-bit code: called through the translation
+        uint32_t ev32 = arm32_addr(ev), r32 = arm32_call(arm32_addr((const void *)create), ev32, (uint32_t)autoclear, 1, 0);
+        if (r32) die("CreateSystemEvent failed %#x", r32);
+        wh = arm32_call(arm32_addr((const void *)getw), ev32, 0, 0, 0); uint32_t rh32 = getr ? arm32_call(arm32_addr((const void *)getr), ev32, 0, 0, 0) : 0;
+        pthread_mutex_lock(&g_se_lock);
+        if (g_nse >= (int)(sizeof g_se / sizeof g_se[0])) die("SystemEvent binding table full");
+        g_se[g_nse].ev = ev; g_se[g_nse].wh = wh; g_se[g_nse++].rh = rh32;
+        pthread_mutex_unlock(&g_se_lock);
+        return;
+    }
     uint32_t r = create(ev, autoclear, 1);
     if (r) die("CreateSystemEvent failed %#x", r);
     wh = getw(ev);
