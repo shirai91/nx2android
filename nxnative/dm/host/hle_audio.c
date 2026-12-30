@@ -13,7 +13,10 @@
 enum { FMT_PCM16 = 2, STATE_STARTED = 0, STATE_STOPPED = 1, RATE = 48000 };
 enum { BK_NONE, BK_AU, BK_NULL };   // what is consuming an output's queue right now (aout.backend)
 
-typedef struct { void *ptr; uint64_t cap, size; } gbuf;     // The first 24 bytes written into the guest AudioOutBuffer
+typedef struct { void *ptr; uint64_t cap, size; } gbuf;     // (a 32-bit game: gbuf_get / gbuf_put) The first 24 bytes written into the guest AudioOutBuffer
+// A 32-bit game keeps three 32-bit words there: its struct is laid out for 4-byte pointers, and the host's 24 bytes would run past what it reserves
+static gbuf gbuf_get(const gbuf *b) { if (!g_is_arm32) return *b; uint32_t w[3]; memcpy(w, b, sizeof w); return (gbuf){arm32_ptr(w[0]), w[1], w[2]}; }
+static void gbuf_put(gbuf *b, gbuf v) { if (!g_is_arm32) { *b = v; return; } uint32_t w[3] = {arm32_addr(v.ptr), (uint32_t)v.cap, (uint32_t)v.size}; memcpy(b, w, sizeof w); }
 #define QMAX 64
 #define RELMAX QMAX                    // Released max = number of in-flight buffers (the game must take a buffer back before it can append again), same limit as pending
 typedef struct {
@@ -494,16 +497,16 @@ HLE_FORCE("_ZN2nn5audio17GetAudioOutVolumeEPKNS0_8AudioOutE", "output volume", f
 }
 
 HLE_FORCE("_ZN2nn5audio21SetAudioOutBufferInfoEPNS0_14AudioOutBufferEPvmm", "buffer description; written into the first 24 bytes of the guest struct", void, h_au_SetBuf, gbuf *b, void *p, uint64_t cap, uint64_t size) {
-    b->ptr = p; b->cap = cap; b->size = size;
+    gbuf_put(b, (gbuf){p, cap, size});
 }
-HLE_FORCE("_ZN2nn5audio28GetAudioOutBufferDataPointerEPKNS0_14AudioOutBufferE", "buffer data pointer", void *, h_au_BufPtr, const gbuf *b) { return b->ptr; }
-HLE_FORCE("_ZN2nn5audio25GetAudioOutBufferDataSizeEPKNS0_14AudioOutBufferE", "buffer data size", uint64_t, h_au_BufSize, const gbuf *b) { return b->size; }
-HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBufferE", "append a buffer to play", unsigned, h_au_Append, void *g, gbuf *b) {
+HLE_FORCE("_ZN2nn5audio28GetAudioOutBufferDataPointerEPKNS0_14AudioOutBufferE", "buffer data pointer", void *, h_au_BufPtr, const gbuf *b) { return gbuf_get(b).ptr; }
+HLE_FORCE("_ZN2nn5audio25GetAudioOutBufferDataSizeEPKNS0_14AudioOutBufferE", "buffer data size", uint64_t, h_au_BufSize, const gbuf *b) { return gbuf_get(b).size; }
+static unsigned au_append(void *g, gbuf *b, gbuf bv) {   // bv: what b holds, read by the caller, since the host's own buffers (hle_audren.c) are never in the 32-bit layout
     aout *a = ao(g);
     // Diagnostic switch DM_AUDIO_DUMP=<file>: every PCM block the game appends is written out as is (16-bit, 48 kHz, channel count per the OpenAudioOut log, usually 6). Used to judge "did a given sound play or not":
     // cross-correlate the original game's audio against it (this is how the tier-one drop sound was verified). The file is opened only when the variable is set; when unset this costs only one extra cached check
     { static FILE *df; static int on = -1; if (on < 0) { const char *e = getenv("DM_AUDIO_DUMP"); on = e != NULL; if (on && !(df = fopen(e, "wb"))) LOG("[RED] DM_AUDIO_DUMP cannot open %s", e); }
-      if (df && b && b->ptr && b->size) fwrite(b->ptr, 1, (size_t)b->size, df); }
+      if (df && bv.ptr && bv.size) fwrite(bv.ptr, 1, (size_t)bv.size, df); }
     pthread_mutex_lock(&a->m);
     uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_relaxed);
     // Each accepted buffer occupies a slot until the game takes it back.
@@ -513,10 +516,11 @@ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBuff
     // the buffer's data pointer and size are taken now, as the audout service does: the game's AudioOutBuffer is its own to change once appended (Xenoblade
     // Chronicles 3 set its buffers up again for the output it opened after an operation mode change while they were queued, and the device callback copied from a
     // null pointer); the struct's address stays the buffer's identity for GetReleasedAudioOutBuffer
-    if (ok) { a->q[qt & (QMAX - 1)].b = b; a->q[qt & (QMAX - 1)].ptr = b->ptr; a->q[qt & (QMAX - 1)].size = b->size; atomic_store_explicit(&a->q_tail, qt + 1, memory_order_release); }
+    if (ok) { a->q[qt & (QMAX - 1)].b = b; a->q[qt & (QMAX - 1)].ptr = bv.ptr; a->q[qt & (QMAX - 1)].size = bv.size; atomic_store_explicit(&a->q_tail, qt + 1, memory_order_release); }
     pthread_mutex_unlock(&a->m);
     return ok;      // bool: false when the queue is full (the real device has a limit too)
 }
+HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBufferE", "append a buffer to play", unsigned, h_au_Append, void *g, gbuf *b) { return au_append(g, b, b ? gbuf_get(b) : (gbuf){0}); }
 HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a played buffer; NULL if none", gbuf *, h_au_Released, void *g) {
     aout *a = ao(g); gbuf *b = NULL;
     pthread_mutex_lock(&a->m);
@@ -562,7 +566,7 @@ void *dm_pcmout_open(int ch) {
 void dm_pcmout_wait(void *k, int ms) { dispatch_semaphore_wait(ao(k)->rel_sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * 1000000)); }
 void dm_pcmout_start(void *k) { au_start_at(k, NULL); }
 void dm_pcmout_close(void *k) { au_close(k, NULL); free(k); }   // stop, take it out of the registry (frees its AOMAX slot), free it and its key
-int dm_pcmout_append(void *k, void *b) { return (int)h_au_Append(k, b); }
+int dm_pcmout_append(void *k, void *b) { return (int)au_append(k, b, *(gbuf *)b); }
 void *dm_pcmout_released(void *k) { return h_au_Released(k); }
 
 // Front-end lifecycle / audio session interruption: suspend real audio output, with the silent sink taking over real-time consumption meanwhile (pacing unbroken); switch back to the AudioUnit on resume.
