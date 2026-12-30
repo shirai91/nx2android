@@ -1,0 +1,41 @@
+# Atelier Sophie: The Alchemist of the Mysterious Book DX (Gust's engine, KTGL, SDK 10.6.0, update 1.0.3). Started from porter's provisional profile (dm/games/profile_guess.py) and checked
+# by hand on 2026-12-19 against the survey: the modules (main, subsdk0 = NintendoSDK_movie, sdk), the 0 MB system resource from the NPDM, the heap main sets (below). Brought up on Android (android.tsv)
+
+# ---- Identity ----
+title_id	0100D8701421C000
+program_id	0100D8701421C000
+
+# ---- App ----
+name	Atelier Sophie: The Alchemist of the Mysterious Book DX
+ipa	AtelierSophieTheAlchemistOfTheMysteriousBookDx.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.0.3	main=9c95108fd8f7464a3972b4b943a3a276	subsdk0=c68642470498a189e65f3f745db5b502	sdk=bbc88b74cd99a89dda01ee7be4691612
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/NX/Movie/ending.mp4
+zip_store	.dat:.fp:.kno:.mp4:.wbd:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Presentation ----
+# The game asks for present interval 2 in 3D, but steps by the time that really passed (doFrame, main+0x66ecd0, GetSystemTick; the camera and the movement scale by it: seedds/nxnative's
+# profile, 60 fps on the Mac). So presents follow the display, and a ceiling holds them at 30 (android.tsv offers both)
+present_interval	display
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/Data/=data /Event/=event /Event_JP/=eventjp /Saves/=saves /Script/=script /DLC/=dlc
+shader_note	Atelier Sophie: The Alchemist of the Mysterious Book DX shaders
