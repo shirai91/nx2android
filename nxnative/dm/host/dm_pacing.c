@@ -19,7 +19,11 @@ int dm_pacing_target(const char **src) {
     return t;
 }
 
-int dm_pacing_ceiling(void) { const char *e = getenv("DM_FPS_CEILING"); return e ? atoi(e) : DM_GAME_FPS_CEILING; }
+int dm_pacing_ceiling(void) {
+    const char *c = getenv("DM_FPS_CHOICE"), *t = getenv("DM_FPS_TARGET"), *e = getenv("DM_FPS_CEILING");
+    if (c && c[0] == '1' && t && atoi(t) == 60) return 0;   // the player chose 60 in the pause menu (front_android.c OVM_RATE)
+    return e ? atoi(e) : DM_GAME_FPS_CEILING;
+}
 
 int dm_pacing_hold(const char **src) {
     const char *e = getenv("DM_FPS_HOLD");

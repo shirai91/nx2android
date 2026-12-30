@@ -35,7 +35,12 @@ class OverlayVisibility(unittest.TestCase):
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
+#ifdef _WIN32  // MinGW (the Windows release runner) has no setenv; "NAME=" removes the variable
+static int setenv(const char *k, const char *v, int o) { char s[256]; (void)o; snprintf(s, sizeof s, "%s=%s", k, v); return _putenv(s); }
+static int unsetenv(const char *k) { char s[256]; snprintf(s, sizeof s, "%s=", k); return _putenv(s); }
+#endif
 #include "front.h"
 #include "overlay_layout.h"
 #include "pad_slots.h"
@@ -90,6 +95,8 @@ static void menu_close(void) {}
 static int exits;
 static void menu_exit(void) { exits++; }   // front_android.c: the armed Exit game's second press ends the game
 static void dm_overlay_redraw(void) {}
+static int profile_fps_target;
+static int dm_pacing_target(const char **src) { const char *e = getenv("DM_FPS_TARGET"); (void)src; return e ? atoi(e) : profile_fps_target; }   // dm_pacing.c
 ''' + menu_btn + visible + hidden + fade + hit + menu + r'''
 // Synthetic Android events. The production dispatch and touch handlers below consume them.
 enum { AINPUT_SOURCE_TOUCHSCREEN = 1, AINPUT_SOURCE_GAMEPAD = 2, AINPUT_SOURCE_JOYSTICK = 4, AINPUT_SOURCE_KEYBOARD = 8 };
@@ -549,6 +556,10 @@ int main(int argc, char **argv) {
             assert(saves == 1 && dm_overlay_visible() == 1); controls(1);
             menu_do(OVM_OVERLAY);
             assert(saves == 2 && dm_overlay_visible() == 2); controls(0);
+            profile_fps_target = 60; assert(dm_overlay_rate60()); profile_fps_target = 0;   // no DM_FPS_TARGET: the profile's fps_target
+            setenv("DM_FPS_TARGET", "30", 1); menu_do(OVM_RATE); assert(!dm_overlay_rate60() && !g_set_rate);   // Frame rate: only where the profile offers it
+            setenv("DM_FPS_CHOICE", "1", 1); menu_do(OVM_RATE); assert(dm_overlay_rate60() && g_set_rate == 60 && !strcmp(getenv("DM_FPS_TARGET"), "60"));
+            menu_do(OVM_RATE); assert(!dm_overlay_rate60() && g_set_rate == 30); unsetenv("DM_FPS_CHOICE"); unsetenv("DM_FPS_TARGET"); atomic_store(&g_set_rate, 0);
             menu_do(OVM_DISPLAY); assert(atomic_load(&g_set_display) == OV_FILL); menu_do(OVM_DISPLAY); menu_do(OVM_DISPLAY);   // a press steps Fit, Fill, Stretch and round
             assert(atomic_load(&g_set_display) == OV_FIT);
         }

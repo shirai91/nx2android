@@ -21,12 +21,13 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, mode_available = 1, ui_zh;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, mode_available = 1, rate_available, ui_zh;
 int dm_ui_zh(void) { return ui_zh; }
 static int extra_available;
 int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
 int dm_menu_mode_available(void) { return mode_available; }
+int dm_menu_rate_available(void) { return rate_available; }
 int dm_menu_btn_available(void) { return menu_btn_available; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
 int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
@@ -112,6 +113,10 @@ int main(void) {
     mode_available = 0;
     assert(ov_menu_item(1, 5) == -1 && ov_menu_body_count(1) == 6);
     mode_available = 1;
+    // a profile that offers 30 and 60 fps (DM_FPS_CHOICE): the Game tab's last row
+    rate_available = 1;
+    assert(ov_menu_item(1, 9) == OVM_RATE && ov_menu_body_count(1) == 8);
+    rate_available = 0;
     audio_available = 0;
     assert(ov_menu_item(0, 9) == -1);
     audio_available = 1;
