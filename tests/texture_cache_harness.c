@@ -18,7 +18,7 @@ typedef struct vkimg {
     const void *pkg_span,*pkg_mem,*lin_mem;size_t pkg_len,lin_len;
     void *img,*mem,*sub,*full;
     struct vkimg *bc_draw; void *bc_tex; // No compressed-format stand-in in this family fixture.
-    struct vkimg *fb_twin;
+    struct vkimg *fb_twin, *rs, *rs_of; int rs_state; // No small image either (the 3D resolution is off).
     unsigned family_formats,family_closed; uint32_t pix;
     int format,content;
 } vkimg_t;

@@ -41,6 +41,7 @@ int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_rate_available(void) { return 0; }
+int dm_menu_res_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
 int dm_menu_btn_autohide(void) { return 0; }
 int dm_menu_exit_armed(void) { return 0; }   // gfx_vk_present.c's bottom row asks it (the armed Exit game)
@@ -49,6 +50,7 @@ int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; retu
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
 int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
 int dm_overlay_rate60(void) { return 0; }   // (the Frame rate row's segments)
+int dm_overlay_res(void) { return 0; }
 int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
 ''' + draw + menu + r'''
@@ -125,6 +127,7 @@ int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_mode_available(void) { return 1; }
 int dm_menu_rate_available(void) { return 0; }
+int dm_menu_res_available(void) { return 0; }
 static int menu_btn_available = 1;
 int dm_menu_btn_available(void) { return menu_btn_available; }
 int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
@@ -141,6 +144,8 @@ typedef struct { int action; float x, y; } AInputEvent;
 #define AMotionEvent_getY(e,i) ((void)(i),(e)->y)
 static _Atomic int g_edit, g_sp_on, g_set_sharp, g_set_opacity = 60, g_set_display;
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
+int dm_overlay_res(void) { return 0; }
+static void menu_res(int i) { (void)i; }
 static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
 static void dm_haptics_android_tap(void) {}

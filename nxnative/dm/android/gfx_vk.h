@@ -68,6 +68,11 @@ const void *vk_sg_pin(VkShaderStageFlagBits stage, const uint32_t *local);   // 
 // gfx_vk_subgroup.c (no Vulkan): the module as subgroups of one invocation when it uses a subgroup class not in ops (its stage's; 0 when the device has none there).
 // NULL when there is nothing the stage lacks (why empty) or it uses something not covered (why names it); the module then stays as it is
 uint32_t *spv_one_lane(const uint32_t *w, uint32_t nw, uint32_t ops, uint32_t *onw, char *why, size_t nwhy);
+// gfx_vk_res_scale.c (no Vulkan): the 3D resolution's shader side, and which targets are scene-sized
+uint32_t *spv_frag_coord_scale(const uint32_t *w, uint32_t nw, float k, uint32_t *onw);
+int spv_uses_frag_coord(const uint32_t *w, uint32_t nw);
+uint64_t spv_texel_bindings(const uint32_t *w, uint32_t nw, const uint16_t *binding, int nb);
+int vk_rs_scene_size(uint32_t w, uint32_t h);
 // gfx_vk_ubo_comp.c (no Vulkan): uniform buffer loads of a vector component at a run-time index as a load of the vector and OpVectorExtractDynamic
 // (DM_VK_UBO_COMPONENT); NULL when there is none
 uint32_t *spv_ubo_component(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *nsites);
@@ -158,9 +163,16 @@ struct vkimg {
     uint64_t fb_gen; int fb_dirty;    // the pass (g_cmd_gen) the twin was copied in, and whether the pass wrote the attachment since
     uint64_t fb_wgen;                 // the pass (g_cmd_gen) that last wrote it as an attachment (a draw or a clear)
     int fb_on;                        // while that draw's sets are made: its views are the twin's (vk_tex_view_as)
+    // the 3D resolution (gfx_vk_exec_res_scale.inc): a scene target's small image, which of the two holds the newest texels (0 this one, 1 the small one, 2 both), its percentage,
+    // whether it stays full-size for good, and how often it was filled from the other in present rs_frame; a small image: the one it stands for
+    vkimg_t *rs, *rs_of; int rs_state, rs_no, rs_swaps; uint32_t rs_pct; uint64_t rs_frame;
     int fb_no_twin;                   // making its twin failed: sampled in place from then on, not an image and memory tried again at every such draw
 };
 vkimg_t *vk_img_twin(const vkimg_t *im);                         // a new image made as im was (format list, usage, size), not filled; NULL on failure
+vkimg_t *vk_img_twin_size(const vkimg_t *im, uint32_t w, uint32_t h);   // the same at another size
+void vk_rs_drop(vkimg_t *im);                                    // its small image goes (gfx_vk_exec_res_scale.inc)
+void vk_rs_use(vkimg_t *im, int write);                          // the full image holds the newest texels from here (write: it is about to be written)
+extern int g_rs_live, g_rs_att;                                  // small images alive; while begin_pass looks up a scaled pass's attachments
 vkimg_t *vk_tex(const tex_t *t);                                 // the image of a texture object (created, uploaded or refreshed as needed)
 void vk_lrz_forget(vkimg_t *im);                                 // an image is being dropped: the pass code forgets it (gfx_vk_exec.c)
 int vk_window_bottom_up(void);                                   // the game draws in lower-left origin mode: its window image is stored bottom-up (gfx_vk_exec.c)
@@ -202,6 +214,7 @@ typedef struct {
     int depth_repl;                     // a fragment shader that writes gl_FragDepth (DepthReplacing / DepthGreater / DepthLess)
     uint32_t in_locs, out_locs;         // the vec4 (or per-vertex vec4) inputs and outputs it declares, by location
     int setmemo;                        // gfx_vk_exec.c stage_set: 1 its set may be memoized per stage, 2 not (it reads handles or addresses from uniform buffer memory), 0 not known yet
+    int rs_known, rs_coord; uint64_t rs_texel;   // gfx_vk_exec_res_scale.inc rs_texel: it reads gl_FragCoord; its bindings that read single texels or ask for the size
     int cpuready;                       // gfx_vk_exec.c shader_cpu_ready: 1 it reads nothing from uniform buffer memory on the CPU, 2 it does, 0 not known yet
     int wmem;                           // gfx_vk_exec.c shader_wmem: 1 it writes memory (stores to storage buffers or images, atomics), 2 not, 0 not known yet
     int gs_split; VkShaderModule gs_mod[2]; // 1: effects/raster modules ready, 2: cannot safely separate, 0: not checked
