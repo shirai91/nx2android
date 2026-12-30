@@ -29,3 +29,5 @@ title.keys
 
 # The player bundle (python packaging/build_bundle.py)
 /dist/
+# One checkout's own porter defaults (driver, language, pause-menu settings): porter/config.py reads them over config.json
+/porter.local.json

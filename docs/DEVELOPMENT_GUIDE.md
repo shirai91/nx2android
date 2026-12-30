@@ -56,6 +56,27 @@ failing game's whole module.
 
 The APK (`NeoTheWorldEndsWithYou.apk`) and the data pack (`NeoTheWorldEndsWithYou-data/`) appear in the game folder (`-o` picks another). `python -m porter install <App>-data` installs a port made earlier; with `--romfs-at <folder on the device>` the app reads the game's RomFS from a folder already there (an emulator's dump of the same version) instead of a copy in its files folder ([ARCHITECTURE.md](ARCHITECTURE.md#the-port), A RomFS already on the device). The first port takes a while (extraction, rewriting the game's code, translating its shaders); later ones reuse what has not changed. `python -m porter -h` lists the commands.
 
+### Your own defaults
+
+`python -m porter config` lists the settings every port starts from (`config.json` in your nx2android folder; options on the command line win over them): besides the toolchain paths, `language`, `vulkan_driver` (a driver `.so`, or `system`, packed when `--vulkan-driver` is not given), `menu_button` (`off` = `--no-menu-button`) and `settings` (the pause menu's first-launch defaults, `name=value` separated by spaces, over the profile's `setting` rows; the names are those of android.tsv's `setting` row and `settings.txt`, such as `overlay`, `rumble`, `labels`, `menu_autohide`).
+
+A developer who wants defaults of their own for one checkout, without changing the repository, puts them in `porter.local.json` at its root. It is git-ignored, so commits and pull requests never carry it. It holds the same keys. A value set there wins over `config.json`, and an empty one leaves `config.json`'s. A relative path is taken from the repository's root. porter only reads it: `porter config` and the GUI's Setup tab still write `config.json`. For example:
+
+```
+{
+  "language": "de",
+  "vulkan_driver": "Turnip_Gen8_V39_Patched/libvulkan_freedreno.so",
+  "menu_button": "off",
+  "settings": "labels=1 rumble=0 overlay=0"
+}
+```
+
+A configured `language` the game does not have is no error: the port falls back to English (or the game's first language without English) and says so in its log. A language given with `--language` that the game lacks still stops the port.
+
+The GUI's Port tab starts with these defaults filled in (Game language, Vulkan driver, No menu button, Pause menu defaults). Changing one there overrides it for that port: porter takes `--language en`, `--vulkan-driver system`, `--menu-button` and `--settings` over the configuration.
+
+The tests set `NX2A_HOME`, and then no `porter.local.json` is read unless `NX2A_LOCAL` names one, so your defaults never change a test.
+
 Set **Game language** to **Follow Android system language** in the GUI, or pass `--language system`.
 At launch the Android host maps the device's locale to a language supported by the game.
 Restart the app after changing the device language.
