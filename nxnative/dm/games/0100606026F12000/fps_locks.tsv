@@ -6,3 +6,6 @@
 # (BaseSwitchDeviceProfiles.ini). Registered at main+0x33a4dec (float, IConsoleManager slot 2; AsVariableFloat stored at +0x10) and main+0x149e0bc (int, slot 1; AsVariableInt at +0x10)
 84e182f72ee1da4f477804bd05b54c15	Unreal t.MaxFPS	0x8c29b00	0x0	FPS_F32	2	0
 84e182f72ee1da4f477804bd05b54c15	Unreal rhi.SyncInterval	0x8adca20	0x0	VSYNCS_I32	2	0
+# 1.0.2: registered at the same code offsets (main+0x33a4dec, main+0x149e0bc), stored at main+0x8c2cb00 and main+0x8adfa20
+54dac9ba1d9ef3a66f2c2931bcc5463d	Unreal t.MaxFPS	0x8c2cb00	0x0	FPS_F32	2	0
+54dac9ba1d9ef3a66f2c2931bcc5463d	Unreal rhi.SyncInterval	0x8adfa20	0x0	VSYNCS_I32	2	0

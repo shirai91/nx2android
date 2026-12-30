@@ -9,4 +9,8 @@ CUTS = {
   '84e182f72ee1da4f477804bd05b54c15': [
     (0x137f0, 'e06b0294', '1f2003d5', 'nninitStartup: bl 0xae770 (FMallocBinned3 constructor, 38 GB of address space) → nop; the host allocator is in the object already (hle_uemalloc.c)'),
   ],
+  # 1.0.2 (v131072) main: the same call at the same offset, the object at main+0x77c9210 (main+0x137e4)
+  '54dac9ba1d9ef3a66f2c2931bcc5463d': [
+    (0x137f0, 'e06b0294', '1f2003d5', 'nninitStartup: bl 0xae770 (FMallocBinned3 constructor, 38 GB of address space) → nop; the host allocator is in the object already (hle_uemalloc.c)'),
+  ],
 }

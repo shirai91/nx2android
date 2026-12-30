@@ -4,3 +4,5 @@
 #	build	what	layout	obj	vtable	cut
 # FINAL FANTASY RESONANCE 1.0.1: the FMallocBinned3 object (main+0x77c6210, bss), its vtable (main+0x67df800, 32 slots), the cut constructor call (main+0x137f0)
 84e182f72ee1da4f477804bd05b54c15	FINAL FANTASY RESONANCE 1.0.1	UE5_6	0x77c6210	0x67df800	0x137f0
+# 1.0.2: the object at main+0x77c9210 (main+0x137e4), the vtable the constructor stores last (main+0xae7d8, main+0xae7ec)
+54dac9ba1d9ef3a66f2c2931bcc5463d	FINAL FANTASY RESONANCE 1.0.2	UE5_6	0x77c9210	0x67e1800	0x137f0

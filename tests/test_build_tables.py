@@ -17,7 +17,7 @@ class BuildTables(unittest.TestCase):
     def test_header_has_rows_only_with_the_file(self):
         h = host.profile_header(FFR).decode('utf-8')
         self.assertIn('#define DM_GAME_FPS_LOCKS { "84e182f72ee1da4f477804bd05b54c15", "Unreal t.MaxFPS", 0x8c29b00', h)
-        self.assertIn('#define DM_GAME_FPS_LOCKS_N 2', h); self.assertIn('#define DM_GAME_UE_MALLOC_N 1', h)
+        self.assertIn('#define DM_GAME_FPS_LOCKS_N 4', h); self.assertIn('#define DM_GAME_UE_MALLOC_N 2', h)
         for gid in sorted(os.listdir(REPO / 'nxnative/dm/games')):
             d = REPO / 'nxnative/dm/games' / gid
             if not gid.startswith('0100') or (d / 'fps_locks.tsv').exists() or (d / 'ue_malloc.tsv').exists(): continue
