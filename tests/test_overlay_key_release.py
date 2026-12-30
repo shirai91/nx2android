@@ -34,7 +34,7 @@ class OverlayKeyRelease(unittest.TestCase):
 #include <pthread.h>
 enum { AINPUT_EVENT_TYPE_KEY = 1, AKEY_EVENT_ACTION_DOWN = 0,
        AKEY_EVENT_ACTION_UP = 1, AINPUT_SOURCE_GAMEPAD = 2,
-       AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, TEST_A };
+       AKEYCODE_BACK = 1, AKEYCODE_BUTTON_MODE, AKEYCODE_MENU, AKEYCODE_BUTTON_START, TEST_A };
 typedef struct { int source, type, key, action, device; } AInputEvent;
 #define AInputEvent_getSource(e) ((e)->source)
 #define AInputEvent_getType(e) ((e)->type)
@@ -54,6 +54,8 @@ static int pad_player(int id, int src, int take) { (void)id; (void)src; takes = 
 static int dm_player_seen_as(int p) { return p; }   // hle_hid.c: the player the game sees (one player here)
 static void dm_haptics_android_device(int d) { vibration = d; }
 static int tx_key(AInputEvent *e) { (void)e; return 1; }
+static int prep_held(void) { return 0; }
+static void prep_later(void) {}
 static void menu_open(int tab) { (void)tab; }
 static void menu_close(void) {}
 static void menu_key(uint64_t bit) { (void)bit; }

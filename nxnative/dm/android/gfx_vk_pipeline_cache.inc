@@ -2,6 +2,7 @@
 // our envelope and Vulkan's version-one header before handing bytes to a driver.
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineCacheHeaderVersionOne.html
 #include <CommonCrypto/CommonDigest.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <stddef.h>
@@ -131,6 +132,43 @@ static size_t pcache_load(void) {
     if (bytes) VKLOG("vk: loaded %zu pipeline-cache bytes for this device, driver and shader chain",bytes);
     free(data);return bytes;
 }
+// DM_VK_PROGRAM_PREP's note (gfx_vk_exec_pipelines.inc): the pipeline cache's identity (device, driver) and the program list's hash. The preparation is done when the note
+// fits and the cache itself was loaded; a new driver, a new port or a deleted cache makes it run again
+static int prep_note_path(char *p,size_t cap) { int n=g_pcache_path[0] ? snprintf(p,cap,"%s.prepared",g_pcache_path) : -1;return n>0 && (size_t)n<cap; }
+int vk_prep_noted(const uint8_t list[32]) {
+    char path[1100];uint8_t have[sizeof(pcache_header)+32]={0};pcache_header id=pcache_identity();
+    FILE *f=g_pcache_digest_valid && prep_note_path(path,sizeof path) ? fopen(path,"rb") : NULL;if (!f) return 0;
+    size_t n=fread(have,1,sizeof have,f);fclose(f);
+    return n==sizeof have && !memcmp(have,&id,sizeof id) && !memcmp(have+sizeof id,list,32);
+}
+void vk_prep_note(const uint8_t list[32]) {
+    char path[1100];pcache_header id=pcache_identity();FILE *f=prep_note_path(path,sizeof path) ? fopen(path,"wb") : NULL;if (!f) return;
+    fwrite(&id,1,sizeof id,f);fwrite(list,1,32,f);fclose(f);
+}
+// The mark of a preparation that has not ended: the note's identity and hash, the number of runs so far, then a byte a pair: 0, PREP_IN_WORK while a thread compiles it, PREP_SKIP. It is a shared
+// mapping, so it outlives a crash in the driver's compiler (issue #64). The next run leaves out the pairs that were in work, a few at most (their first draw compiles them), instead of meeting the
+// same one at every start. After PREP_RUNS_MAX runs that did not end it is given up for this driver. NULL: given up; without a file the marks are only in memory
+#define PREP_IN_WORK 1
+#define PREP_SKIP 2
+#define PREP_RUNS_MAX 5
+typedef struct { pcache_header id;uint8_t list[32];uint32_t runs,pairs; } prep_mark_header;
+static int prep_mark_path(char *p,size_t cap) { int n=g_pcache_path[0] ? snprintf(p,cap,"%s.preparing",g_pcache_path) : -1;return n>0 && (size_t)n<cap; }
+uint8_t *vk_prep_begin(const uint8_t list[32],size_t pairs,size_t *skipped) {
+    char path[1100];prep_mark_header want,*h=NULL;memset(&want,0,sizeof want);want.id=pcache_identity();memcpy(want.list,list,32);want.pairs=(uint32_t)pairs;*skipped=0;
+    size_t size=sizeof want+pairs;int fd=prep_mark_path(path,sizeof path) ? open(path,O_RDWR|O_CREAT|O_CLOEXEC,0600) : -1;struct stat st;
+    if (fd>=0 && !fstat(fd,&st) && ((size_t)st.st_size==size || (!ftruncate(fd,0) && !ftruncate(fd,(off_t)size)))) {
+        h=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);if (h==MAP_FAILED) h=NULL;
+    }
+    if (fd>=0) close(fd);
+    if (!h) { h=calloc(1,size);if (!h) return NULL; }
+    uint8_t *mark=(uint8_t *)(h+1);
+    if (memcmp(&h->id,&want.id,sizeof want.id) || memcmp(h->list,list,32) || h->pairs!=want.pairs) { memset(h,0,size);*h=want; }
+    if (h->runs>=PREP_RUNS_MAX) return NULL;
+    h->runs++;
+    for (size_t i=0;i<pairs;i++) if (mark[i]) { mark[i]=PREP_SKIP;++*skipped; }
+    return mark;
+}
+void vk_prep_end(void) { char path[1100];if (prep_mark_path(path,sizeof path)) unlink(path); }
 void vk_pipeline_cache_changed(void) { pcache_burst(atomic_fetch_add_explicit(&g_pcache_generation,1,memory_order_relaxed)+1); }
 void vk_pipeline_cache_save(void) {
     if (!V.pcache || !g_pcache_path[0]) return;
