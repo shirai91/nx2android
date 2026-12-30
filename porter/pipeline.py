@@ -119,8 +119,9 @@ def driver_lib_name(path):
     return name if name.startswith('lib') else f'lib{name}'
 
 
-def app_stem(g, name):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou)
-    ipa = g.get('ipa') or nsp.ipa_name(name, g.title_id)
+def app_stem(g, name, one_app=None):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou); one game of a program: its own name
+    if one_app: name = one_app[1]
+    ipa = (g.get('ipa') if not one_app else '') or nsp.ipa_name(name, g.title_id)
     return ipa[:-4] if ipa.endswith('.ipa') else ipa
 
 
@@ -254,13 +255,17 @@ def registered_patches():
     return out
 
 
+def code_cuts(path, table, build):
+    """The cuts of one build of main in a table (CUTS, FPS60) of a profile's Python file; [] without any"""
+    if not path.is_file(): return []
+    spec = importlib.util.spec_from_file_location('porter_cuts', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, table, {}).get(build, [])
+
+
 def profile_fps60(title_id, build):
     """The code cuts that take a build of the game's main from 30 to 60 fps, applied with --fps60 only: FPS60 = {build ID: [(offset, original bytes, new bytes, reason)]} of the
     repository profile's patches.py, applied after its CUTS (the original bytes are those the CUTS left); [] without any"""
-    p = DM / 'games' / title_id / 'patches.py'
-    if not p.is_file(): return []
-    spec = importlib.util.spec_from_file_location('porter_fps60', p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    return getattr(m, 'FPS60', {}).get(build, [])
+    return code_cuts(DM / 'games' / title_id / 'patches.py', 'FPS60', build)
 
 
 def lost_patches(builds, exefs, mods, table=None):
@@ -398,6 +403,15 @@ class Port:
         for x in self.lost: say(f'[RED] {x}')
         return self.result
 
+    one_app = None   # (package, name, cuts file) of the game --program N picked from android.tsv's app rows
+
+    def pick_app(self, n):
+        """--program N where the profile of the whole application has `app` rows (android.tsv): not another program but one of the games in this one, as an app of its own"""
+        _, ap = profiles.by_title(self.app)
+        if not (ap and ap.apps): return
+        if n not in ap.apps: raise BuildError(f'--program {n}: the profile has ' + ', '.join(f'{k} ({name})' for k, (_, name) in sorted(ap.apps.items())))
+        self.one_app = (*ap.apps[n], ap.app_cuts(n)); nsp.PROGRAM = 0; say(f'app {n} of the program: {self.one_app[1]}')
+
     # ---- inputs: the folder's games and versions, the profile, the version to pack ----
     def inputs(self):
         o = self.o
@@ -408,6 +422,8 @@ class Port:
         nsp.PROGRAM = getattr(o, 'program', 0) or 0
         if nsp.PROGRAM:
             if not 0 < nsp.PROGRAM < 16: raise BuildError(f'--program {nsp.PROGRAM}: a program index is 1 to 15')
+            self.pick_app(nsp.PROGRAM)
+        if nsp.PROGRAM:
             self.app += nsp.PROGRAM; say(f'program {nsp.PROGRAM} of the application: title ID {self.app:016X}')
         tid = f'{self.app:016X}'
         self.work = o.folder / f'{tid}_build'
@@ -418,7 +434,7 @@ class Port:
             if not o.experimental: raise BuildError(f'{what}: --experimental tries it anyway (profiles: `porter profiles`)')
             g, ap = self.experimental_profile(g, tid)
         self.g, self.ap = g, ap
-        self.package = o.package or ap.package
+        self.package = o.package or (self.one_app[0] if self.one_app else ap.package)
         if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): raise BuildError(f'not a package name: {self.package}')
         say(f'game profile: {g.id} {g.get("name", "")} (Android: {ap.status}' + (f', tested on {ap.tested}' if ap.tested else '') + ')')
         if FONT_STANDARD in ap.sysdata and not o.firmware and not o.shared_font:   # fails now, not after the extraction: the port would not start
@@ -551,7 +567,7 @@ class Port:
         self.sysdata = self.extract_sysdata(nx)
         self.drop_unpacked()   # everything that reads them has run, and the shader stages that follow need the room
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
-        self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
+        self.app_name = o.app_name or (self.one_app[1] if self.one_app else '') or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
         lang_in = o.language or self.cfg.get('language')
         self.languages = nacp.languages(self.game / 'control.nacp') or nacp.languages(self.base / 'control.nacp')
@@ -1148,6 +1164,11 @@ class Port:
     def fps_unlock(self):
         self.fps_env, self.fps_files = [], {}
         self.env.pop('DM_PATCHES_EXTRA', None)
+        if self.one_app:   # android.tsv app: the cuts that make the program this app's game. Another build's main without them would start the whole program under this app's name
+            bid = (self.game / 'ExeFS/main').read_bytes()[0x40:0x50].hex(); cuts = self.one_app[2]
+            if not code_cuts(cuts, 'CUTS', bid): raise BuildError(f'{self.one_app[1]}: {cuts.name} has no cuts for this version\'s main (build {bid}): the app would start the whole program. '
+                                                             'Port a version the profile knows, or the whole program without --program')
+            self.env['DM_PATCHES_EXTRA'] = str(cuts)
         if not self.o.fps60: return
         PROG.stage('60 fps', step='the game profile')
         if self.g.get('fps_ceiling', '0') != '0':   # a game that runs at 60 on the Switch, held at 30 by default: the ceiling lifted (android/gfx_vk_present.c dm_fps_ceiling)
@@ -1159,7 +1180,7 @@ class Port:
         cuts = profile_fps60(self.g.id, bid)
         if cuts:   # the profile's own code bytes for 60 (FPS60 in its patches.py): the rewriter's cuts, as an FPSLocker config's below. The game itself then asks for 60 and one vsync a frame
             (d / 'patches.py').write_text(fpslocker.cuts_file(bid, cuts, f'the game profile\'s FPS60 table (dm/games/{self.g.id}/patches.py)'), encoding='utf-8', newline='\n')
-            self.env['DM_PATCHES_EXTRA'] = str(d / 'patches.py')
+            self.env['DM_PATCHES_EXTRA'] = os.pathsep.join(filter(None, (self.env.get('DM_PATCHES_EXTRA', ''), str(d / 'patches.py'))))   # after an app's own
             PROG.end(f'the game profile\'s own 60 fps patch, {len(cuts)} code cut(s)'); return
         src = fpslocker.url(self.g.id, bid); cache = d / f'{bid[:16].upper()}.yaml'
         PROG.set(step='fetching the FPSLocker-Warehouse config')
@@ -1174,7 +1195,8 @@ class Port:
         except fpslocker.Refused as e: say(f'[RED] 60 fps: {src} cannot be applied ({e}): no FPSLocker config applied; built-in profile patches are unaffected'); PROG.end('external config not applicable; built-in patches unaffected'); return
         (d / 'fpslock.tsv').write_text(tsv, encoding='utf-8', newline='\n')
         if cuts:   # code bytes: the rewriter's cuts, applied before it rewrites main (patch_nso.py DM_PATCHES_EXTRA; part of the rewrite's reuse key)
-            (d / 'patches.py').write_text(fpslocker.patches_py(bid, cuts, src), encoding='utf-8', newline='\n'); self.env['DM_PATCHES_EXTRA'] = str(d / 'patches.py')
+            (d / 'patches.py').write_text(fpslocker.patches_py(bid, cuts, src), encoding='utf-8', newline='\n')
+            self.env['DM_PATCHES_EXTRA'] = os.pathsep.join(filter(None, (self.env.get('DM_PATCHES_EXTRA', ''), str(d / 'patches.py'))))
         # FPSLocker paces the presents for its target itself, whatever interval the game asks for, so its configs leave the game's interval alone: presents follow the display (present_interval display)
         self.fps_env = ['DM_FPS_TARGET=60', f'DM_FPS_LOCKS={datapack.files_folder(self.package)}/fpslock.tsv', 'DM_PRESENT_INTERVAL=display']
         self.fps_files = {'fpslock.tsv': d / 'fpslock.tsv'}
@@ -1299,7 +1321,7 @@ class Port:
     # ---- apk: the host as a NativeActivity app, signed with the player's key ----
     def apk(self):
         PROG.stage('APK')
-        stem = app_stem(self.g, self.app_name)
+        stem = app_stem(self.g, self.app_name, self.one_app)
         self.apk_path = self.o.out / f'{stem}.apk'; self.o.out.mkdir(parents=True, exist_ok=True)
         icon = self.icon()
         code = version_code(self.pkg_ver, self.o.vercode_offset)
@@ -1380,7 +1402,7 @@ class Port:
         font_env, font_files = self.button_font()
         if self.o.shared_font:   # the host serves it for every shared-font type but the button icons (hle_sdk16.c font_get)
             font_env, font_files = font_env + [f'DM_SHARED_FONT={datapack.files_folder(self.package)}/standard.ttf'], {**font_files, 'standard.ttf': self.o.shared_font}
-        dst = self.o.out / f'{app_stem(self.g, self.app_name)}-data'
+        dst = self.o.out / f'{app_stem(self.g, self.app_name, self.one_app)}-data'
         romfs, zenv = self.game / 'RomFS', []
         if self.ap.romfs_zstd and romfs.is_dir():   # android.tsv romfs zstd: packed copies of the files that compress, made once into the build folder; the rest stay links to the extraction
             PROG.set(step='compressing the RomFS', done=0, total=1, unit='B')

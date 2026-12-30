@@ -761,7 +761,7 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
         for on in (True, False):
             with tempfile.TemporaryDirectory() as t, mock.patch.object(fpslocker, 'nso_image', return_value=(b'', bid)), mock.patch.object(fpslocker, 'fetch', side_effect=AssertionError('fetched')):
                 g = types.SimpleNamespace(id=gid, get=lambda k, d=None: d)
-                b = types.SimpleNamespace(o=types.SimpleNamespace(fps60=on), g=g, env={'DM_PATCHES_EXTRA': 'an earlier run'}, aw=Path(t), game=Path(t), package='org.nx2a.x')
+                b = types.SimpleNamespace(o=types.SimpleNamespace(fps60=on), g=g, one_app=None, env={'DM_PATCHES_EXTRA': 'an earlier run'}, aw=Path(t), game=Path(t), package='org.nx2a.x')
                 pipeline.Port.fps_unlock(b)
                 self.assertEqual((b.fps_env, b.fps_files), ([], {}))
                 if not on: self.assertNotIn('DM_PATCHES_EXTRA', b.env); continue
