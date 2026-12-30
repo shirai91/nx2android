@@ -226,6 +226,36 @@ static int guest_name(const char *parent, const char *physical, char *out, size_
     if (errno != ENOATTR) return 0;
     strlcpy(out, physical, n); return 1;
 }
+// Split directories of a read-only mount: the installer spreads the files of a big RomFS directory over subdirectories named .dm-split-NN (porter/install.py), and the host shows their
+// entries as the directory's own. A new name costs a search of the whole directory where the kernel looks names up without regard to case (f2fs on an Android 15 device, kernel 6.6):
+// 0.4 ms in a directory of 1,000 files, 9 ms at 8,000, 77 ms at 42,000, so Animal Crossing's Model directory (60,166 files) took more than an hour to install, against 3 minutes on kernel 5.15.
+#define SPLIT_DIR ".dm-split-"
+// The next entry of d without "." and "..", going through the split directories; *sub: the one being read (NULL at the start; the caller closes what is left), in: its name, "" for d's own entries
+static struct dirent *split_next(DIR *d, DIR **sub, char in[32]) {
+    for (;;) {
+        struct dirent *e = readdir(*sub ? *sub : d);
+        if (!e) { if (!*sub) return NULL; closedir(*sub); *sub = NULL; continue; }
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (*sub) return e;
+        in[0] = 0;
+        if (strncmp(e->d_name, SPLIT_DIR, sizeof SPLIT_DIR - 1)) return e;
+        int f = openat(dirfd(d), e->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (f >= 0 && (*sub = fdopendir(f))) strlcpy(in, e->d_name, 32);
+        else { LOG("[RED] fs: the split directory %s cannot be read (errno=%d): the game does not see its files", e->d_name, errno); if (f >= 0) close(f); }
+    }
+}
+// The path of a split file in a directory that cannot be listed: the installer's hash of the name (CRC-32, porter/datapack.py split_path) modulo the number of subdirectories, a power of two up to 4,096
+static int split_guess(const char *parent, const char *name, char *out, size_t n) {   // out: the path under parent; 0: not there
+    char p[1280]; struct stat st; snprintf(p, sizeof p, "%s/%s00", parent, SPLIT_DIR); if (lstat(p, &st)) return 0;
+    uint32_t c = ~0u; for (const uint8_t *q = (const uint8_t *)name; *q; q++) { c ^= *q; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & -(c & 1)); }
+    c = ~c;
+    for (uint32_t m = 4096, was = ~0u; m; m >>= 1) {
+        if (c % m == was) continue;
+        was = c % m; snprintf(out, n, "%s%02x/%s", SPLIT_DIR, was, name); snprintf(p, sizeof p, "%s/%s", parent, out);
+        if (!lstat(p, &st)) return 1;
+    }
+    return 0;
+}
 // Name index of the directories of read-only mounts (RomFS, a save that fell back to read-only): guest name → physical name, sorted by guest name. The mount table is resident and a read-only mount does not change for the whole process,
 // so each directory's index is built once at its first lookup and stays valid. The entry-by-entry comparison below calls getxattr on every entry of the parent directory for each path component:
 // Engage's voice bank directories have 38,000 entries, and walking the whole RomFS at boot (9,680 directories) took about 17 s of black screen on the Mac and longer on the phone;
@@ -287,23 +317,33 @@ static const dir_index *dir_index_get(const char *dir) {
     // First gather the names into one pool (a physical name is stored separately only when it differs from the guest name), with offsets in off[]; they become pointers once the pool stops growing
     size_t n = 0, cap = 64, plen = 0, pcap = 4096; size_t (*off)[3] = malloc(cap * sizeof *off); char *pool = malloc(pcap);
     if (!off || !pool) die("directory index allocation failed");
-    struct dirent *e; char guest[0x301]; int ok = 1;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    struct dirent *e; char guest[0x301], in[32] = "", phys[0x340]; int ok = 1; DIR *sub = NULL;
+    while ((e = split_next(d, &sub, in))) {
         if (!guest_name(dir, e->d_name, guest, sizeof guest)) { ok = 0; break; }
-        size_t gl = strlen(guest) + 1, same = !strcmp(guest, e->d_name), pl = same ? 0 : strlen(e->d_name) + 1;
+        snprintf(phys, sizeof phys, "%s%s%s", in, in[0] ? "/" : "", e->d_name);   // a split directory's file: its physical name goes through that directory
+        size_t gl = strlen(guest) + 1, same = !strcmp(guest, phys), pl = same ? 0 : strlen(phys) + 1;
         if (n == cap && !(off = realloc(off, (cap *= 2) * sizeof *off))) die("directory index allocation failed");
         while (plen + gl + pl > pcap) if (!(pool = realloc(pool, pcap *= 2))) die("directory index allocation failed");
         off[n][0] = plen; memcpy(pool + plen, guest, gl); plen += gl;
-        off[n][1] = same ? off[n][0] : plen; if (!same) { memcpy(pool + plen, e->d_name, pl); plen += pl; }
+        off[n][1] = same ? off[n][0] : plen; if (!same) { memcpy(pool + plen, phys, pl); plen += pl; }
         off[n][2] = e->d_type;
         n++;
     }
+    if (sub) closedir(sub);
     closedir(d);
     if (!ok) { free(off); free(pool); return NULL; }
     dir_index *x = calloc(1, sizeof *x); if (!x || !(x->path = strdup(dir)) || !(x->e = malloc((n ? n : 1) * sizeof *x->e))) die("directory index allocation failed");
     for (size_t i = 0; i < n; i++) { x->e[i].guest = pool + off[i][0]; x->e[i].phys = pool + off[i][1]; x->e[i].dt = (unsigned char)off[i][2]; x->e[i].size = -1; }
     free(off); qsort(x->e, n, sizeof *x->e, name_ent_cmp);
+    // Each name once: an install that stopped while it replaced an unsplit directory, or one of another number of subdirectories, leaves a name in two places. The one in a split directory is the newer
+    // copy (the installer removes the old one last), of two the one in the higher subdirectory
+    size_t u = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!u || strcmp(x->e[u - 1].guest, x->e[i].guest)) { x->e[u++] = x->e[i]; continue; }
+        int was = !strncmp(x->e[u - 1].phys, SPLIT_DIR, sizeof SPLIT_DIR - 1), is = !strncmp(x->e[i].phys, SPLIT_DIR, sizeof SPLIT_DIR - 1);
+        if (is > was || (is && was && strcmp(x->e[i].phys, x->e[u - 1].phys) > 0)) x->e[u - 1] = x->e[i];
+    }
+    n = u;
     x->hash = h; x->n = n; x->pool = pool; x->fd = -1; x->next = *slot; *slot = x;
     return x;
 }
@@ -349,7 +389,9 @@ static int path_component(char *parent, size_t n, const char *name, int create, 
         // A read-only directory the host may search but not list (EACCES from opendir; seen on an Android data pack, where open by name still worked): take the exact name. Only names chosen on a
         // case collision (.dm-case-N) differ from the guest name, and those exist in writable mounts
         if (errno != EACCES || !ro || create) return 0;
-        char p[1280]; struct stat st; snprintf(p, sizeof p, "%s/%s", parent, name);
+        char p[1280], in_split[0x340]; struct stat st;
+        if (split_guess(parent, name, in_split, sizeof in_split)) name = in_split;
+        snprintf(p, sizeof p, "%s/%s", parent, name);
         if (lstat(p, &st)) return 0;
         size_t len = strlen(parent), k = strlen(name);
         if (len + k + 2 > n) { errno = ENAMETOOLONG; return 0; }
@@ -971,23 +1013,22 @@ HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → 
 }
 
 // ---------- Directories ----------
-typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; const dir_index *x; size_t xi; } dirh_t;   // x: the directory in the RomFS list, read from there (d is NULL then), xi: the next entry; ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
+typedef struct { DIR *d; char path[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode, ro; int64_t count; const dir_index *x; size_t xi; } dirh_t;   // x: the directory's name index, read from there: one of the RomFS list (d is NULL then) or a split directory; xi: the next entry; ro: on a read-only mount (packed files only there); count: GetDirectoryEntryCount's answer kept (DM_FS_RO_DIRCOUNT_ONCE), -1 = not counted yet
 static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
     char *roots = strdup(m->overlay);
     const char **all = calloc(65, sizeof *all);
-    char *parent = malloc(1024), *guest = malloc(0x301), *rel = malloc(2048), *resolved = malloc(1024);
-    if (!roots || !all || !parent || !guest || !rel || !resolved) die("rom overlay directory snapshot allocation failed");
+    char *parent = malloc(1024), *rel = malloc(2048), *resolved = malloc(1024);
+    if (!roots || !all || !parent || !rel || !resolved) die("rom overlay directory snapshot allocation failed");
     int64_t nn = 0, cap = 0; int nr = 0;
     all[nr++] = m->dir;
     char *save = NULL;
     for (char *root = strtok_r(roots, ":", &save); root && nr < 65; root = strtok_r(NULL, ":", &save)) all[nr++] = root;
     for (int ri = nr - 1; ri >= 0; ri--) {
         if (!root_path(all[ri], rest, parent, 1024)) continue;
-        DIR *x = opendir(parent); if (!x) continue;
-        struct dirent *e; int64_t before = nn;   // names within one root differ: only those of the roots read before (the overlays, few files) can come again
-        while ((e = readdir(x))) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            if (!guest_name(parent, e->d_name, guest, 0x301)) continue;
+        const dir_index *x = dir_index_get(parent); if (!x) continue;   // (the lookups below need it anyway)
+        int64_t before = nn;   // names within one root differ (dir_index_get): only those of the roots read before (the overlays, few files) can come again
+        for (size_t xi = 0; xi < x->n; xi++) {
+            const char *guest = x->e[xi].guest;
             int dup = 0; for (int64_t j = 0; j < before; j++) if (!strcmp(h->snap[j].name, guest)) { dup = 1; break; }
             if (dup) continue;
             if (nn == cap) {   // as many as there are: Fire Emblem Engage's RomFS has directories of 38,000 files, and a fixed 2,048 left out the game's own under a mod
@@ -996,7 +1037,6 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
             }
             memset(&h->snap[nn], 0, sizeof *h->snap); strlcpy(h->snap[nn++].name, guest, sizeof h->snap->name);
         }
-        closedir(x);
     }
     if (!h->snap && !(h->snap = calloc(1, sizeof *h->snap))) die("rom overlay directory snapshot allocation failed");   // an empty directory: a listing all the same
     h->nsnap = nn;
@@ -1006,7 +1046,17 @@ static void dir_snapshot(dirh_t *h, const mount_t *m, const char *rest) {
         struct stat st;
         if (!stat(resolved, &st)) { if (m->ro) zf_size(AT_FDCWD, resolved, &st); h->snap[j].type = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; h->snap[j].size = S_ISDIR(st.st_mode) ? 0 : st.st_size; }
     }
-    free(resolved); free(rel); free(guest); free(parent); free(all); free(roots);
+    free(resolved); free(rel); free(parent); free(all); free(roots);
+}
+// The entry s of h's index: 1 a directory, 0 a file (and *size, when asked for), -1 gone. The RomFS list has types and sizes; a split directory's are read, following links
+static int ent_stat(const dirh_t *h, const name_ent *s, int64_t *size) {
+    if (s->dt == DT_DIR) { if (size) *size = 0; return 1; }
+    if (s->size >= 0) { if (size) *size = s->size; return 0; }
+    if (s->dt == DT_REG && !size) return 0;
+    struct stat st; if (fstatat(dirfd(h->d), s->phys, &st, 0)) return -1;
+    if (S_ISDIR(st.st_mode)) { if (size) *size = 0; return 1; }
+    if (size) { zf_size(dirfd(h->d), s->phys, &st); *size = st.st_size; }
+    return 0;
 }
 HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → opendir(3)", Result, h_fs_OpenDirectory, uint64_t *out, const char *path, int mode) {
     HP(path); DIR *d = NULL; const char *c = strchr(path, ':'); const mount_t *m = NULL;
@@ -1019,16 +1069,17 @@ HLE_FORCE("_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci", "fsp-srv → o
     if (!d) return err_res("opendir", hp);
     dirh_t *h = calloc(1, sizeof *h); h->d = d; strlcpy(h->path, hp, sizeof h->path); h->mode = mode; h->count = -1;
     if (m) { h->ro = m->ro; if (m->overlay[0]) dir_snapshot(h, m, c + 1); }
+    struct stat sp; if (h->ro && !h->snap && !fstatat(dirfd(d), SPLIT_DIR "00", &sp, 0)) h->x = dir_index_get(hp);   // a split directory: listed from its index, which has each name once
     *out = (uint64_t)h; return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl", "fsp-srv → readdir(3)", Result, h_fs_ReadDirectory, int64_t *count, DirectoryEntry *ents, uint64_t hh, int64_t max) {
     if (!hh) { *count = 0; return RES_FAIL; }
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0; struct dirent *e;
     if (h->snap) { while (n < max && h->psnap < h->nsnap) { DirectoryEntry *src = &h->snap[h->psnap++]; if (!(h->mode & (src->type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE))) continue; ents[n++] = *src; } *count = n; return RES_OK; }
-    if (h->x) {   // the RomFS list
+    if (h->x) {   // the RomFS list, or a split directory
         while (n < max && h->xi < h->x->n) {
-            const name_ent *s = &h->x->e[h->xi++]; int isdir = s->dt == DT_DIR; if (!(h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE))) continue;
-            DirectoryEntry *o = &ents[n++]; memset(o, 0, sizeof *o); strlcpy(o->name, s->guest, sizeof o->name); o->type = isdir ? ENT_DIR : ENT_FILE; o->size = s->size;
+            const name_ent *s = &h->x->e[h->xi++]; int64_t size; int isdir = ent_stat(h, s, &size); if (isdir < 0 || !(h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE))) continue;
+            DirectoryEntry *o = &ents[n++]; memset(o, 0, sizeof *o); strlcpy(o->name, s->guest, sizeof o->name); o->type = isdir ? ENT_DIR : ENT_FILE; o->size = size;
         }
         *count = n; return RES_OK;
     }
@@ -1048,7 +1099,7 @@ HLE_FORCE("_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandl
 }
 HLE_FORCE("_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE", "fsp-srv → closedir(3)", void, h_fs_CloseDirectory, uint64_t hh) {
     if (!hh) return;   // the game also closes after a failed open (handle 0): nothing to do in the original either
-    dirh_t *h = (dirh_t *)hh; if (h->d) closedir(h->d); if (h->od) closedir(h->od); free(h->snap); free(h);
+    dirh_t *h = (dirh_t *)hh; if (h->d) closedir(h->d); free(h->snap); free(h);
 }
 
 // ---------- Overloads from newer SDKs (SDK 16: MountRom without a cache, ReadFile without the bytes-read output / with read options, directory entry count) ----------
@@ -1065,7 +1116,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE", "fsp-
 HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv; directory entry count (filtered by the mode given at open, read position untouched)", Result, h_fs_DirCount, int64_t *out, uint64_t hh) {
     PATH_LOCK(); dirh_t *h = (dirh_t *)hh; int64_t n = 0;
     if (h->snap) { for (int64_t i = 0; i < h->nsnap; i++) if (h->mode & (h->snap[i].type == ENT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
-    if (h->x) { for (size_t i = 0; i < h->x->n; i++) if (h->mode & (h->x->e[i].dt == DT_DIR ? DIRMODE_DIR : DIRMODE_FILE)) n++; *out = n; return RES_OK; }
+    if (h->x) { for (size_t i = 0; i < h->x->n; i++) { int isdir = ent_stat(h, &h->x->e[i], NULL); if (isdir >= 0 && h->mode & (isdir ? DIRMODE_DIR : DIRMODE_FILE)) n++; } *out = n; return RES_OK; }
     // DM_FS_RO_DIRCOUNT_ONCE (off unless set to 1; porter install --romfs-at sd sets it, install.py CARD_ENV): a handle on a read-only mount is counted once and keeps the answer, as a read-only mount does not change while the game runs.
     // Atelier Ryza 2 asks for the count before every entry it reads (its Data/NX/Character walk at "Now Processing..."); each count is an opendir and a stat per entry, so a directory of
     // 577 entries took minutes and the walk hours from a RomFS on the SD card (FUSE over exFAT), where the game seemed to load forever (Atelier Ryza the same). Unset or 0, every call counts again as before

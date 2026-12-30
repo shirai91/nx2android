@@ -12,7 +12,7 @@
 #   settings.txt   the pause menu's first-launch defaults (the profile's setting rows, then the port's: --touch); the installer never replaces the player's own
 #   nx2a-data.json what the pack is: the game, the package, the version, the device features the profile requires (android.tsv requires), which the installer checks
 # Big trees are hard links into the extraction when the volume allows, so the pack takes no extra space; the pack is rebuilt whole when anything in it changes.
-import json, os, shutil, time
+import json, os, shutil, time, zlib
 from pathlib import Path
 
 from porter.upstream import settings_registry
@@ -23,6 +23,8 @@ OWNED = ('mods', 'RomFS', 'aoc', 'sysdata', 'RomFSmods')            # folders th
 ROMFS = 'RomFS'
 ROMFS_MODS = 'RomFSmods'
 ROMFS_LIST = 'romfs.lst'                     # the list of the RomFS (porter/romfs_list.py): the installer puts it on the device only with the RomFS on the SD card (--romfs-at sd)
+SPLIT_DIR = '.dm-split-'                    # hle_fs.c SPLIT_DIR: on the device, a big RomFS folder's files lie in subfolders of this name, which the host shows as the folder's own files
+SPLIT_FROM, SPLIT_FILES = 4096, 1024        # folders of more files than this are split on the device, into subfolders of about this many files
 
 
 def link_or_copy(src, dst):
@@ -56,6 +58,33 @@ def part_key(d, part):
     files = sorted((p.relative_to(r).as_posix(), p.stat().st_size) for p in r.rglob('*') if p.is_file())
     h = hashlib.sha256(''.join(f'{rel}\t{size}\n' for rel, size in files).encode('utf-8')).hexdigest()
     return {'files': len(files), 'bytes': sum(s for _, s in files), 'key': h}
+
+
+def split_counts(d):
+    """{RomFS folder in the pack ('RomFS/Model'): number of split subfolders} for the folders of the pack in d with more than SPLIT_FROM files of their own. {} for a pack
+    whose host does not know split folders (its manifest has no 'split')"""
+    if not (read_manifest(d) or {}).get('split'): return {}
+    base, out = Path(d), {}
+    for root, _, files in os.walk(base / ROMFS):
+        if len(files) > SPLIT_FROM: out[Path(root).relative_to(base).as_posix()] = min(1 << (len(files) // SPLIT_FILES).bit_length(), 4096)
+    return out
+
+
+def split_path(rel, counts):   # where the pack's file rel lies on the device. By a hash of the name, so files added by an update leave the others where they are while the number of
+    # subfolders stays; where it doubles about half of them get a new place (the installer pushes those again and removes the old ones)
+    folder, _, name = rel.rpartition('/')
+    n = counts.get(folder)
+    return f'{folder}/{SPLIT_DIR}{zlib.crc32(name.encode("utf-8")) % n:02x}/{name}' if n else rel
+
+
+def in_place(rel, counts):   # whether the device's file rel lies where split_path puts the pack's file of its name
+    return split_path(unsplit(rel), counts) == rel
+
+
+def unsplit(rel):   # the pack's path of a file on the device
+    folder, _, name = rel.rpartition('/')
+    up, _, last = folder.rpartition('/')
+    return f'{up}/{name}' if up and last.startswith(SPLIT_DIR) else rel
 
 
 def romfs_sizes(d):   # {path in the RomFS: size} of the pack in d, '/'-separated as the device lists them (install --romfs-at compares a folder on the device with it)
@@ -94,6 +123,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
     man = dict(title_id=profile.id, name=profile.name, package=package, version=version, display=display, language=language, requires=profile.requires,
                files=n, bytes=b, dlc=sorted(int(p.name) for p in aoc.iterdir() if p.is_dir() and p.name.isdigit()) if aoc else [],
                sysdata=sorted(p.name for p in sysdata.iterdir() if p.is_dir()) if sysdata else [], made=time.strftime('%Y-%m-%d %H:%M:%S'))
+    man['split'] = 1   # this pack's host reads split folders (hle_fs.c split_next): the installer may split its big RomFS folders on the device
     if profile_h: man['profile_h'] = profile_h
     if parts := {p: k for p in SEEDABLE if (k := part_key(tmp, p))}: man['parts'] = parts   # the content keys install's seeding compares
     (tmp / MANIFEST).write_text(json.dumps(man, indent=2), encoding='utf-8')
