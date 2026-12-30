@@ -15,7 +15,7 @@
 #include "front.h"
 
 enum { ARG_HEADER = 0x24, ARG_SUB = 0xa6, ARG_GUIDE = 0x1a8, ARG_MAXLEN = 0x3ac, ARG_MINLEN = 0x3b0, ARG_UTF8 = 0x3bd,
-       ARG_INIT_OFF = 0x3c0, ARG_INIT_LEN = 0x3c4, ARG_WORKBUF = 0x4d0,
+       ARG_INIT_OFF = 0x3c0, ARG_INIT_LEN = 0x3c4, ARG_WORKBUF = 0x4d0, ARG_WORKBUF32 = 0x4c8,   // 32-bit: ShowKeyboard sdk+0x32f08c in SDK 6.5 (the fields before it are the same)
        HEADER_N = 65, SUB_N = 129, GUIDE_N = 257 };
 #define SWKBD_RESULT_CANCELED 0x29Fu   // swkbd module 159 / description 1: the constant the SDK returns when CloseResult != 0
 
@@ -67,7 +67,7 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     swkbd_u16_to_u8((const uint16_t *)(arg + ARG_SUB), SUB_N, sub, sizeof sub);
     swkbd_u16_to_u8((const uint16_t *)(arg + ARG_GUIDE), GUIDE_N, guide, sizeof guide);
     int32_t maxlen, ilen, ioff; memcpy(&maxlen, arg + ARG_MAXLEN, 4); memcpy(&ilen, arg + ARG_INIT_LEN, 4); memcpy(&ioff, arg + ARG_INIT_OFF, 4);
-    const uint8_t *work; memcpy(&work, arg + ARG_WORKBUF, 8);
+    const uint8_t *work; if (g_is_arm32) { uint32_t a; memcpy(&a, arg + ARG_WORKBUF32, 4); work = arm32_ptr(a); } else memcpy(&work, arg + ARG_WORKBUF, 8);
     if (ilen > 0 && work) swkbd_u16_to_u8((const uint16_t *)(work + ioff), (size_t)ilen, init, sizeof init);
 
     const char *script = getenv("DM_KBD");
@@ -90,7 +90,8 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     g_swkbd_numeric_max = -1;   // the numeric box mark applies to this one time only (set by dm_textinput.c before bringing up the keyboard)
     LOG("swkbd: title '%s' initial '%s' limit %d → %s%s%s", title, init, maxlen,
         r > 0 ? "OK '" : r == 0 ? "cancel" : "no window, treated as cancel", r > 0 ? text : "", r > 0 ? "'" : "");
-    uint8_t *buf; uint64_t cap; memcpy(&buf, (uint8_t *)out, 8); memcpy(&cap, (uint8_t *)out + 8, 8);
+    uint8_t *buf; uint64_t cap;
+    if (g_is_arm32) { uint32_t w[2]; memcpy(w, out, 8); buf = arm32_ptr(w[0]); cap = w[1]; } else { memcpy(&buf, (uint8_t *)out, 8); memcpy(&cap, (uint8_t *)out + 8, 8); }
     // The text is written on a cancel too: the SDK copies the applet's text area into String whatever the close result (ReadCloseResultAndString, before ShowKeyboard looks at the result).
     // Dokyusei: Bangin' Summer reads its fresh allocation after a cancel as well: left alone it held heap leftovers, which became the name and, as invalid UTF-8, aborted the next
     // SetGuideTextUtf8
@@ -127,6 +128,12 @@ _Static_assert(offsetof(ikb_str_arg, length) == 0x3ec && offsetof(ikb_str_arg, c
 typedef void (*ikb_cb1)(const ikb_str_arg *);
 // state: what Calc returns (nn::swkbd::State as Monster Hunter Rise reads it at main+0x6fb3e6c: it finishes an entered name only when Calc returns 1 after a non-zero value):
 // 0 until initialization has finished, 1 ready / hidden, 3 shown. The hook used to return nothing, leaving w0 as whatever the host last held
+// Guest code: a 32-bit game's callback is a guest address, run through its translation, and its argument a copy on the guest stack
+static void ikb_call0(ikb_cb0 f) { if (g_is_arm32) arm32_call((uint32_t)(uintptr_t)f, 0, 0, 0, 0); else f(); }
+static void ikb_call1(ikb_cb1 f, const ikb_str_arg *a) {
+    if (!g_is_arm32) { f(a); return; }
+    uint32_t p = arm32_stack_push(a, sizeof *a); arm32_call((uint32_t)(uintptr_t)f, p, 0, 0, 0); arm32_stack_pop(sizeof *a);
+}
 static struct { const void *kb; ikb_cb0 cancel, fin_init, released, finished; ikb_cb1 enter, changed; int pending, fin_init_due, released_due, finished_due, max_len, state; } g_ikb[4];   // finished: called on the Calc after Disappear (the keyboard has closed)
 static pthread_mutex_t g_ikb_mu = PTHREAD_MUTEX_INITIALIZER;
 static int ikb_slot(const void *kb) {   // the caller holds the lock
@@ -174,9 +181,9 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
     if (i >= 0 && g_ikb[i].finished_due) { g_ikb[i].finished_due = 0; fin = g_ikb[i].finished; }
     if (i >= 0 && g_ikb[i].pending) { g_ikb[i].pending = 0; ask = 1; fn = g_ikb[i].cancel; enter = g_ikb[i].enter; changed = g_ikb[i].changed; max = g_ikb[i].max_len; }
     pthread_mutex_unlock(&g_ikb_mu);
-    if (init) init();   // guest code, called on the guest thread that called Calc (as on hardware)
-    if (rel) rel();
-    if (fin) fin();
+    if (init) ikb_call0(init);   // guest code, called on the guest thread that called Calc (as on hardware)
+    if (rel) ikb_call0(rel);
+    if (fin) ikb_call0(fin);
     if (!ask) return i >= 0 ? g_ikb[i].state : 0;
     char text[502 * 3 + 1]; int r = 0;
     if (enter) {   // as swkbd_show: DM_KBD answers without a box; the guest clock stands still while the box is up
@@ -186,12 +193,12 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
     }
     LOG("swkbd: inline keyboard %p → %s%s%s", kb, r > 0 ? "OK '" : enter ? "cancel" : "no enter callback, cancel", r > 0 ? text : "", r > 0 ? "'" : "");
     pthread_mutex_lock(&g_ikb_mu); if (g_ikb[i].kb == kb) g_ikb[i].state = 1; pthread_mutex_unlock(&g_ikb_mu);   // the keyboard closes once the text is decided or cancelled
-    if (r <= 0) { if (fn) fn(); return 1; }
+    if (r <= 0) { if (fn) ikb_call0(fn); return 1; }
     static ikb_str_arg a; memset(&a, 0, sizeof a);   // one keyboard request at a time; static keeps 1 KB off the guest stack
     size_t n = swkbd_u8_to_u16(text, max > 0 ? (size_t)max : 500, a.str, 502);
     a.length = (int32_t)n; a.cursor = (int32_t)n;
-    if (changed) changed(&a);
-    enter(&a);
+    if (changed) ikb_call1(changed, &a);
+    ikb_call1(enter, &a);
     return 1;
 }
 HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard29SetFinishedInitializeCallbackEPFvvE", "inline keyboard: records the finished-initialize callback, called on the next Calc after Initialize", void, h_ikb_SetFinInit, void *kb, ikb_cb0 fn) {
