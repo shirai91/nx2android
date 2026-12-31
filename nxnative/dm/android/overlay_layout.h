@@ -262,7 +262,7 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RATE,
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RATE, OVM_ASSIGN,
        OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
        OVM_RESUME, OVM_EXIT, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
@@ -298,7 +298,7 @@ static inline int ov_menu_tabs(void) { return dm_menu_lan_available() & 1 ? OVM_
 static inline void ov_menu_kick_rect(const float r[4], float k[4]) { k[2] = r[2] * 0.22f; k[3] = r[3] * 0.70f; k[0] = r[0] + r[2] - k[2] - r[3] * 0.25f; k[1] = r[1] + (r[3] - k[3]) / 2; }
 int dm_touch_passthrough(void);
 #define OVM_TAB_NAMES (dm_ui_zh() ? OVM_TAB_NAMES_ZH : OVM_TAB_NAMES_EN)
-#define OVM_ROWS (OVM_PER_TAB + 2)   // logical row capacity: tabs, body actions, Resume
+#define OVM_ROWS (OVM_PER_TAB + 2 + !!dm_menu_assignment_available())   // logical row capacity: tabs, body actions, Resume
 #define OVM_VISIBLE 5              // fixed-size body viewport; extra items scroll instead of shrinking all text
 #define OVM_VIEW_ROWS (OVM_VISIBLE + 2)
 #define OVM_SCROLL_UNITS 1024      // fixed-point rows for continuous dragging, with no row snapping
@@ -323,11 +323,13 @@ static inline int fpso_step(int o, int item) {   // the options after a press on
     return fpso_pack(r, p, c, l, z);
 }
 int dm_menu_external_size_available(void);
+int dm_menu_assignment_available(void);
 int dm_menu_audio_available(void);
 int dm_menu_btn_available(void);
 int dm_menu_mode_available(void);   // (front_android.c: 0 when the profile pins the operation mode, DM_OPMODE_LOCK)
 int dm_menu_rate_available(void);   // (front_android.c: 1 when the profile offers 30 and 60 fps, DM_FPS_CHOICE)
 static inline int ov_menu_item(int tab, int row) {
+    if (row == OVM_PER_TAB + 1 && dm_menu_assignment_available()) return tab == 0 ? OVM_ASSIGN : -1;
     int item = row == 0 ? OVM_TAB : row == OVM_ROWS - 1 ? OVM_RESUME : row > 0 && row < OVM_ROWS - 1 && tab >= 0 && tab < OVM_TABS ? OVM_TAB_ITEMS[tab][row - 1] : -1;
     if (item == OVM_EXTERNAL_SIZE && !dm_menu_external_size_available()) return -1;
     if (item == OVM_AUDIO && !dm_menu_audio_available()) return -1;
