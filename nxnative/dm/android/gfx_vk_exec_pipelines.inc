@@ -95,9 +95,13 @@ static void *async_pipe_thread(void *arg) {
     }
     return NULL;
 }
+// DM_VK_SYNC_PIPE_FLAT=1 (live, a profile's): a new pipeline of a pass without a depth attachment is built at once, whatever the age of its targets. Such passes put the
+// picture together (post-processing, the scene copied under the UI), and one draw left out loses the whole picture, not one object: on a clean start Atelier Ryza 3
+// showed its UI smeared over a black scene for 0.8 s when the field opened. The scene's own objects (passes with depth) still come from the background threads
 static int async_pipe(const pkey *k) {   // 1: queued (the draw is left out); under nothing (takes g_pipe_mu)
     if (!g_async_pipe || k->raster_discard || (S.sh[0] && S.sh[0]->xfb) || (S.sh[2] && S.sh[2]->xfb)) return 0;
     for (int i = 0; i < S.ncol && i < 8; i++) if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;   // (the CPU reads it: lin_back)
+    if (g_sync_pipe_flat && !P_att[8].im) return 0;
     int natt = 0, young = 0; for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
             if (g_sync_pipe_ns && g_sync_pipe_ns_used >= g_sync_pipe_ns && sync_pipe_live(tick())) { young = 1; continue; }   // over the budget
             if (g_prof_on) { static int n; if (n++ < 300) VKLOG("pipeline built here: attachment %d %ux%u nvn format %#x drawn in %llu presents in a row (shaders %016llx %016llx)", i, a->w, a->h, a->nvn_format, (unsigned long long)a->rt_frames, (unsigned long long)k->key[0], (unsigned long long)k->key[1]); }

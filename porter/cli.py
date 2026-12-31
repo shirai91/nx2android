@@ -29,7 +29,7 @@ def _parser():
     po.add_argument('--package', default='', help="the app's package instead of the profile's (a test install beside another build of the game)")
     po.add_argument('--native-keyboard', action='store_true', help='use the Android Unicode keyboard (requires JDK and Android SDK platform/build-tools)')
     po.add_argument('--external-display', action='store_true', help='build the external-screen gamepad activity (requires Android SDK platform and build-tools)')
-    po.add_argument('--fps60', action='store_true', help='60 fps: the profile\'s own frame-rate cap, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub')
+    po.add_argument('--fps60', action='store_true', help='60 fps: the profile\'s own frame-rate cap or patch, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub')
     po.add_argument('--mod', dest='mods', action='append', default=[], metavar='PATH',
                     help='a mod of yours to build in, once per mod: a folder or .zip as emulators read them (exefs/<build ID>.ips or .pchtxt code patches, a romfs '
                          'folder; Atmosphère\'s atmosphere/ layout too) or one .ips / .pchtxt file. Code patches are applied to the module of their build ID before it is '
@@ -47,7 +47,7 @@ def _parser():
                     help='multithread replay: the game\'s Vulkan commands are recorded on a thread of their own (DM_VK_MT_REPLAY=1 in env.txt), for a game whose replay '
                          'thread holds its frame rate back; it needs a port again (or env.txt edited) to turn off')
     po.add_argument('--vulkan-driver', default=None, metavar='FILE',
-                    help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno) to pack in the APK and use instead of the device\'s own driver '
+                    help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno), or a driver\'s folder (its meta.json names the library), to pack in the APK and use instead of the device\'s own driver '
                          '(DM_VK_DRIVER in env.txt); the app falls back to the device\'s driver when the library does not load. A library not named lib*.so '
                          '(vulkan.purple.so) is packed as lib<name>, the only names Android extracts. A profile with vulkan_driver turnip gets Turnip without it (porter config turnip); '
                          '"system" keeps the device\'s driver')
@@ -96,7 +96,7 @@ def _parser():
         if x is not sa: x.add_argument('--package', default='', help='the app (default: the only ported game installed)')
     dr = sub.add_parser('driver', help='another Vulkan driver for a port on the device, without the game files: its APK is rebuilt with the library and signed again (the saves stay)')
     drg = dr.add_mutually_exclusive_group(required=True)
-    drg.add_argument('library', nargs='?', help='the driver library (.so, such as Mesa\'s Turnip); the app must have been ported with --vulkan-driver once')
+    drg.add_argument('library', nargs='?', help='the driver library (.so, such as Mesa\'s Turnip) or its folder (meta.json); the app must have been ported with --vulkan-driver once')
     drg.add_argument('--system', action='store_true', help='no driver library: the device\'s own driver')
     dr.add_argument('--package', default='', help='the app (default: the only ported game installed)')
     dr.add_argument('--device', default='', help='adb serial (default: the configured device, else the only one)'); dr.add_argument('--json', action='store_true')

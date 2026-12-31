@@ -8,10 +8,12 @@
 #   requires     device features, separated by spaces: bcn (BC texture compression)
 #   sysdata      system data titles the game reads from the console's firmware, 16-digit hex title IDs separated by spaces (0100000000000802: MiiModel, the Mii heads Mario Kart 8 Deluxe builds; 0100000000000811 and 0100000000000810: the shared fonts, standard and Nintendo extension; 0100000000000814, 0100000000000813 and 0100000000000812: simplified Chinese, traditional Chinese and Korean);
 #                porter extracts each from the player's firmware dump (--firmware) into the data pack, and the host mounts it in place of its stand-in (the fonts: the host decodes them)
-#   setting      <name>=<value>, one row each: the pause menu's defaults on first launch (overlay, rumble, docked, fps, sr: super resolution, sharpness: 0..100 by 25, opacity: 20..80 by 5, stick_zone: 1 half screen, display: 0 fit, 1 fill, 2 stretch)
+#   setting      <name>=<value>, one row each: the pause menu's defaults on first launch (overlay, rumble, docked, fps, sr: super resolution, sharpness: 0..100 by 25, opacity: 20..80 by 5, stick_zone: 1 half screen, display: 0 fit, 1 fill, 2 stretch, fps_target: 30 or 60 with env DM_FPS_CHOICE=1)
 #   env          <KEY>=<VALUE>, one row each: host switches the game needs on Android (the data pack's env.txt)
 #   overlay      <tablet|phone> <control> <x> <y>: moves one control of that layout (dm/android/overlay_default.tsv) to x, y as fractions of the window
 #   romfs        raw (default) | zstd: zstd puts the RomFS files that compress in the data pack as packed files (porter/romfs_pack.py), which the host reads back
+#   romfs_list   yes (default) | no: the data pack holds a list of every RomFS directory (porter/romfs_list.py), from which the host answers listings and lookups instead of the file system with the
+#                RomFS on the SD card (porter install --romfs-at sd; not used elsewhere). A file added to the RomFS on the device by hand is not seen; mods (porter --mod) are
 # Usage: android_profile.py header <id> <out.h> (android_profile.h for the host: the gamepad layouts, written only when it changes); android_profile.py list;
 #   android_profile.py <id> [<key>] (the profile's keys, or one key's value); android_profile.py theme <id> (the gamepad theme pack porter puts in the APK)
 # From Python: import android_profile; p = android_profile.load(<id>) (None without android.tsv); p.status, p.package, p.settings, p.env, p.overlay_table();
@@ -30,6 +32,7 @@ STATUS = ('playable', 'wip', 'boots', 'experimental')
 SETTINGS = {'overlay': ('0', '1'), 'rumble': ('0', '1'), 'docked': ('0', '1'), 'fps': ('0', '1'), 'sr': ('0', '1'), 'stick_zone': ('0', '1'),   # the pause menu's settings (front_android.c settings_load)
             'display': ('0', '1', '2'),                                                             # Display: fit, fill, stretch (overlay_layout.h ov_fit)
             'opacity': tuple(str(v) for v in range(20, 81, 5)),                                    # the gamepad's, percent (overlay_layout.h OV_OPACITY_MIN..MAX)
+            'fps_target': ('30', '60'),                                                            # the pause menu's Frame rate, where the profile has DM_FPS_CHOICE=1
             'sharpness': tuple(str(v) for v in range(0, 101, 25)),                                 # super resolution's, percent by 25
             'fps_rows': tuple(str(v) for v in range(32)), 'fps_pos': tuple('0123'), 'fps_colour': tuple('01234'),   # the frame rate counter's rows (a bit each: 1 FPS, 2 SOC, 4 BAT,
             'fps_outline': tuple('01234'), 'fps_size': tuple('0123')}                                               # 8 driver, 16 graph), corner, colour, outline and size (overlay_layout.h fpso_*)
@@ -44,7 +47,7 @@ PACING = {
     'game': ['DM_FPS_TARGET=0', 'DM_ADAPTIVE_FPS=0'],       # the game's own frame limit, no governor
 }
 KINDS = {'stick_l': 'OV_STICK_L', 'stick_r': 'OV_STICK_R', 'button': 'OV_BUTTON', 'dpad': 'OV_DPAD', 'menu': 'OV_MENU'}
-SINGLE = ('status', 'tested', 'package', 'orientation', 'requires', 'sysdata', 'romfs', 'vulkan_driver', 'pacing', 'readme_name', 'readme_image', 'readme_tag')
+SINGLE = ('status', 'tested', 'package', 'orientation', 'requires', 'sysdata', 'romfs', 'romfs_list', 'vulkan_driver', 'pacing', 'readme_name', 'readme_image', 'readme_tag')
 REPEAT = ('setting', 'env', 'overlay')
 
 
@@ -116,6 +119,9 @@ class AndroidProfile:
     def romfs_zstd(self): return self.get('romfs', 'raw') == 'zstd'   # the data pack's RomFS compressed (porter/romfs_pack.py)
 
     @property
+    def romfs_list(self): return self.get('romfs_list', 'yes') == 'yes'   # the data pack holds a list of the RomFS (porter/romfs_list.py)
+
+    @property
     def settings(self):   # {'overlay': '1', ...}: the defaults the data pack's settings.txt starts with
         return dict(v.split('=', 1) for v in self.values('setting'))
 
@@ -139,6 +145,7 @@ class AndroidProfile:
         if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): bad.append(f'package {self.package!r} is not a package name')
         if self.get('orientation', 'landscape') not in ('landscape', 'any'): bad.append('orientation: landscape or any')
         if self.get('romfs', 'raw') not in ('raw', 'zstd'): bad.append('romfs: raw or zstd')
+        if self.get('romfs_list', 'yes') not in ('no', 'yes'): bad.append('romfs_list: no or yes')
         if self.vulkan_driver not in ('system', 'turnip'): bad.append('vulkan_driver: system or turnip')
         readme = [k for k in ('readme_image', 'readme_tag') if self.get(k)]
         if (readme or self.get('readme_name')) and len(readme) != 2: bad.append("readme_image and readme_tag go together (README.md's Games list and the game's own README.md, docs/gen_tables.py)")

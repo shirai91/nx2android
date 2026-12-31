@@ -1,0 +1,18 @@
+# LUNAR 2: Eternal Blue Complete (Remastered Collection) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): program 2 of LUNAR Remastered Collection (0100DCD01E9EE000), port with --program 2.
+# Own engine with CRIWARE (Sofdec films through nn::movie, VP9; the sound through its own 6-channel AudioOut: record it with DM_AUDIO_DUMP). 82 films in all, 1440x1080 (remastered), 240x208, 224x192 or 320x224 (original).
+# The collection's launcher starts the game with -R (remastered) or -O (original); without it only the remastered version could be played. DM_LAUNCH_PARAMS gives the first one, and the game's own
+# "return to the start menu" (- and + together) starts the app again with the other.
+# 2026-12-22, AYN Thor, German, Turnip Gen8 V39: played the first two films (3:14 and 2:41) to their ends in the remastered version and the first in the original, films skipped with +, and the first dialogs in both versions. A save and its loading work. Not played: battles, the overworld.
+# pacing fixed60: taken over from LUNAR 1 (0100DCD01E9EE001), which steps once per frame; not measured here.
+# Its text shader picks a glyph's page weight from a uniform table by a run-time component index, which Turnip got wrong (cut up, flickering letters): DM_VK_UBO_COMPONENT=1 reads the whole row. 2026-12-23, AYN Thor, LUNAR 2: "Return to launcher" on the title screen is cut up without it and whole with it.
+# Its frame limiter (main+0x6d440) reads the clock in a loop until the next frame: a big core at full load. DM_TICK_NAP=100: 690 instead of 2,243 M CPU cycles a second on the title screen, same display intervals.
+status	playable
+tested	1.0.3 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.lunar2
+orientation	landscape
+pacing	fixed60
+env	DM_LAUNCH_PARAMS=-R|-O
+env	DM_VK_UBO_COMPONENT=1
+env	DM_TICK_NAP=100
+readme_image	docs/images/lunar-2-eternal-blue.jpg
+readme_tag	v0.5.1

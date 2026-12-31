@@ -2,11 +2,11 @@
 
 Games with no official Android version, from the games nxnative tested on Mac or iPhone (2026-10-29) and our own ports. A checked game has an `android.tsv` here; which ones play and how well: the README's [Games](../README.md#games).
 
-Left out because they have an official Android release: Unpacking (ported here anyway), Balatro, Raging Loop, Baba Is You, BALL x PIT, Blasphemous, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition, Ghost Trick: Phantom Detective, Sea of Stars, Stardew Valley, and Absolum (Android on 2026-11-05), and Layton's Mystery Journey DX+ (ported here anyway).
+Left out because they have an official Android release: Unpacking (ported here anyway), Balatro, Raging Loop, Baba Is You, BALL x PIT, Blasphemous, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition, Ghost Trick: Phantom Detective, Sea of Stars, Stardew Valley, Absolum (Android on 2026-11-05), Layton's Mystery Journey DX+ (ported here anyway), and FINAL FANTASY VI (ported here anyway).
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**182 / 222 ported**
+**190 / 230 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -19,8 +19,12 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
 - [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
 - [x] ASTRONEER · `0100E63013E60000`
+- [x] Atelier Escha & Logy: Alchemists of the Dusk Sky DX · `0100E5600EE8E000`
+- [x] Atelier Resleriana: The Red Alchemist & the White Guardian · `01000F9020CD4000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · playable
+- [x] Atelier Ryza 3: Alchemist of the End & the Secret Key DX · `0100A4C023B34000` · playable
+- [x] Atelier Sophie: The Alchemist of the Mysterious Book DX · `0100D8701421C000`
 - [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `0100544020572000`
 - [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `010054A020574000`
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
@@ -45,6 +49,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Digimon Story Cyber Sleuth: Complete Edition · `010014E00DB56000` · profile here
 - [x] Disco Elysium - The Final Cut · `01006C5015E84000`
 - [x] Divinity: Original Sin 2 - Definitive Edition · `010027400CDC6000`
+- [x] Dōkyūsei: Bangin' Summer - Home Edition · `01008DB0202DA000`
 - [x] Donkey Kong Country Returns HD · `01009D901BC56000`
 - [ ] Donkey Kong Country: Tropical Freeze · `0100C1F0051B6000` · upstream profile
 - [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000`
@@ -56,6 +61,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
 - [x] FINAL FANTASY TACTICS - The Ivalice Chronicles · `010038B015560000` · profile here
+- [x] FINAL FANTASY VI · `0100AA001415E000`
 - [ ] FINAL FANTASY X/X-2 HD Remaster · `0100BC300CB48000` · upstream profile
 - [x] Fire Emblem Engage · `0100A6301214E000`
 - [x] Fire Emblem: Three Houses · `010055D009F78000` · 60 fps with 1.2.0
@@ -87,6 +93,8 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Logic Pic · `0100ADE018E72000`
 - [x] Lonely Mountains: Downhill · `0100A0C00E0DE000` · Retroid Pocket 6 / PurpleVK; brief visual glitches
 - [x] Luigi's Mansion 3 · `0100DCA0064A6000` · profile here · 60 fps with 1.4.0
+- [x] LUNAR 2: Eternal Blue Complete (Remastered Collection) · `0100DCD01E9EE002`
+- [x] LUNAR: Silver Star Story Complete (Remastered Collection) · `0100DCD01E9EE001`
 - [x] Magical Girl Witch Trials · `01006C5027060000`
 - [ ] Mario + Rabbids Kingdom Battle · `010067300059A000` · upstream profile
 - [ ] Mario + Rabbids Sparks of Hope · `0100317013770000` · upstream profile
@@ -134,7 +142,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Picross S Genesis & Master System Edition · `010089701567A000`
 - [x] Picross S Namco Legendary Edition · `010015101DEF8000`
 - [x] Picross S SNK Classics & NEOGEO Edition · `0100122023706000`
-- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 / PurpleVK only; Pixel rendering issues
+- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 (PurpleVK) and Odin 3 (Turnip); Pixel rendering issues
 - [x] Picross S2 · `0100C9600A88E000`
 - [x] Picross S3 · `010079200D330000`
 - [x] Picross S4 · `0100C250115DC000`

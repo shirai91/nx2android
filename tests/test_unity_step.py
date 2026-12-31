@@ -40,6 +40,40 @@ int main(void) {
 }
 """
 
+TICK = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define LOG(...) do { } while (0)
+enum { FPS_F32, VSYNCS_I32, MS_F32, SEC_F32, FPS_I32, UNITY_STEP };
+#define NLOCKS 2
+static const struct { const char *build, *what; uint64_t ptr_off; uint32_t field; uint8_t kind, copies; uint32_t ptr2; uint8_t inst; } k_locks[NLOCKS] = {
+    {"b", "a frame limit", 0, 0, VSYNCS_I32, 1, 0, 0}, {"b", "the step", 0, 8, UNITY_STEP, 1, 0, 0}};
+static uint8_t g_mem[16];
+static struct { const char *name, *build_id; uint8_t *base; } g_mod[1] = {{"main", "b", g_mem}};
+static int g_nmod = 1, g_nimp, g_target, g_steps; static const char *g_choice;
+static const char *env(const char *n) { return !strcmp(n, "DM_FPS_CHOICE") ? g_choice : NULL; }
+#define getenv env
+static int rd(uint64_t a, void *out, size_t n) { memcpy(out, (void *)(uintptr_t)a, n); return 1; }
+static void imp_load(const char *b) { (void)b; }
+static void imp_tick(uint8_t *b, int t) { (void)b; (void)t; }
+static void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; }
+static int dm_pacing_target(const char **src) { *src = "test"; return g_target; }
+static float ms_want(int fps) { return 1000.0f / (float)fps; }
+static void unity_step(uint64_t a) { if (a == (uint64_t)(uintptr_t)g_mem + 8) g_steps++; }
+@CODE@
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+int main(int argc, char **argv) {
+    int32_t v = 2; memcpy(g_mem, &v, 4); (void)argc; g_choice = argv[1][0] == '1' ? "1" : NULL; g_target = atoi(argv[2]);
+    dm_fps_lock_tick(); dm_fps_lock_tick(); memcpy(&v, g_mem, 4);
+    CHECK(g_steps == 2); CHECK(v == (g_target == 60 ? 1 : 2));   // the step runs at every target; the limit is written only for a target
+    g_target = 60; dm_fps_lock_tick(); memcpy(&v, g_mem, 4);
+    CHECK(g_steps == 3); CHECK(v == (g_choice || atoi(argv[2]) ? 1 : 2));   // the pause menu's Frame rate row
+    puts("ok"); return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
 class UnityStep(unittest.TestCase):
@@ -53,6 +87,18 @@ class UnityStep(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_step_runs_with_no_frame_rate_target(self):
+        src = SRC.read_text(encoding='utf-8').replace('\r\n', '\n')
+        code = src[src.index('void dm_fps_lock_tick(void) {'):]; code = code[:code.index('\n}\n') + 3]
+        with tempfile.TemporaryDirectory(prefix='nx2a-unity-step-') as tmp:
+            c = Path(tmp) / 'tick.c'; c.write_text(TICK.replace('@CODE@', code), encoding='utf-8')
+            exe = c.with_suffix('.exe' if os.name == 'nt' else '')
+            r = subprocess.run(['cc', '-std=gnu11', '-O1', str(c), '-o', str(exe)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for choice, target in (('0', '0'), ('1', '0'), ('0', '30'), ('0', '60'), ('1', '30')):
+                r = subprocess.run([str(exe), choice, target], capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, f'choice {choice}, target {target}: ' + r.stdout + r.stderr)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,23 @@
+# FINAL FANTASY VI (Pixel Remaster) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"). Unity 2020.3.37f1 IL2CPP on SDK 14.3.0, NVN; subsdk0 is NintendoSDK_movie.
+# 3,757 shaders, all translated; the surveyed profile ran at once, no patch needed. nxnative has the same game as v458752 (the same three build IDs); its notes gave the size of the alias region.
+# AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15), update 1.2.1 (v393216), German, handheld, Turnip Gen8 V39-patched, 2026-12-19:
+# - every screen from the launch on (logos, the autosave notice, the title), a new game, the opening and the march with its credits to the end without a press, Narshe, four battles, the menu and settings;
+#   the autosave and the quick save load after the app was killed. No [RED] lines.
+# - 60 fps at interval 1 as on the Switch, or 30: it steps by the time that really passed (five tiles of walking in 1.00-1.02 s at 60 and 1.07 s at 30, a tile's end rounded up to a frame), so
+#   game.tsv has fps_ceiling 30 and DM_FPS_CHOICE offers 60 in the pause menu. Standing in Narshe: 4.2 billion cpu cycles in 10 s at 30 against 9.3 at 60 (the cpu time is longer at 30, at a much lower
+#   clock); the GPU needs about 1 ms a frame. Battles at 30 hold p99 33.5 ms on screen.
+# - DM_SVC_SPIN=0: about 2% fewer cpu cycles at 30 (three pairs of 8 s: 3.21-3.24 against 3.29-3.34 billion).
+# - Sound goes through nn::audio AudioOut (record it with DM_AUDIO_DUMP): 572 s at 60 and 649 s mostly at 30 with no repeated blocks, 0 underruns.
+# - Loading a save aborted in the SDK in one start of the first release build (2026-12-19): no gap for a thread's stack in the 256 MB stack region; game.tsv has 2 GB now (mem_stack there).
+#   After it ten starts that load the quick save and 21 loads in a row from the game's own menu, no abort. The game makes thread-pool workers in each load and retires them when idle; the footprint
+#   went from 1.2 to 2.2 GB over those loads while the alias region stayed at 1.49 GB mapped (not followed further).
+# Not played: anything past the first streets of Narshe, docked mode, the touch gamepad; the system's Vulkan driver was not tried.
+status	playable
+tested	1.2.1 AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Android 15)
+package	org.nx2a.finalfantasyvi
+orientation	landscape
+pacing	fixed30
+env	DM_FPS_CHOICE=1
+env	DM_SVC_SPIN=0
+readme_image	docs/images/final-fantasy-vi.jpg
+readme_tag	v0.5.1

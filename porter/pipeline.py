@@ -7,7 +7,8 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_pack, toolchain
+from porter.driver import library as driver_lib
+from porter import config, datapack, dumps, fpslocker, install, mods, paths, profiles, product_cache, romfs_list, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, settings_registry, trinity, uepak
@@ -65,7 +66,7 @@ class Options:
     program: int = 0                   # --program N: program N of a multi-program application, its own app (title ID + N; inputs)
     experimental: bool = False         # a game not ported to Android yet: a provisional profile from upstream's survey (or a copy of its iOS profile), status experimental
     package: str = ''                  # the app's package instead of the profile's (a test install beside another build of the game)
-    fps60: bool = False                # 60 fps: the profile's own frame-rate cap, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
+    fps60: bool = False                # 60 fps: the profile's own frame-rate cap or patch, else the build's FPSLocker-Warehouse config (porter/fpslocker.py)
     mods: list = None                  # the player's mods (--mod, once each): code patches and RomFS files (porter/mods.py)
     aspect: str = ''                   # the picture's aspect, W:H, when a mod makes the game draw a wider scene into its 16:9 frame (DM_PRESENT_ASPECT)
     vulkan_driver: Path = None         # an arm64 Vulkan driver (Mesa's Turnip) packed in the APK and used instead of the system's (DM_VK_DRIVER, dm/android/gfx_vk_core.c)
@@ -253,6 +254,15 @@ def registered_patches():
     return out
 
 
+def profile_fps60(title_id, build):
+    """The code cuts that take a build of the game's main from 30 to 60 fps, applied with --fps60 only: FPS60 = {build ID: [(offset, original bytes, new bytes, reason)]} of the
+    repository profile's patches.py, applied after its CUTS (the original bytes are those the CUTS left); [] without any"""
+    p = DM / 'games' / title_id / 'patches.py'
+    if not p.is_file(): return []
+    spec = importlib.util.spec_from_file_location('porter_fps60', p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, 'FPS60', {}).get(build, [])
+
+
 def lost_patches(builds, exefs, mods, table=None):
     """The modules of a derived port whose build has no registered patch while the profile's tested builds of it have some: the rewriter applies a module's patches by its build ID
     only, so the module runs without them. Unpacking's base game v0 ships sdk 2d369d99… (no cuts until GitHub issue #26) where update 2.01's sdk 357efc19… has the node-area and
@@ -329,9 +339,8 @@ class Port:
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom); stack_headroom_gb(o.stack_headroom)   # an offset or headroom out of range fails now, not after the shaders
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
-        if o.vulkan_driver:
-            o.vulkan_driver = Path(o.vulkan_driver).expanduser().resolve()
-            if not o.vulkan_driver.is_file() or o.vulkan_driver.suffix != '.so': raise BuildError(f'--vulkan-driver: not a .so library: {o.vulkan_driver}')
+        if o.vulkan_driver:   # a .so, or a driver's folder with its meta.json (porter/driver.py library)
+            o.vulkan_driver, about = driver_lib(o.vulkan_driver); say(f'Vulkan driver: {about}')
         if o.pipelines:   # the prewarm reads it beside the device's own record (gfx_vk_exec_pipelines.inc prewarm_start): checked here, so a wrong file fails the port, not the boot
             o.pipelines = Path(o.pipelines).expanduser().resolve()
             head = o.pipelines.read_bytes()[:8] if o.pipelines.is_file() else b''
@@ -624,11 +633,13 @@ class Port:
         self.ue3_why = 'UE3 packages need the game decoder' if any(self.ue3_packages.values()) else ''
         # Game Freak's GFPAKs and Trinity packs with Oodle entries: the game's own decoder, in the Mac host this repository builds when the port runs on a Mac (mac_oodle, no
         # device needed) and on the Android device otherwise (device_oodle); PKZ packs still need the Mac host, on any machine
-        self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
+        self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and any(k in src['oodle_packs'][1] for k in ('GFPAK', 'Trinity', 'Frostbite')) else ''
         # The Mac host runs the game's own arm64 code natively and is built with the Xcode command-line tools, so it is taken only where both can run: an Intel Mac, or a Mac
         # without the tools (the app ships no toolchain and the Setup tab does not check for one), keeps the device route and its adb requirement, which works there today
         mac_host = sys.platform == 'darwin' and nsp.apple_silicon() and bool(shutil.which('xcrun'))
         self.oodle_mac = bool(self.oodle_why) and mac_host
+        if 'Frostbite' in self.oodle_why and not self.oodle_mac:   # its shaders are single resources deep in the bundles: only the split itself knows which, so there is no device job for them yet
+            raise BuildError(f"{self.app_name}'s shaders ({self.oodle_why}) are decoded by the game's own code in the Mac host: port it on a Mac with Apple silicon and the Xcode command-line tools")
         if self.oodle_why and sys.platform == 'darwin' and not self.oodle_mac:
             say('the Mac host cannot be built here (it needs a Mac with Apple silicon and the Xcode command-line tools): the shaders are decoded on the Android device, '
                 'so this port needs adb')
@@ -1133,7 +1144,7 @@ class Port:
             nsp.swap_in(out, dest); nsp.rmtree(tmp)
             say(f'{v}: decoded {len(files):,} UE3 packages')
 
-    # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
+    # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows) or code cuts (FPS60 in its patches.py), else the community's FPSLocker config of the build ----
     def fps_unlock(self):
         self.fps_env, self.fps_files = [], {}
         self.env.pop('DM_PATCHES_EXTRA', None)
@@ -1144,7 +1155,13 @@ class Port:
         if self.g.get('fps_target', '0') != '0':
             self.fps_env = ['DM_FPS_TARGET=60']; PROG.end('the game profile\'s own frame-rate cap (fps_target), at 60'); return
         img, bid = fpslocker.nso_image(self.game / 'ExeFS/main')
-        src = fpslocker.url(self.g.id, bid); d = self.aw / 'fpslock'; d.mkdir(exist_ok=True); cache = d / f'{bid[:16].upper()}.yaml'
+        d = self.aw / 'fpslock'; d.mkdir(exist_ok=True)
+        cuts = profile_fps60(self.g.id, bid)
+        if cuts:   # the profile's own code bytes for 60 (FPS60 in its patches.py): the rewriter's cuts, as an FPSLocker config's below. The game itself then asks for 60 and one vsync a frame
+            (d / 'patches.py').write_text(fpslocker.cuts_file(bid, cuts, f'the game profile\'s FPS60 table (dm/games/{self.g.id}/patches.py)'), encoding='utf-8', newline='\n')
+            self.env['DM_PATCHES_EXTRA'] = str(d / 'patches.py')
+            PROG.end(f'the game profile\'s own 60 fps patch, {len(cuts)} code cut(s)'); return
+        src = fpslocker.url(self.g.id, bid); cache = d / f'{bid[:16].upper()}.yaml'
         PROG.set(step='fetching the FPSLocker-Warehouse config')
         try: text = fpslocker.fetch(self.g.id, bid)
         except OSError as e:
@@ -1370,12 +1387,17 @@ class Port:
             nf, npk, raw, out = romfs_pack.pack_tree(romfs, self.aw / 'romfs_zstd' / self.pkg_ver, self.o.jobs, progress=lambda d, t: PROG.set(step='compressing the RomFS', done=d, total=t, unit='B'))
             say(f'RomFS compressed: {npk:,} of {nf:,} files packed, {raw / 2**30:.1f} GB → {out / 2**30:.1f} GB on the device')
             romfs, zenv = self.aw / 'romfs_zstd' / self.pkg_ver, ['DM_ROMFS_ZSTD=1']
+        list_files = {}
+        if self.ap.romfs_list and (self.game / 'RomFS').is_dir():   # unless android.tsv has romfs_list no: made from the extraction, so a packed file is listed with its original size
+            lst = self.aw / datapack.ROMFS_LIST; PROG.set(step='listing the RomFS')
+            if romfs_list.write(self.game / 'RomFS', lst): list_files = {datapack.ROMFS_LIST: lst}   # no env.txt row: the installer adds it, only for a RomFS on the SD card (install.py)
+            else: say('[RED] no RomFS list: a file name in the RomFS has a tab or a line break; with the RomFS on the SD card the app reads the directories from the file system')
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=romfs, shaders=self.dmsv,
                              aoc=self.aoc, sysdata=self.sysdata, romfs_mods=getattr(self, 'mod_romfs', []), language=self.lang, languages=self.languages, package=self.package,
                              env=self.fps_env + font_env + zenv + (['DM_VK_MT_REPLAY=1'] if self.o.mt_replay else [])
                              + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else []) + ([f'DM_PRESENT_ASPECT={self.o.aspect}'] if self.o.aspect else [])
                              + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else []), settings=TOUCH_SETTINGS if self.o.touch else None,
-                             files={**self.fps_files, **font_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
+                             files={**self.fps_files, **font_files, **list_files, **({'vk_pipelines.seed.bin': self.o.pipelines} if self.o.pipelines else {})}, profile_h=getattr(self, 'profile_h', None),
                              progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
         PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')

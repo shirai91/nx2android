@@ -1,6 +1,12 @@
 # The rewriter's patches of Nintendo SDK module builds (sdk), which several games can ship: dm/tools/patch_nso.py applies those of a module's NSO build ID, whatever the game.
 # A patch of a game's own module (main) goes in its profile's patches.py (dm/games/<id>/patches.py). CUTS as described in patch_nso.py ("Registered patches")
 CUTS = {
+  # SDK 22.2.0 sdk (EA SPORTS FC 27): the same node area cut as Engage's below. Frostbite's VirtualAlloc reserves 264 regions, 2.8 GB, in its first minute, which the 1 GB node area pushed past the
+  # alias region (from nxnative)
+  'fed212d6e0963706f9f4b16ea5d65879': [
+    (0x14df00, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
+    (0x14df6c, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
+  ],
   # Fire Emblem Engage 2.0.0 (v327680) sdk: AddressRegionManager node area 0x3fe00000 (about 1 GB) → 0x3e00000 (62 MB).
   # The constructor (sdk+0x346420) carves the node area out of the start of the alias region (a unit heap of 0x30-byte nodes, mapped only as used) before AllocateAddressRegion hands out regions.
   # The hardware alias region is 64 GB, so the 1 GB does not matter there; the host's alias region is only 5.375 GB (iOS caps a single reservation at 6 GB), and after StandardAllocator's 3.14 GB block (1 GB aligned)
@@ -217,6 +223,13 @@ CUTS = {
   # main's caller then memsets the absent region (CRASH sig=11 at sdk+0x56e25c, memset from main+0xbabfdc). At sdk+0x1423ec the constructor carves the node area (the limit at
   # +0x1423fc, the occupied length at +0x142468, both mov wN,#0x3fe00000)
   'cff74470477c5fc65bb2538fd4a72441': [
+    (0x1423fc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
+    (0x142468, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
+  ],
+  # Atelier Resleriana: The Red Alchemist & the White Guardian 1.4b (v524288) sdk (SDK 19.3.5, Unity 2022.3.56f1): the same node area cut. nninitStartup hands pool − used (3.14 GB) to
+  # StandardAllocator as one address region; after the 1 GB node area Unity's own regions ran out of the 4.375 GB alias region 0.6 s after launch (0x1803, 0.19 GB mapped) and the game
+  # crashed. The constructor is at sdk+0x1423ec, the offsets of the other SDK 19.3 builds (the only matches of either encoding in the module)
+  '191086db0c8bb8477a320ccd7942a254': [
     (0x1423fc, '08fca752', '087ca052', 'AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000'),
     (0x142468, '09fca752', '097ca052', 'AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000'),
   ],

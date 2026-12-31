@@ -1,0 +1,24 @@
+# Atelier Sophie: The Alchemist of the Mysterious Book DX on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Gust's engine (KTGL) on NVN, SDK 10.6.0, update 1.0.3 (v196608); 853 shaders, all translated. game.tsv started as porter's provisional profile.
+# The one fault on the way: the app crashed at the end of the intro movie (a null read at sdk+0x56c44): the movie player asks GetAudioOutPlayedSampleCount there, which the host
+# did not have (now in dm/host/hle_audio.c). With it the intro and the opening movie both end in the game.
+# AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13, underclocked), Turnip Gen8 V39-patched, handheld, English (the game has no German), 2026-12-19, a short test of about
+# 35 minutes driven by DM_CTL: the intro movie, the title, a new game's opening, the atelier, the menus, the first synthesis, the scenes in the town, the opening movie, the field in
+# front of the atelier; a save, a restart and loading it; six starts without a crash; controller keys (adb) in the title and load menus.
+# 30 fps in 3D and 60 fps in the menus then, as the game sets them (its present interval; since 2026-12-22 the choice below); GPU 8.5-10 ms a frame in front of the atelier, 4.7 ms in it; at most 1.55 GB of memory.
+# One [RED] line: the yield watchdog on the resource loader's thread (S_IO_RSC_LOAD_CHANNEL, 26,000 yields a second for 30 s across the scene changes), the game's own polling, no effect seen.
+# Not played: battles, gathering, walking in the town, later chapters, docked mode, the on-screen gamepad, the system's Vulkan driver.
+status	playable
+tested	1.0.3 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.ateliersophie
+orientation	landscape
+readme_image	docs/images/atelier-sophie-dx.jpg
+readme_tag	v0.5.1
+# Gust's KTSL voices stream from looping buffers and a catch-up frame replays 20 ms of them (Atelier Yumia, Atelier Ryza DX). Without this row the Thor rendered about 45 catch-ups a second
+# (1,735 in 42 s); with it 45-48 at start-up and none after, and a recording (DM_AUDREN_DUMP, 264 s, 166 s of it with sound) has no repeated block
+env	DM_AUDREN_CATCHUP_FRAMES=200
+# 30 fps by default, in the menus too, and 60 in the pause menu (game.tsv: present_interval display, fps_ceiling 30). Checked on the AYN Thor on 2026-12-22: a 0.8 s walk in the atelier ends
+# at the same spot at 30 and at 60, twice each; 60 holds there (frame time p50 16.7 / p95 19.0 ms); CPU cycles over 4 s, three pairs: 2.77 G at 30, 3.91 G at 60 (29% less at 30).
+# The intro movie played to its end without a press, its sound is the file's own (correlation 1.0000 at ten places)
+pacing	fixed30
+env	DM_FPS_CHOICE=1

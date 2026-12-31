@@ -83,6 +83,12 @@ python -m porter driver --system --package org.nx2a.supermario3dworld
 
 `--system` goes back to the device's own driver. How it works: [ARCHITECTURE.md](ARCHITECTURE.md#the-port).
 
+`--vulkan-driver`, `porter driver` and the GUI's **Vulkan driver** field (its **Folder…** button) also take a driver's folder as driver packages ship it (Turnip builds for AdrenoTools and emulators): porter packs the library its `meta.json` names (`libraryName`) and logs the driver's name, version and author; a folder without `meta.json` must hold one `.so`.
+
+```
+python -m porter port "D:\Games\NEO" --vulkan-driver "D:\Drivers\Turnip_Gen8_V39_Patched"
+```
+
 ### Host update
 
 `porter host` brings a port on the device to this checkout's host (the runtime: Vulkan backend, front end, Horizon services), also without the game's files: its `libdmhost.so` is built again from the profile (a few seconds) and installed over the app (the saves stay):

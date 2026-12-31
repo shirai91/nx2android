@@ -1,0 +1,16 @@
+# LUNAR: Silver Star Story Complete (Remastered Collection) on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android"): program 1 of LUNAR Remastered Collection (0100DCD01E9EE000), port with --program 1.
+# Own engine with CRIWARE (Sofdec films through nn::movie, VP9; the sound through its own 6-channel AudioOut: record it with DM_AUDIO_DUMP). 96 films in all, 1440x1080 (remastered), 240x208, 224x192 or 320x224 (original).
+# The collection's launcher starts the game with -R (remastered) or -O (original); without it only the remastered version could be played. DM_LAUNCH_PARAMS gives the first one, and the game's own
+# "return to the start menu" (- and + together) starts the app again with the other.
+# 2026-12-22, AYN Thor, German, Turnip Gen8 V39: played the opening and the first story film to their ends in both versions, the walk at Dyne's statue, a save and its loading in both versions (they share the slots), and the switch between the versions. Not played: towns, battles, the overworld.
+# pacing fixed60: the game steps once per frame. Held at 30 fps a 0.8 s walk covers about half the way and the logos take twice as long, so neither a 30 fps choice nor the governor's steps fit.
+# Its text shader picks a glyph's page weight from a uniform table by a run-time component index, which Turnip got wrong (cut up, flickering letters): DM_VK_UBO_COMPONENT=1 reads the whole row. 2026-12-23, AYN Thor, LUNAR 2: "Return to launcher" on the title screen is cut up without it and whole with it. LUNAR 1 had the same fault; with the key the text of its title menu is whole.
+status	playable
+tested	1.0.3 AYN Thor (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.lunar1
+orientation	landscape
+pacing	fixed60
+env	DM_LAUNCH_PARAMS=-R|-O
+env	DM_VK_UBO_COMPONENT=1
+readme_image	docs/images/lunar-silver-star-story.jpg
+readme_tag	v0.5.1

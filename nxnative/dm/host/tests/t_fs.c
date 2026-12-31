@@ -48,9 +48,16 @@ int main(void) {
     snprintf(rom, sizeof rom, "%s/rom", root); snprintf(overlay, sizeof overlay, "%s/overlay", root); snprintf(rdata, sizeof rdata, "%s/data", rom); snprintf(odata, sizeof odata, "%s/data", overlay);
     mkdir(rom, 0755); mkdir(overlay, 0755); mkdir(rdata, 0755); mkdir(odata, 0755);
     snprintf(fn, sizeof fn, "%s/same", rdata); put(fn, "base"); snprintf(fn, sizeof fn, "%s/same", odata); put(fn, "overlay"); snprintf(fn, sizeof fn, "%s/base", rdata); put(fn, "only-base"); snprintf(fn, sizeof fn, "%s/over", odata); put(fn, "only-overlay");
+    enum { MANY = 5000 }; for (int i = 0; i < MANY; i++) { snprintf(fn, sizeof fn, "%s/n%04d", rdata, i); put(fn, "x"); }   // (before the mount: the RomFS is indexed at its first use)
     setenv("DM_ROMFS", rom, 1); setenv("DM_ROMFS_OVERLAY", overlay, 1); CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK, "mount RomFS with two layers (base + overlay)");
     CHECK(read_fs("rom:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "the overlay file wins"); CHECK(read_fs("rom:/data/base", got, sizeof got) && !strcmp(got, "only-base"), "falls back to the base when the overlay lacks the file");
     uint64_t rh; CHECK(h_fs_OpenFile(&rh, "rom:/data/same", MODE_WRITE) == RES_FAIL, "the two-layer mount refuses writes");
+    // a directory listing under an overlay (a mod) has every file of the game's own RomFS, however many, and a file both have once
+    { uint64_t dh; int64_t cnt = 0, got_n = 0, k = 0; int same_n = 0, base_n = 0, over_n = 0, many = 0; static DirectoryEntry de[64];
+      CHECK(h_fs_OpenDirectory(&dh, "rom:/data", DIRMODE_FILE) == RES_OK && h_fs_DirCount(&cnt, dh) == RES_OK, "list a directory of two layers");
+      while (h_fs_ReadDirectory(&k, de, dh, 64) == RES_OK && k) for (int64_t i = 0; i < k; i++) { got_n++; same_n += !strcmp(de[i].name, "same") && de[i].size == 7; base_n += !strcmp(de[i].name, "base"); over_n += !strcmp(de[i].name, "over"); many += de[i].name[0] == 'n' && de[i].size == 1; }
+      h_fs_CloseDirectory(dh);
+      CHECK(cnt == MANY + 3 && got_n == cnt && many == MANY && same_n == 1 && base_n == 1 && over_n == 1, "every name once (%lld counted, %lld read, %d of %d), the overlay's file with its own size", (long long)cnt, (long long)got_n, many, MANY); }
     g_nmnt = 0;
     snprintf(save, sizeof save, "%s/save", root); snprintf(work, sizeof work, "%s.work", save);
     mkdir(save, 0755); snprintf(p, sizeof p, "%s/a", save); put(p, "old");

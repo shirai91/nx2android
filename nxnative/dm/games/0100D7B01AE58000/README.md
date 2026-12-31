@@ -7,8 +7,8 @@
 |---|---|
 | Status | **playable** |
 | Title ID | `0100D7B01AE58000` |
-| Tested with nx2android | `v0.4.0` |
-| Tested build and device | v65536 Retroid Pocket 6 (Adreno 740, Android 13); PurpleVK-public git-62ac221a33 |
+| Tested with nx2android | `v0.5.1` |
+| Tested build and device | v65536 AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, Turnip) |
 | App package | `org.nx2a.t0100d7b01ae58000` |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
@@ -27,23 +27,26 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- Not recorded.
+- 60 fps on the AYN Odin 3, with no late frames.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | Retroid Pocket 6 (Adreno 740, Android 13); PurpleVK-public git-62ac221a33 | Adreno 740 | PurpleVK | 1.0.1 (v65536) | `v0.4.0` | playable |
+| AYN Odin 3 | Adreno 830 | Turnip Gen8 V39-patched | 1.0.1 (v65536), all 8 DLC | `v0.5.1` | playable |
 
 Tested on the Retroid Pocket 6 with PurpleVK.
 
 What was tested:
 
-- Menu and puzzle verified.
+- Retroid Pocket 6: menu and puzzle verified.
+- AYN Odin 3, in German: the logos and the title, a puzzle solved, a DLC puzzle opened, the save loaded after a restart, sound, controller and touch.
+- Not played: Mega, Clip and Color Picross, big puzzles, two players, docked mode.
 
 ## Options
 
-- Tested with the PurpleVK Vulkan driver (`--vulkan-driver`).
+- Tested with the PurpleVK driver (Adreno 740) and the Turnip driver (Adreno 830), both set with `--vulkan-driver`.
 
 ## Quirks and known issues
 

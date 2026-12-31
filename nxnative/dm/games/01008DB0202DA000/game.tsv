@@ -1,0 +1,39 @@
+# Dōkyūsei: Bangin' Summer - Home Edition (Artemis Engine), SDK 17.5.1, update v65536 = 1.0.1. Values from the survey, checked by a run on the AYN Thor.
+
+# ---- Identity ----
+title_id	01008DB0202DA000
+program_id	01008DB0202DA000
+
+# ---- App ----
+name	Dōkyūsei: Bangin' Summer - Home Edition
+ipa	DokyuseiBanginSummer.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v65536	1.0.1	main=0aa9806584b963819c8af916c008992e	subsdk1=f9dcd2fe370d6b4dad715e507901ffd2	sdk=282204d780682f470007d79e22acaa0d
+package	v65536
+shader_versions	v65536
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (GLSLC), subsdk2 (NintendoSDK_OpenGL)
+modules	main subsdk1 sdk
+romfs_marker	root.pfs
+# (.004: a mod's archive, which the engine reads beside the game's own .000, .001 and .050)
+zip_store	.000:.001:.004:.050:.mp4:.pfs:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB − 544 MB of bss (counted as used memory): a 2816 MB heap region
+mem_reserve	0xe0000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Pacing ----
+# The game presents at interval 1 (60 fps on the Switch) and steps by the time that really passed, so a ceiling can hold it at 30 (android.tsv offers both).
+fps_ceiling	30
+
+# ---- Shader split ----
+shader_groups	/movie/=movie
+shader_note	Dōkyūsei: Bangin' Summer - Home Edition shaders (none: OpenGL ES)

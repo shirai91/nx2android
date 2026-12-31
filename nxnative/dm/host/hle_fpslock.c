@@ -167,20 +167,23 @@ void dm_fps_lock_tick(void) {
         }
         if (!nrow && !g_nimp) return;
         int t = dm_pacing_target(&src);   // dm_pacing.c
-        if (!t) { int n = 0;
-                  for (int r = 0; r < nrow; r++) if (k_locks[rows[r]].kind == UNITY_STEP) rows[n++] = rows[r]; else LOG("main: %s left as the game sets it (%s)", k_locks[rows[r]].what, src);
-                  nrow = n;
+        if (!t) { const char *c = getenv("DM_FPS_CHOICE"); int n = 0;
+                  for (int r = 0; r < nrow; r++) if (k_locks[rows[r]].kind != UNITY_STEP) LOG("main: %s left as the game sets it (%s)", k_locks[rows[r]].what, src);
                   if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src);
-                  if (!nrow) return; }
+                  if (!c || c[0] != '1') {   // with the pause menu's Frame rate row a target can still come (below); without it only the rows that need none stay
+                      for (int r = 0; r < nrow; r++) if (k_locks[rows[r]].kind == UNITY_STEP) rows[n++] = rows[r];
+                      nrow = n; if (!nrow) return; } }
         target = t; state = 0;
     }
-    if (g_nimp) { imp_tick(base, target); return; }
+    { const char *s; int t = dm_pacing_target(&s); if (t) { target = t; src = s; } }   // the pause menu's Frame rate changes it while the game runs (DM_FPS_CHOICE)
+    if (g_nimp) { if (target) imp_tick(base, target); return; }
     for (int r = 0; r < nrow; r++) {
         int k = rows[r]; uint64_t obj = (uint64_t)(uintptr_t)base;
         if (k_locks[k].ptr_off && (!rd((uint64_t)(uintptr_t)(base + k_locks[k].ptr_off), &obj, sizeof obj) || !obj)) continue;   // not created yet
         if (k_locks[k].ptr2 && (!rd(obj + k_locks[k].ptr2, &obj, sizeof obj) || !obj)) continue;   // the class's static fields not allocated yet
         if (k_locks[k].inst && (!rd(obj, &obj, sizeof obj) || !obj)) continue;   // the singleton not made yet
         if (k_locks[k].kind == UNITY_STEP) { unity_step(obj + k_locks[k].field); continue; }
+        if (!target) continue;   // no frame limit chosen yet
         for (int c = 0; c < k_locks[k].copies; c++) {
             uint64_t a = obj + k_locks[k].field + 4 * (uint64_t)c; uint32_t cur, want; char was[16];
             if (!rd(a, &cur, sizeof cur)) break;
