@@ -41,7 +41,7 @@ typedef struct { int stage, index; uint64_t addr, size; } p_bind_buf;
 static struct { p_bind_buf ssbo[6][16], ubo[6][16]; uint64_t tex[6][256], img[6][8], samp[6][128]; } S;
 static uint32_t g_dispatch[3], g_draw_binst;
 static uint64_t g_set_epoch = 1;
-static int g_x_nodrvc;
+static int g_x_nodrvc, g_tblmemo;   /* DM_VK_TABLE_SETMEMO off, as by default */
 static uint64_t g_c2h[6]; static int g_c2fast;   /* c2 by its slots: off, the content-hashed path under test (on in c2_verify) */
 static int g_c2_check; static uint64_t g_c2_checked, g_c2_bad, g_c2_hit, g_c2_put, g_drv_content;
 #define VKLOG(...) ((void)0)

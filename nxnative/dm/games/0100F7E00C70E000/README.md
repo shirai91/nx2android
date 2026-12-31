@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `0100F7E00C70E000` |
-| Tested with nx2android | `v0.5.0` |
+| Tested with nx2android | `v0.5.1` |
 | Tested build and device | v327680 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip) |
 | App package | `org.nx2a.hogwartslegacy` |
 
@@ -19,7 +19,7 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 | `DM_SHADER_LMEM_HANDLES=1` | 1 = translator takes a texture or image handle the game's compiler spilled to local memory (STL/LDL) from the c[2] word stored there, instead of dropping the … |
 | `DM_VK_X_FENCES=1` | submissions signal a ring of fences instead of a timeline semaphore, as on a Vulkan 1.1 driver without timeline semaphores (the Adreno 618 / 619 of 2021, issue … |
 | `DM_GPU_TURBO=need` | "auto" or 1: ask the GPU for its high clocks while the game is GPU-bound; "need": only while the game is held below its target; unset or 0 = no |
-| `DM_VK_TABLE_SETMEMO=1` | 1 = a shader whose only uniform-memory reads are texture tables keeps its stage set memo too: the next draw with the same bindings, constant buffers and table … |
+| `DM_VK_TABLE_SETMEMO=1` | 1 = the texture table memo (gfx_vk_exec_descriptors.inc): a texture table in a uniform buffer is read in one piece (ubo_table), an entry with the handle of the … |
 | `DM_VK_FDZ=0` | no fragment-depth variants: draws that test a depth buffer a fragment shader wrote through `gl_FragDepth` (in the last two presents) normally get a variant of … |
 | `TU_DEBUG=sysmem` | - |
 | `DM_AUDREN_CATCHUP_FRAMES=0` | catch-up frames (a frame rendered on the updating thread when nothing was rendered since the last update) only while fewer than this many frames have been … |

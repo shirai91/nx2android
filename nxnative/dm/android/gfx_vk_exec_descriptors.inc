@@ -393,8 +393,8 @@ static void drv_shared(int st, int bank, VkBuffer *buf, VkDeviceSize *off, int d
         uint8_t *p = vk_scratch(0x1000, V.props.limits.minUniformBufferOffsetAlignment, buf, off); drv_segment(st, bank, p, 0);
         g_c2c[k].h = h; g_c2c[k].epoch = g_set_epoch; g_c2c[k].b = *buf; g_c2c[k].o = *off; g_c2c[k].p = p; g_c2_put++; return;
     }
-    if (!bank && st != 5) {
-        // A graphics stage's bank 0 by what drv_segment builds it from: the stage, its storage bindings and the base instance, compared in full. Built in 4 KB and hashed
+    if (!bank && st != 5 && g_tblmemo) {
+        // DM_VK_TABLE_SETMEMO=1 (profile). A graphics stage's bank 0 by what drv_segment builds it from: the stage, its storage bindings and the base instance, compared in full. Built in 4 KB and hashed
         // over 0x648 bytes for each stage of each draw, it was ~7% of stage_set (Hogwarts Legacy outside, 1,850 draws a frame on an Odin 3).
         // DM_VK_X_NODRVC: a copy every time, kept as the content path keeps its own (the next lookup finds the newest)
         static struct { uint64_t epoch; VkBuffer b; VkDeviceSize o; uint64_t k[33]; } g_b0c[512];
@@ -721,12 +721,12 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, VkDescri
             // Hogwarts Legacy's largest stage: fourteen 64-entry 2D arrays, a 512-entry cube array and its scalars (1436, game.tsv android_ubo_tex_array_len); even a scalar after them needs a capacity check, never a truncated write.
             if (nii + (uint32_t)cnt > sizeof ii / sizeof *ii) die("[RED] [vk] image descriptor array exceeds capacity");
             if (g_x_arrayover && b->kind == RK_TEX_UBO && b->count > 1) array_over_check(st, s, b);
-            static uint32_t tw[TBL_MAX]; int tbl = b->kind == RK_TEX_UBO && b->count > 1 && ubo_table(st, b, cnt, tw);
+            static uint32_t tw[TBL_MAX]; int tbl = g_tblmemo && b->kind == RK_TEX_UBO && b->count > 1 && ubo_table(st, b, cnt, tw);   // (DM_VK_TABLE_SETMEMO: off, each word by ubo_word)
             // An entry with the handle of the one before it gets that entry's descriptor: tex_desc_for answers a handle the same way twice in a row (its view cache, the
             // sampler of the handle or of the binding). Unused entries of Hogwarts Legacy's tables all hold one 1x1 filler texture: each looked the view and the sampler
             // up again (tex_desc_for and samp_for, ~19% of its replay thread). Not while a lookup logs (DM_VK_TRACE, DM_VK_LOG_FS), notes framebuffer reads
             // (DM_VK_FEEDBACK_COPY, one note per entry) or redirects them, or in variant 3 (no textures)
-            int rep = b->kind == RK_TEX_UBO && b->count > 1 && !g_tracing && !g_x_logfs && !g_fb_redirect && g_var_now != 3 && !(g_coll_st >= 0 && fb_copy_on());
+            int rep = g_tblmemo && b->kind == RK_TEX_UBO && b->count > 1 && !g_tracing && !g_x_logfs && !g_fb_redirect && g_var_now != 3 && !(g_coll_st >= 0 && fb_copy_on());
             int tmo = tbl && rep && g_td_off < 0 && g_watch_off < 0 && !g_x_listpasses && !g_order_keep;   // (the table memo above)
             uint64_t tmh = 0, tg = 0, sg = 0, tsq = 0; int tsid = 0; const tm_ent *te = NULL;
             if (tmo) { if (g_tm_epoch != g_set_epoch) { g_tm_used = 0; g_tm_epoch = g_set_epoch; }

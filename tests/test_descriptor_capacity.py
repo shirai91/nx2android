@@ -84,7 +84,7 @@ static int g_x_arrayover;   // DM_VK_ARRAY_OVER: off here, array_over_check is n
 // The texture table path (gfx_vk_exec_descriptors.inc): ubo_table reads no table in one piece here, so the table memo is never reached and tables read word by word
 enum { TBL_MAX = 1024, MEMO_TBL = 16, TM_SLOTS = 1 };
 static int ubo_table(int st, const dmsv_bind *b, int cnt, uint32_t *w) { (void)st; (void)b; (void)cnt; (void)w; return 0; }
-static int g_tracing, g_fb_redirect, g_var_now, g_coll_st = -1, g_x_listpasses, g_order_keep, g_x_setverify;
+static int g_tblmemo, g_tracing, g_fb_redirect, g_var_now, g_coll_st = -1, g_x_listpasses, g_order_keep, g_x_setverify;
 static uint64_t g_x_logfs, g_tvc_hit, g_tm_hit, g_tm_bad, g_set_epoch = 1, g_tm_epoch, g_tex_gen, g_samp_gen; static long long g_td_off = -1, g_watch_off = -1; static uint32_t g_tm_used;
 static int fb_copy_on(void) { return 0; }
 typedef struct { uint64_t stamp; int nums; } tm_ent;

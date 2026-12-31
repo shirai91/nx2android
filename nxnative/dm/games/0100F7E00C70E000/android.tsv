@@ -1,14 +1,15 @@
 # Hogwarts Legacy on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
-# Unreal Engine 4.27.2 on SDK 17.5.4, update 1.0.5 (v327680). Profile migrated from Peanuts Native; being brought up (experimental).
+# Unreal Engine 4.27.2 on SDK 17.5.4, update 1.0.5 (v327680). Experimental.
 status	experimental
 package	org.nx2a.hogwartslegacy
 orientation	landscape
 tested	v327680 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13, Turnip)
 readme_image	docs/images/hogwarts-legacy.jpg
-readme_tag	v0.5.0
-# The sdk's Opus decoder read main's own libopus tables (voices and music muffled): the hardware Opus decoder decodes with main's libopus (dm/host/hle_codec.c)
+readme_tag	v0.5.1
+# Voices and music were muffled: main and the sdk both export libopus's tables (eMeans: 100 bytes of floats in main, 25 bytes of int8 in the sdk), and the loader
+# binds the sdk's decoder to main's tables (the first module's definition wins). The hardware Opus decoder decodes with the libopus main exports (dm/host/hle_codec.c)
 env	DM_OPUS_GAME=1
-# Niagara GPU simulation shaders reload texture and image handles from local memory: the translator follows them (BindlessElimination.ForwardLocalHandles)
+# Niagara GPU simulation shaders reload texture and image handles from local memory: the translator follows them (Optimizations/LocalMemoryHandles.cs)
 env	DM_SHADER_LMEM_HANDLES=1
 # Frame rate, AYN Odin 2 (Turnip): in the first gameplay section, before these four lines, a frame took 45-46 ms (p50, 20-22 fps), of which vkQueueSubmit blocked 22.6 ms; GPU p50 about
 # 30 ms, about 1,100 draws. The lines are Rune Factory: Guardians of Azuma's (dm/games/01003AF0200B0000/android.tsv; DRAGON QUEST XI S also sets DM_VK_X_FENCES and TU_DEBUG=sysmem),
@@ -19,7 +20,7 @@ env	DM_VK_X_FENCES=1
 # the GPU at its high clocks only while frames fall below the target or miss the display (Rune Factory: a steady 30 fps with the turbo). Held all the time it
 # cost ~1.1 W outside the castle (Odin 3, the courtyard before Hogsmeade): 4.4 W with it, 3.3 W with the GPU's own clocks (660 MHz, ~50% busy), p95 34 ms both
 env	DM_GPU_TURBO=need
-# Draws with the same texture tables keep their descriptor set (stage memo for tex_ubo table shaders)
+# The texture table memo: draws with the same texture tables take their descriptors without looking each entry up, and keep their descriptor set (stage_set)
 env	DM_VK_TABLE_SETMEMO=1
 # no fragment-depth shader variants, so Adreno's early depth test stays on (Rune Factory's character creator: GPU p50 26.4 → 16.8 ms)
 env	DM_VK_FDZ=0

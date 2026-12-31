@@ -1,5 +1,5 @@
 # kind: evidence  Hogwarts Legacy shaders (Unreal Engine shader code archives in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
-# column 5 records where each key first appears; no PC shader pairing supplied
+# column 5 records where each key first appears; this game has no PC version to pair with
 package	index	stage	dm_ctl_sha16	source
 ps_game.bin	0	pixel	5a40e73bcdbba9f7	/ue_shaders/ShaderArchive-Phoenix_Chunk0-SF_GLSL_SWITCH.ushaderbytecode#UE0
 vs_game.bin	0	vertex	2b96485082388647	/ue_shaders/ShaderArchive-Phoenix_Chunk0-SF_GLSL_SWITCH.ushaderbytecode#UE1
