@@ -21,6 +21,7 @@ typedef struct vkimg {
     struct vkimg *fb_twin;
     unsigned family_formats,family_closed; uint32_t pix;
     int format,content;
+    uint64_t last_serial;
 } vkimg_t;
 static unsigned written,uploads,created,dropped;
 static unsigned char retired[16384];
@@ -49,6 +50,10 @@ static uint64_t dirty_stamp=1;
 static uint64_t nvn_dirty_now(void) {return dirty_stamp;}
 static uint64_t pkg_hash(const uint8_t *mem,size_t size) {(void)size;return mem[0];}
 static const char *g_pkg_part_env;
+static uint64_t g_pkg_n;   // packaged uploads (gfx_vk_tex.c's count for the replay's line): only compared before and after here
+static int g_reuse_left;   // DM_VK_LOG_REUSE: off
+static void reuse_log(const vkimg_t *im,const tex_t *t,uint64_t prev,int pk0,int gw0,int rel0,int first,const char *what) {(void)im;(void)t;(void)prev;(void)pk0;(void)gw0;(void)rel0;(void)first;(void)what;}
+static int vk_log3d(const vkimg_t *im) {(void)im;return 0;}   // DM_VK_LOG_3D: nothing logged
 static int last_since_set;
 static const char *fixture_getenv(const char *name) {
     if (!strcmp(name, "DM_VK_PKG_PART")) return g_pkg_part_env;

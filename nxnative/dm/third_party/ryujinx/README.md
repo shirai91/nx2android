@@ -51,6 +51,20 @@ Android standalone geometry translation can now supply `gs_passthrough_mask`: th
   its reflection acknowledgement prevent a stale translator from silently
   skipping the baseline or the optimization; absent switches leave the pass off.
   Not yet in `dm/gfx/tools/dmsh_xlate_bin`; Android builds from this source.
+- Hogwarts Legacy bring-up (2026-12, Android; marked `nxnative:` in the code):
+  - `IGpuAccessor.QueryTextureArrayLengthFromBuffer(slot, SamplerType)`: an overload that
+    takes the texture's type and, by default, answers as the one without it.
+    `BindlessToArray` calls it with `texOp.Type`, so a game profile can give 2D, 3D and
+    cube arrays different lengths (`android_ubo_tex_array_len`, read by
+    `dm/gfx/tools/dmsh_xlate/Program.cs`).
+  - `Translation/Optimizations/LocalMemoryHandles.cs`, called by `Optimizer.RunPass`
+    after `GlobalToStorage` when `DM_SHADER_LMEM_HANDLES=1`: a bindless handle loaded
+    from local memory at a constant offset is replaced by the constant buffer word that
+    every store to that offset writes (followed through phis and through copies from
+    other local memory offsets). Only where the shader's other functions write no local
+    memory (`TranslatorContext` passes this in), and every store must use a constant
+    offset. `BindlessElimination.IsTableWord` and `PhiLeaves` are `internal` for it.
+    Off, translation is unchanged.
 
 The shader translation tool in `dm/gfx/tools/dmsh_xlate` references them to translate the original Switch shaders to SPIR-V.
 

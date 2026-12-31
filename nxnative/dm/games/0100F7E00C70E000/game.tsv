@@ -1,0 +1,63 @@
+# Game profile of Hogwarts Legacy (Switch, update 1.0.5 = v327680)
+# Format: see dm/games/README.md
+# Avalanche Software / Warner Bros. Games. Unreal Engine 4.27.2 (EpicGames+UnrealEngine-4_27_2 in main) with its desktop renderer (SF_GLSL_SWITCH shaders); SDK 17.5.4, NVN, Wwise, Bink.
+# Made from the provisional profile that scripts/build_ipa_from_nsp.py wrote from our survey of the update (dm/games/profile_guess.py); the rows after it were added in the Android bring-up.
+# Status: experimental on Android (android.tsv)
+
+# ---- Identity ----
+title_id	0100F7E00C70E000
+program_id	0100F7E00C70E000
+
+# ---- App ----
+name	Hogwarts Legacy
+ipa	HogwartsLegacy.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+# Only the update is registered: its shader code archives are the ones the shader tables come from
+build	v327680	1.0.5	main=0c00fc37b0610fbdb2cf73aed0cc73e7	subsdk0=d0c48eef6dc2f1e7ac8b8dd5b5b03a60	sdk=1ea0b9fe6cd6867b18e374a5d53d7950
+package	v327680
+shader_versions	v327680
+
+# ---- Files ----
+# main imports from subsdk0 (NintendoSDK_movie) and sdk
+modules	main subsdk0 sdk
+romfs_marker	Phoenix/Content/Paks/pakchunk10-Switch.ucas
+zip_store	.bk2:.pak:.png:.ttf:.ucas:.utoc:.metallib
+
+# ---- Memory ----
+# As profile_guess.py sets them for Unreal: nninitStartup reserves a 62 GB address region, of which FMallocBinned3 takes 37 GB, so the alias region is 64 GB (address space only on
+# Android, docs/reference/memory.md); 256 MB stacks
+mem_reserve	0x1030000000
+mem_alias	0x1008000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Input ----
+# The right stick turns the camera: the full pad layout
+pad_layout	full
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	Hogwarts Legacy shaders
+# Material shaders take a texture from a word of the material's uniform buffer and its sampler from a separate word of the driver table c2. Off, those bindings get no slot and read 0:
+# the character creator's student and the world came out black
+android_ubo_tex_c2_sampler	on
+# Arrays of shadow maps and material textures indexed per pixel (shader f80a82b5ea3cbaa6): without NonUniform the Adreno reads one element for a whole wave, dark squares on rocks and walls
+android_nonuniform_arrays	on
+# Texture arrays whose handles the shaders read from a uniform buffer; the translator makes them 32 long unless set here (DM_VK_ARRAY_OVER=1 logs an index past the end).
+# 3D (ambient volumes): a 784-entry table; the Grand Staircase hall uses entries up to 86 (pass shader 2c0708e9517601f7), and clamped to 31 the screen turned red at one camera angle.
+# Cube (reflection captures): a 512-entry table, entries up to 152 in deferred lighting and translucency; clamped, walls and robes in the stairwells took one capture's light (sepia).
+# 2D (material textures): 40-entry tables in the base pass (0f7fdcfbd0b662f4); four masked depth shaders read a table of 150. Longer arrays make more descriptor sets too large to memoize
+# (at 3d=256, 35 of the 3,559 shaders with such an array)
+android_ubo_tex_array_len	3d=256 2d=64 cube=512 29eb6cfd7d042cd6:2d=160 4ad66b996ddd05c3:2d=160 424f9a1d48b98604:2d=160 767735395d896423:2d=160
+
+# ---- Frame rate ----
+# The game presents at interval 2 (30 fps, as on the Switch); --fps60 does not apply
+fps60	off
+# The Switch device profile turns dynamic resolution on (r.DynamicRes.OperationMode=2, 33.33 ms budget). The NVN RHI converts GPU timestamps at 615,384,615 ticks a second
+# (main+0x19e1c20, stored to main+0xa2a2b50); counted at the host's 19.2 MHz it reads the GPU time 32 times too short and never lowers the resolution. 614.4 MHz ticks give the real time
+gpu_tick_rate	614.4

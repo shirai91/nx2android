@@ -13,6 +13,8 @@ import host_cc             # noqa: E402
 
 EXTRA_CORE_SOURCES = (
     'third_party/ryujinx/src/Ryujinx.Graphics.Shader/IntermediateRepresentation/Operand.cs',
+    'third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs',
+    'third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/LocalMemoryHandles.cs',
 )
 
 

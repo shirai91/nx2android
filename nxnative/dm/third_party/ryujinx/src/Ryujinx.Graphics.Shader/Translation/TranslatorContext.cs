@@ -275,6 +275,9 @@ namespace Ryujinx.Graphics.Shader.Translation
 
             HelperFunctionManager hfm = new(funcs, Definitions.Stage);
 
+            // nxnative: the functions that store to l[], for LocalMemoryHandles (DM_SHADER_LMEM_HANDLES)
+            HashSet<int> localMemoryWriters = LocalMemoryHandles.Enabled ? LocalMemoryHandles.FindWriters(cfgs, resourceManager.LocalMemoryId) : null;
+
             for (int i = 0; i < functions.Length; i++)
             {
                 ControlFlowGraph cfg = cfgs[i];
@@ -311,7 +314,7 @@ namespace Ryujinx.Graphics.Shader.Translation
                         Options.Flags,
                         ref usedFeatures);
 
-                    Optimizer.RunPass(context);
+                    Optimizer.RunPass(context, LocalMemoryHandles.IsSoleWriter(localMemoryWriters, i));
                     TransformPasses.RunPass(context);
                 }
 

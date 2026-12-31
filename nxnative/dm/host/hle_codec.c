@@ -24,6 +24,57 @@ static int opus_inner(const void *hw) {
     return *(uint8_t *const *)((const uint8_t *)hw - 8) == vt;
 }
 static void *opus_soft(const void *hw) { void *s = objmap_get(hw); if (!s && opus_inner(hw)) return (void *)hw; if (!s) die("Opus decoder %p was not initialized by the host", hw); return s; }
+// DM_OPUS_GAME=1 (settings.tsv; set by a game's android.tsv): the single-stream C interface of the hardware decoder runs on the libopus that the game links into its own
+// module, not on the sdk's. Why (Hogwarts Legacy): speech, music and cutscene audio all came out muffled through the sdk's decoder. main and sdk both export libopus's
+// data tables under the plain libopus names (eMeans is 100 bytes of float in main, 25 bytes of int8 in sdk), and the loader binds each name to the first module in load
+// order that defines it (loader.c), that is main. The sdk's fixed point decoder so read floating point tables. The game's own decoder goes with its own tables.
+// Each decoder object keeps one host block in objmap: rate, channel count, and the libopus decoder state right after them. The switch acts only when a module other than
+// sdk exports all four functions of own_opus_names; else the sdk path below stays (logged once).
+enum { OWN_OPUS_SIZE, OWN_OPUS_INIT, OWN_OPUS_DECODE, OWN_OPUS_CTL, OWN_OPUS_FNS };
+static const char *const own_opus_names[OWN_OPUS_FNS] = {"opus_decoder_get_size", "opus_decoder_init", "opus_decode", "opus_decoder_ctl"};
+static void *own_opus_fn[OWN_OPUS_FNS];
+static int own_opus_active;
+struct own_opus { int rate, channels, ready, unused; _Alignas(16) unsigned char state[]; };
+static void own_opus_resolve(void) {
+    const char *e = getenv("DM_OPUS_GAME");
+    if (!e || !atoi(e)) return;
+    const char *owner = NULL;
+    for (int i = 0; i < OWN_OPUS_FNS; i++) {
+        void *f = guest_sym(own_opus_names[i]); module_t *m = f ? module_of(f) : NULL;
+        if (!m || !strcmp(m->name, "sdk")) { LOG("codec: DM_OPUS_GAME: no game module exports %s; the sdk's software decoder stays", own_opus_names[i]); return; }
+        own_opus_fn[i] = f; owner = m->name;
+    }
+    own_opus_active = 1;
+    LOG("codec: DM_OPUS_GAME: the hardware Opus decoder runs on the libopus exported by %s", owner);
+}
+static int own_opus_on(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, own_opus_resolve); return own_opus_active; }
+// The decoder block of hw, or NULL for a decoder the C interface did not initialize (the class path: its state is the software one at this+8, opus_inner)
+static struct own_opus *own_opus_of(const void *hw) { return own_opus_on() && !opus_inner(hw) ? objmap_get(hw) : NULL; }
+static int own_opus_init(void *hw, int rate, int ch) {
+    int (*size_of)(int) = own_opus_fn[OWN_OPUS_SIZE]; int (*init)(void *, int32_t, int) = own_opus_fn[OWN_OPUS_INIT];
+    free(objmap_del(hw));   // initialized again without a Finalize: a fresh decoder, as the sdk path reinitializes its state in place
+    int bytes = size_of(ch);
+    struct own_opus *d = calloc(1, sizeof *d + (size_t)(bytes > 0 ? bytes : 0));
+    d->rate = rate; d->channels = ch;
+    d->ready = bytes > 0 && init(d->state, rate, ch) == 0;
+    objmap_put(hw, d);
+    return d->ready ? 0 : 8;   // 8: what the sdk answers for a rate or channel count it does not take
+}
+// One packet as the sdk's DecodeOpusInterleaved takes it: an 8-byte header (the payload size, big-endian, then the encoder's final range), then the Opus payload.
+// The sdk's results: 0 decoded, 6 the input is shorter than its header says, 4 libopus failed (or the decoder never initialized).
+static int own_opus_decode(struct own_opus *d, size_t *consumed, int *samples, int16_t *out, size_t out_size, const uint8_t *in, size_t in_size) {
+    if (!in || in_size < 8) return 6;
+    uint32_t payload = 0;
+    for (int i = 0; i < 4; i++) payload = payload << 8 | in[i];
+    if (payload > in_size - 8) return 6;
+    if (!d->ready) return 4;
+    int (*decode)(void *, const uint8_t *, int32_t, int16_t *, int, int) = own_opus_fn[OWN_OPUS_DECODE];
+    int frames = decode(d->state, in + 8, (int32_t)payload, out, (int)(out_size / sizeof(int16_t) / (size_t)d->channels), 0);
+    if (frames < 0) return 4;
+    if (consumed) *consumed = 8 + (size_t)payload;
+    if (samples) *samples = frames;
+    return 0;
+}
 HLE_FORCE("_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii", "hwopus service; work buffer computed for the software decoder", size_t, h_codec_HwOpusWorkSize, int rate, int ch, int option) {
     (void)option; size_t (*f)(int, int) = opus_fn("_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii"); return f(rate, ch);
 }
@@ -34,25 +85,32 @@ HLE_FORCE("_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEii", "hwopus servi
 }
 HLE_FORCE("_ZN2nn5codec29InitializeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeEiiPvmi", "hwopus service; replaced by the software OpusDecoder", int, h_codec_HwOpusInit,
           void *hw, int rate, int ch, void *buf, size_t size, int option) {
+    if (own_opus_on()) return own_opus_init(hw, rate, ch);
     (void)option; int (*f)(void *, int, int, void *, size_t) = opus_fn("_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm");
     void *s = objmap_get(hw); if (!s) { s = calloc(1, SOFT_OPUS_STATE); objmap_put(hw, s); }
     return f(s, rate, ch, buf, size);
 }
 HLE_FORCE("_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", void, h_codec_HwOpusFini, void *hw) {
+    if (own_opus_of(hw)) { free(objmap_del(hw)); return; }
     void (*f)(void *) = opus_fn("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE");
     void *s = objmap_del(hw); if (s) { f(s); free(s); } else if (opus_inner(hw)) f(hw);
 }
 HLE_FORCE("_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusRate, const void *hw) {
+    struct own_opus *d = own_opus_of(hw); if (d) return d->rate;
     int (*f)(const void *) = opus_fn("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec34GetHardwareOpusDecoderChannelCountEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusCh, const void *hw) {
+    struct own_opus *d = own_opus_of(hw); if (d) return d->channels;
     int (*f)(const void *) = opus_fn("_ZN2nn5codec26GetOpusDecoderChannelCountEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec24ResetHardwareOpusDecoderEPNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", void, h_codec_HwOpusReset, void *hw) {
+    struct own_opus *d = own_opus_of(hw);
+    if (d) { int (*ctl)(void *, int, ...) = own_opus_fn[OWN_OPUS_CTL]; if (d->ready) ctl(d->state, 4028); return; }   // 4028: OPUS_RESET_STATE
     void (*f)(void *) = opus_fn("_ZN2nn5codec16ResetOpusDecoderEPNS0_15OpusDecoderTypeE"); f(opus_soft(hw));
 }
 HLE_FORCE("_ZN2nn5codec33DecodeOpusInterleavedWithHardwareEPNS0_23HardwareOpusDecoderTypeEPmPiPsmPKvm", "hwopus service; software OpusDecoder", int, h_codec_HwOpusDecode,
           void *hw, size_t *consumed, int *samples, int16_t *out, size_t out_size, const void *in, size_t in_size) {
+    struct own_opus *d = own_opus_of(hw); if (d) return own_opus_decode(d, consumed, samples, out, out_size, in, in_size);
     int (*f)(void *, size_t *, int *, int16_t *, size_t, const void *, size_t) = opus_fn("_ZN2nn5codec21DecodeOpusInterleavedEPNS0_15OpusDecoderTypeEPmPiPsmPKvm");
     return f(opus_soft(hw), consumed, samples, out, out_size, in, in_size);
 }

@@ -50,6 +50,9 @@ HLE_FORCE("_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCer
 // ---------- nsd: offline (nifm is in hle_ldn.c) ----------
 // EnvironmentIdentifier = char[8]: retail environment "lp1"
 HLE_FORCE("_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE", "server environment name: retail lp1", void, h_nsd_EnvId, char *out) { memset(out, 0, 8); memcpy(out, "lp1", 3); }
+// Asked which server environment the application runs against, the SDK opens nsd:a and nsd:u, which the host does not serve, and Hogwarts Legacy
+// aborts with 0xe8d. Answered here as retail (enum value 1), the environment GetEnvironmentIdentifier above names "lp1".
+HLE_FORCE("_ZN2nn3nsd35GetApplicationServerEnvironmentTypeEv", "nsd: application environment answered as retail (1), no nsd service opened", uint32_t, h_nsd_AppEnv, void) { return 1; }
 
 // ---------- friends: newer SDK overloads ----------
 HLE_FORCE("_ZN2nn7friends12SetAllocatorEPFPvmEPFvS1_mE", "friends library allocator; no session is created, ignored", void, h_fr_SetAlloc, void *a, void *f) { (void)a; (void)f; }

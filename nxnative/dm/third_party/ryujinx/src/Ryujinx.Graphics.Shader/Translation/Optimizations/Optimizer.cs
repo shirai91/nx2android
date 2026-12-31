@@ -7,7 +7,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
     static class Optimizer
     {
-        public static void RunPass(TransformContext context)
+        // nxnative: soleLocalMemoryWriter, whether no other function of the shader stores to its local memory (LocalMemoryHandles)
+        public static void RunPass(TransformContext context, bool soleLocalMemoryWriter = false)
         {
             for (int blkIndex = 0; blkIndex < context.Blocks.Length; blkIndex++)
             {
@@ -19,6 +20,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             // TODO: Some of those are not optimizations and shouldn't be here.
 
             GlobalToStorage.RunPass(context.Hfm, context.Blocks, context.ResourceManager, context.GpuAccessor, context.TargetLanguage);
+
+            if (LocalMemoryHandles.Enabled)
+            {
+                LocalMemoryHandles.RunPass(context.Blocks, context.ResourceManager, context.GpuAccessor, soleLocalMemoryWriter);   // nxnative: DM_SHADER_LMEM_HANDLES
+            }
 
             bool hostSupportsShaderFloat64 = context.GpuAccessor.QueryHostSupportsShaderFloat64();
 

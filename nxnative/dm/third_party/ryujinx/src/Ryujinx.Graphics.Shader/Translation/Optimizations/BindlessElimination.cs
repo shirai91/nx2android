@@ -247,7 +247,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return combined;
         }
 
-        private static bool IsTableWord(Operand operand)   // a c[2] word that can name a texture (not one of the separate sampler table: a sampler word alone, on a path the read does not take, is no candidate)
+        internal static bool IsTableWord(Operand operand)   // a c[2] word that can name a texture (not one of the separate sampler table: a sampler word alone, on a path the read does not take, is no candidate)
         {
             return operand.Type == OperandType.ConstantBuffer && operand.GetCbufSlot() == NvnTextureBufferIndex && !IsSamplerWord(operand);
         }
@@ -306,7 +306,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         }
 
         // The values a phi can take, through the phis it merges (each visited once).
-        private static List<Operand> PhiLeaves(Operand operand)
+        internal static List<Operand> PhiLeaves(Operand operand)
         {
             List<Operand> leaves = new();
             HashSet<PhiNode> visited = new();

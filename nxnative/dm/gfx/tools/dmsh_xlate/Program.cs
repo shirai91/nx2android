@@ -51,6 +51,18 @@ static class SwshXlate
         public ReadOnlySpan<ulong> GetCode(ulong address, int minimumSize) => MemoryMarshal.Cast<byte, ulong>(new ReadOnlySpan<byte>(_code)[(int)address..]);
         public int QuerySamplerArrayLengthFromPool() => 32;
         public int QueryTextureArrayLengthFromBuffer(int slot) => 32;
+        // Job "tex_array_len" (shader_vk.py, the game profile's android_ubo_tex_array_len): {type: length} for the bindless arrays whose handles are in a game uniform buffer, not c[2].
+        // The translator clamps the index to the length. Hogwarts Legacy's reflection captures are cube textures in a table of 512 handles, indexed up to 152, and its ambient volumes
+        // 3D textures in one of 784; at 32 the indices past 31 all read element 31, and the castle stairwells turned sepia
+        public int QueryTextureArrayLengthFromBuffer(int slot, SamplerType type) =>
+            slot != 2 && _job["tex_array_len"] is JsonObject t && t[TexTypeName(type)] is JsonNode n ? (int)n : QueryTextureArrayLengthFromBuffer(slot);
+        static string TexTypeName(SamplerType t) => (t & (SamplerType.Mask | SamplerType.Array | SamplerType.Multisample)) switch
+        {
+            SamplerType.Texture1D => "1d", SamplerType.Texture1D | SamplerType.Array => "1darray", SamplerType.TextureBuffer => "buffer",
+            SamplerType.Texture2D => "2d", SamplerType.Texture2D | SamplerType.Array => "2darray", SamplerType.Texture2D | SamplerType.Multisample => "2dms",
+            SamplerType.Texture2D | SamplerType.Multisample | SamplerType.Array => "2dmsarray", SamplerType.Texture3D => "3d",
+            SamplerType.TextureCube => "cube", SamplerType.TextureCube | SamplerType.Array => "cubearray", _ => "",
+        };
         public int QueryTextureArrayLengthFromPool() => 32;
 
         string Get(string table, int slot) => _job[table] is JsonObject t && t[slot.ToString()] is JsonNode n ? (n is JsonObject o ? (string)o["type"] : (string)n) : null;
