@@ -60,6 +60,9 @@ void front_screen_match(int fps) { (void)fps; }
 
 // ---------------- the app ----------------
 static ANativeActivity *g_act;
+static jmethodID g_toggle_external_method;
+static _Atomic int g_auto_external = -1;
+int dm_auto_external(void) { return atomic_load(&g_auto_external); }
 static jmethodID g_audio_menu_method;
 static jmethodID g_external_size_menu_method;
 int dm_menu_audio_available(void) { return g_audio_menu_method != NULL; }
@@ -918,6 +921,13 @@ static void *lan_name_entry(void *a) {
     dm_lan_set_name(b); settings_save(); lan_refresh(); dm_overlay_redraw();
     return NULL;
 }
+JNIEXPORT void JNICALL Java_org_nx2a_ExternalActivity_externalPolicyState(JNIEnv *env, jclass cls, jint state) {
+    (void)env; (void)cls;
+    if (atomic_exchange(&g_auto_external, state) != state) {
+        atomic_fetch_add(&g_fps_ver, 1);
+        dm_overlay_redraw();
+    }
+}
 static void menu_do(int item) {
     if (item != OVM_EXIT) atomic_store(&g_menu_exit_armed, 0);   // any other row's press takes an armed Exit game back to plain
     if (item == OVM_OVERLAY) { int on = !atomic_load(&g_set_overlay); atomic_store(&g_set_overlay, on); if (on) atomic_store(&g_set_touch, 0); atomic_store(&g_overlay, 1); settings_save(); }   // Show gamepad on leaves touch passthrough: gamepad and Touch input are exclusive
@@ -953,6 +963,7 @@ static void menu_do(int item) {
         int on = !atomic_load(&g_set_lan_ps); atomic_store(&g_set_lan_ps, on); dm_lan_android_power_save(on); settings_save(); lan_refresh();
     } else if (item == OVM_LAN_NAME) { pthread_t t; if (!pthread_create(&t, NULL, lan_name_entry, NULL)) pthread_detach(t); }
     else if (item > OVM_LAN_ON && item <= OVM_LAN_P7) return;   // (rows that only show)
+    else if (item == OVM_AUTO_EXTERNAL) { menu_java(g_toggle_external_method, "auto external display"); }
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
 }
@@ -1900,6 +1911,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
     JNIEnv *env = act->env;
     jclass activity_class = (*env)->GetObjectClass(env, act->clazz);
+    if (activity_class) g_toggle_external_method = (*env)->GetMethodID(env, activity_class, "toggleAutoExternal", "()V");
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) g_audio_menu_method = (*env)->GetMethodID(env, activity_class, "openAudioMenu", "()V");
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (activity_class) g_external_size_menu_method = (*env)->GetMethodID(env, activity_class, "openExternalCanvasMenu", "()V");

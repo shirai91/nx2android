@@ -262,7 +262,7 @@ static inline int fpso_scale(int base, int size) { return size == FPSO_SMALL ? (
 // ---- the pause menu: a panel in the middle of the window: a row of tabs, the open tab's rows, and Resume. Everything is placed in a panel rectangle p
 // (x, y, width, height: the window's for touches, the raster's for drawing), so the touches and the drawing agree ----
 enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHARP, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_PAD, OVM_MENU_BTN, OVM_AUDIO, OVM_TOUCH,
-       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RATE,
+       OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, OVM_ZONE, OVM_EXTERNAL_SIZE, OVM_DISPLAY, OVM_RATE, OVM_AUTO_EXTERNAL,
        OVM_LAN_ON, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7, OVM_LAN_PS,
        OVM_RESUME, OVM_EXIT, OVM_TAB, OVM_N };   // OVM_TAB: the tabs' row;
             // OVM_ZONE: the sticks' touch area, their circles or half the screen each (dm_overlay_stick_zone); OVM_DISPLAY: Fit, Fill or Stretch (ov_fit above);
@@ -282,7 +282,7 @@ enum { OVM_OVERLAY, OVM_OPACITY, OVM_EDIT, OVM_RUMBLE, OVM_FPS, OVM_SR, OVM_SHAR
 #define OVM_PER_TAB 14   // (a tab's logical row capacity, at most 30: the highlighted row + 1 fits dm_menu_state's 5 bits; the panel keeps OVM_VISIBLE body rows and scrolls)
 static const int OVM_TAB_ITEMS[OVM_TABS][OVM_PER_TAB] = {
     {OVM_OVERLAY, OVM_TOUCH, OVM_MENU_BTN, OVM_OPACITY, OVM_EDIT, OVM_ZONE, OVM_RUMBLE, OVM_PAD, OVM_AUDIO, -1, -1, -1, -1, -1},
-    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, OVM_RATE, -1, -1, -1, -1, -1},
+    {OVM_FPS, OVM_SR, OVM_SHARP, OVM_DISPLAY, OVM_MODE, OVM_EXPORT, OVM_IMPORT, OVM_EXTERNAL_SIZE, OVM_RATE, OVM_AUTO_EXTERNAL, -1, -1, -1, -1},
     {OVM_ROW_FPS, OVM_ROW_SOC, OVM_ROW_BAT, OVM_ROW_DRV, OVM_ROW_GRAPH, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_POS, OVM_COLOUR, OVM_OUTLINE, OVM_SIZE, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
     {OVM_LAN_ON, OVM_LAN_PS, OVM_LAN_IP, OVM_LAN_NAME, OVM_LAN_ROOM, OVM_LAN_LIST, OVM_LAN_P0, OVM_LAN_P1, OVM_LAN_P2, OVM_LAN_P3, OVM_LAN_P4, OVM_LAN_P5, OVM_LAN_P6, OVM_LAN_P7}};
@@ -322,6 +322,7 @@ static inline int fpso_step(int o, int item) {   // the options after a press on
     }
     return fpso_pack(r, p, c, l, z);
 }
+int dm_auto_external(void);   // -1 when the activity does not own the external-display policy
 int dm_menu_external_size_available(void);
 int dm_menu_audio_available(void);
 int dm_menu_btn_available(void);
@@ -330,6 +331,7 @@ int dm_menu_rate_available(void);   // (front_android.c: 1 when the profile offe
 static inline int ov_menu_item(int tab, int row) {
     int item = row == 0 ? OVM_TAB : row == OVM_ROWS - 1 ? OVM_RESUME : row > 0 && row < OVM_ROWS - 1 && tab >= 0 && tab < OVM_TABS ? OVM_TAB_ITEMS[tab][row - 1] : -1;
     if (item == OVM_EXTERNAL_SIZE && !dm_menu_external_size_available()) return -1;
+    if (item == OVM_AUTO_EXTERNAL && dm_auto_external() < 0) return -1;
     if (item == OVM_AUDIO && !dm_menu_audio_available()) return -1;
     if (item == OVM_MENU_BTN && !dm_menu_btn_available()) return -1;
     if (item >= OVM_LAN_ON && item <= OVM_LAN_P7) {
