@@ -1338,7 +1338,7 @@ class Port:
         platform, d8 = max(platforms, key=version), max(d8s, key=version)
         out = self.aw / 'external-activity'; classes, dex = out / 'classes', out / 'dex'
         shutil.rmtree(out, ignore_errors=True); classes.mkdir(parents=True); dex.mkdir()
-        sources = sorted((DM / 'android/java/org/nx2a').glob('*.java'))
+        sources = sorted(p for p in (DM / 'android/java/org/nx2a').glob('*.java') if p.name != 'SavePicker.java')   # (that one is in the host: devtools/make_save_picker.py)
         nsp.run([javac, '-source', '8', '-target', '8', '-classpath', platform, '-d', classes, *sources], self.logs / 'android_external_java.log', env=self.env)
         nsp.run([d8, '--min-api', '29', '--lib', platform, '--output', dex, *sorted(classes.rglob('*.class'))], self.logs / 'android_external_dex.log', env=self.env)
         activity = 'KeyboardExternalActivity' if self.o.native_keyboard else 'ExternalActivity'

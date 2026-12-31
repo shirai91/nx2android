@@ -782,14 +782,14 @@ class Saves(unittest.TestCase):   # porter/saves.py: the save folders on the dev
             if 'stat -c "%Y %n"' in script: return ''.join(f'{t} {n}\n' for n, t in self.times.items())
             return ''
 
-    def test_listing(self):   # newest first; a device save counts with its own; hidden folders (an export still copying) and the request files left out
+    def test_listing(self):   # newest first; zips and an earlier version's folders; a device save counts with its own; hidden files (an export being packed) and the request files left out
         from porter import saves
-        adb = self.FakeAdb({'20261030-100000/a.dat': 10, '20261030-100000.device/d.dat': 5, '20261029-090000/a.dat': 7, 'result.txt': 40, '.x.part/a.dat': 9, 'console/sub/b.bin': 3},
-                           {'20261030-100000': 200, '20261030-100000.device': 200, '20261029-090000': 100, 'console': 300})
+        adb = self.FakeAdb({'20261030-100000/a.dat': 10, '20261030-100000.device/d.dat': 5, 'Game_2026_12_22_18_06_32.zip': 7, 'result.txt': 40, '.x.zip.part': 9, 'console/sub/b.bin': 3},
+                           {'20261030-100000': 200, '20261030-100000.device': 200, 'Game_2026_12_22_18_06_32.zip': 400, 'console': 300})
         rows = saves.listing(adb, 'org.nx2a.a')
-        self.assertEqual([r['name'] for r in rows], ['console', '20261030-100000', '20261029-090000'])
-        self.assertEqual((rows[1]['files'], rows[1]['bytes'], rows[1]['device']), (2, 15, True))
-        self.assertEqual((rows[0]['files'], rows[0]['bytes'], rows[0]['device']), (1, 3, False))
+        self.assertEqual([r['name'] for r in rows], ['Game_2026_12_22_18_06_32.zip', 'console', '20261030-100000'])
+        self.assertEqual((rows[2]['files'], rows[2]['bytes'], rows[2]['device']), (2, 15, True))
+        self.assertEqual((rows[0]['files'], rows[0]['bytes'], rows[0]['device']), (1, 7, False))
 
     def test_a_lost_device_is_one_json_error(self):   # the GUI parses stdout whole: never a traceback and an empty document
         import contextlib, io
@@ -811,18 +811,23 @@ class Saves(unittest.TestCase):   # porter/saves.py: the save folders on the dev
         with self.assertRaises(BuildError): saves.pick_app(two, '')
         with self.assertRaises(BuildError): saves.pick_app(two, 'org.nx2a.c')
 
-    def test_zip(self):   # a .zip of one folder imports that folder; one of loose files imports them; a path out of the archive is refused
+    def test_zip(self):   # a .zip goes as it is, a path out of the archive is refused; a folder is packed under the title ID, its device save beside it
         import zipfile
         from porter import saves
         from porter.upstream import BuildError
-        t = Path(tempfile.mkdtemp(prefix='nx2a_test_saves_'))
-        with zipfile.ZipFile(t / 'one.zip', 'w') as z: z.writestr('MySave/main.dat', b'x'); z.writestr('MySave/sub/b.dat', b'y')
-        with zipfile.ZipFile(t / 'loose.zip', 'w') as z: z.writestr('main.dat', b'x'); z.writestr('other.dat', b'y')
+        t = Path(tempfile.mkdtemp(prefix='nx2a_test_saves_')); tid = '0123456789ABCDEF'
+        with zipfile.ZipFile(t / 'one.zip', 'w') as z: z.writestr('MySave/main.dat', b'x')
         with zipfile.ZipFile(t / 'bad.zip', 'w') as z: z.writestr('../evil.dat', b'x')
-        u = Path(tempfile.mkdtemp(dir=t)); self.assertEqual(saves._unpacked(t / 'one.zip', u), u / 'MySave')
-        u = Path(tempfile.mkdtemp(dir=t)); self.assertEqual(sorted(p.name for p in saves._unpacked(t / 'loose.zip', u).iterdir()), ['main.dat', 'other.dat'])
-        with self.assertRaises(BuildError): saves._unpacked(t / 'bad.zip', Path(tempfile.mkdtemp(dir=t)))
-        self.assertEqual(saves._unpacked(t, None), t)   # a folder: as it is
+        with zipfile.ZipFile(t / 'empty.zip', 'w') as z: z.writestr('a/', b'')
+        (t / 'text.zip').write_text('no zip')
+        self.assertEqual(saves._zipped(t / 'one.zip', t), t / 'one.zip')
+        for bad in ('bad.zip', 'empty.zip', 'text.zip', 'missing'):
+            with self.subTest(bad), self.assertRaises(BuildError): saves._zipped(t / bad, t)
+        (t / 'S/sub').mkdir(parents=True); (t / 'S/a.dat').write_bytes(b'a'); (t / 'S/sub/b.dat').write_bytes(b'b'); (t / 'S.device').mkdir(); (t / 'S.device/d.dat').write_bytes(b'd')
+        files = lambda p: sorted(n for n in zipfile.ZipFile(p).namelist() if not n.endswith('/'))
+        self.assertEqual(files(saves._zipped(t / 'S', t, tid)), [f'{tid}.device/d.dat', f'{tid}/a.dat', f'{tid}/sub/b.dat'])
+        (t / 'E' / tid).mkdir(parents=True); (t / 'E' / tid / 'a.dat').write_bytes(b'a')
+        self.assertEqual(files(saves._zipped(t / 'E', t, tid)), [f'{tid}/a.dat'])
 
 
 class UnrealShaders(unittest.TestCase):
