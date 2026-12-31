@@ -7,7 +7,7 @@
 |---|---|
 | Status | **experimental** |
 | Title ID | `01003B90136DA000` |
-| Tested with nx2android | `v0.5.0` |
+| Tested with nx2android | `v0.5.1` |
 | Tested build and device | v0 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip, MrPurple T30) |
 | App package | `org.nx2a.shadowverse` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
@@ -17,7 +17,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Game version
 
-- Base game, version 1.3.0 (v0, USA, main build `1f936e043fb8c349b1da246dc08ac556`), with its DLC. The fps and camera fix (`fps_locks.tsv`) works only on this build; other versions are untested.
+- Base game, version 1.3.0 (v0, USA, main build `1f936e043fb8c349b1da246dc08ac556`), with its DLC. The camera fix (`fps_locks.tsv`) works only on this build; other versions are untested.
 
 ## Frame rate
 
@@ -28,7 +28,8 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Android 13) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`) | 1.3.0 | `v0.5.0` | plays: the title, a new save, the opening, the academy, a card battle, the menus and saving |
+| AYN Odin 2 (Android 13) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`) | 1.3.0 | `v0.5.1` | plays: the title, a new save, the opening, the academy, a card battle, the menus and saving |
+| AYN Odin 3 (Android 15) | Adreno 830 | MrPurple Turnip T30 (`mrpurple_t30.so`) | 1.3.0 | `v0.5.1` | short check with a save from the first hours: the title and walking in the academy courtyard, at 30 and at 60 fps |
 
 ## Options
 

@@ -1,6 +1,7 @@
 # Shadowverse: Champion's Battle on Android.
-# 30 fps is the game's own rate and the default; `porter port --fps60` runs it at 60 (FPSLocker-Warehouse's config, presents on every display tick), at about 4.9 W against 3.3 W
-# for the whole AYN Odin 2 (twice the frames: GPU 71% against 37% at 401 MHz). Porting log:
+# 30 fps is the game's own rate and the default; `porter port --fps60` runs it at 60. Of the switches it writes, DM_PRESENT_INTERVAL=display (a present on
+# every display tick) does it: alone it gives 60, and DM_FPS_TARGET=60 alone stays at 30. The memory write of the config it fetches is not used, because this build has its own row in fps_locks.tsv ("DM_FPS_LOCKS ... not used" in the log).
+# 60 takes about 4.9 W against 3.3 W for the whole AYN Odin 2 (twice the frames: GPU 71% against 37% at 401 MHz). Porting log:
 #   2026-12-24  boot aborted in nn::bcat::EnumerateDeliveryCacheDirectory (svcBreak): the host now answers "no directories delivered".
 #               97 shaders missing in play: compiled outputs stored raw in the TextAsset shader.switch.vfxsb (Data/resources.assets), which shader_split.py now reads.
 #               View shaking while walking: fps_locks.tsv.
@@ -14,4 +15,4 @@ package	org.nx2a.shadowverse
 vulkan_driver	turnip
 orientation	landscape
 readme_image	docs/images/shadowverse-champions-battle.jpg
-readme_tag	v0.5.0
+readme_tag	v0.5.1
