@@ -161,6 +161,12 @@ int nvn_tex_level_slice(const nvn_texdesc *d, const nvn_texlayout *L, unsigned l
     *off = (uint64_t)layer * L->layer_size + a; *len = b - a; return 1;
 }
 
+uint64_t nvn_tex_used_size(const nvn_texdesc *d, const nvn_texlayout *L) {
+    if (!sparse_of(d) || !L->layer_size) return L->size;
+    uint64_t end = nvn_tex_level_offset(d, d->levels ? d->levels : 1);   // where the last level ends
+    return end && end < L->layer_size ? L->size - L->layer_size + end : L->size;
+}
+
 uint32_t nvn_tex_level_gobs(const nvn_texdesc *d, unsigned level) {
     fmt_t t = fmt_of(d->format);
     unsigned dpl; int layered; uint32_t w, h, z, g = 0;

@@ -397,6 +397,10 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
                   t->d.depth, t->d.format, im->levels, t->d.flags, (unsigned long long)t->L.size, (const void *)t->mem, t->pool, t->L.tileH, (unsigned long long)miss, im->packaged > 1 ? " (again)" : ""); } }
     }
     int linear = (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
+    // Not a small sparse texture's padding to whole 64 KB tiles: Unity 2019 (Shadowverse: Champion's Battle) gives each such texture a pool of its own that ends with its last level,
+    // 0x2000 bytes for a 64x64 BC7 of 7 levels. Its padding is other allocations: their writes had it uploaded again, and where the
+    // game had unmapped them the hash below crashed
+    const uint64_t used = nvn_tex_used_size(&t->d, &t->L);
     // An upload again of a block-linear image with more than one level or layer: only the levels and layers with a page written after `since` are deswizzled
     // and copied, the rest of the image holding the storage as of then. NieR:Automata writes regions of 512x512 arrays of 16 and 32 MB with WriteTexels about
     // 70 times a frame (hle_nvn.c marks only the level and layers written): uploaded whole, they took 7-9 MB of deswizzling a frame in the City Ruins and 2.5-3 ms
@@ -404,11 +408,11 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
     // so a write racing it is seen either now or at the next lookup
     int part = since && track_writes && !im->pkg_sparse && !linear && !f->dec && t->L.layers == im->layers && (im->levels > 1 || im->layers > 1);
     if (!im->pkg_sparse && track_writes) {
-        nvn_dirty_protect(t->mem, t->L.size);
-        im->pkg_stamp = s0; im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
-        im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
+        nvn_dirty_protect(t->mem, used);
+        im->pkg_stamp = s0; im->pkg_span = nvn_dirty_span(t->mem, used); im->pkg_seen = im->pkg_stamp;
+        im->pkg_mem = t->mem; im->pkg_len = used; im->pkg_released = 0;
         // (a hash of all of it would cost about what the partial upload saves; the GPU-written check below uploads an image whose hash is not its storage's)
-        if (part) im->pkg_nohash = 1; else { im->pkg_hash = pkg_hash(t->mem, t->L.size); im->pkg_nohash = 0; }
+        if (part) im->pkg_nohash = 1; else { im->pkg_hash = pkg_hash(t->mem, used); im->pkg_nohash = 0; }
     }
     size_t took = 0;
     unsigned bw = f->bw ? f->bw : 1, bh = f->bh ? f->bh : 1, bpb = f->bpb;
@@ -431,8 +435,8 @@ static size_t pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int tra
         }
     }
     free(copy);
-    if (!im->pkg_sparse && track_writes && nvn_dirty_now() != s0 && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, s0)) __atomic_fetch_add(&g_pkg_raced, 1, __ATOMIC_RELAXED);
-    return part ? took : t->L.size;
+    if (!im->pkg_sparse && track_writes && nvn_dirty_now() != s0 && nvn_dirty_since_span(im->pkg_span, t->mem, used, s0)) __atomic_fetch_add(&g_pkg_raced, 1, __ATOMIC_RELAXED);
+    return part ? took : used;
 }
 // A stand-in's image of a BC format the device lacks holds texels, so the game's blocks are only in guest memory: each level and layer deswizzled from there into
 // the stand-in (its levels are the image's in blocks: bc_standin_ok), so that a pass that covers part of a level leaves the rest as the game made it.
@@ -551,12 +555,12 @@ static vkimg_t *vk_tex_(const tex_t *t) {
         else {
             uint64_t now = nvn_dirty_now();
             if (im->pkg_sparse) { if (nvn_sparse_since(t->pool, (uint64_t)(uintptr_t)t->mem, t->L.size, im->pkg_vgen, im->pkg_stamp)) pkg_upload(im, t, f, 1, NULL); }   // mapped or written since
-            else if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) {   // pages written since the upload
+            else if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, nvn_tex_used_size(&t->d, &t->L), im->pkg_stamp)) {   // pages written since the upload
                 // The GPU wrote the image since (a compute shader's image stores, a copy, a render) and its storage still holds the bytes of the upload: the writes were around
                 // it on shared pages, and an upload would put the CPU's bytes over the GPU's. Monster Hunter Rise's spot light profiles (512x1x64 R16F, written by a compute
                 // shader into memory the game had zeroed) were uploaded again as zeros at presents 60 and 1079: every spot light's profile read 0 and the faces lit only by
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
-                if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
+                if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, nvn_tex_used_size(&t->d, &t->L)) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, nvn_tex_used_size(&t->d, &t->L)); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
                 else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
                     const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
@@ -729,7 +733,7 @@ static int cpu_content_tex(const tex_t *t, const vkfmt_t *f) {
     if (!guest_comp && t->d.target != 2 &&
         ((!initial_only && (!tex2d || no_cpu)) || f->depth || f->stencil ||
          (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) || cpu_storage_gpu_written(t))) return 0;
-    if (!mem_any(t->mem, t->L.size)) return 0;
+    if (!mem_any(t->mem, nvn_tex_used_size(&t->d, &t->L))) return 0;
     if (initial_only) {
         static int n;
         if (n++ < 16) VKLOG("texture %ux%u nvn format %#x at pool %p+%#llx: initial IMAGE data uploaded from CPU_NO_ACCESS storage",

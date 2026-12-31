@@ -1,0 +1,8 @@
+# Engine values kept in game memory that the host writes (nxnative/dm/host/hle_fpslock.c; dm/games/game.py puts these rows in the profile header as DM_GAME_FPS_LOCKS).
+# Each row runs only on its main build.
+#	build	what	ptr_off	field	kind	copies	ptr2
+# Unity's Time.fixedDeltaTime, read from the game's own main. The engine registers UnityEngine.Time::get_fixedDeltaTime at main+0x27bd9e4 as the function main+0x27bd750, which calls
+# GetTimeManager (main+0x25ea110: manager 7 of the table at main+0x64db588, through main+0x2576da0, so the pointer is at main+0x64db5c0) and returns the float at +0x48 (main+0x27bd758).
+# The other fields unity_step uses, from the same object: get_fixedTime +0x30 (main+0x27bd6b8), get_maximumDeltaTime +0xf8 (main+0x27bd798), captureDeltaTime +0xd0 (main+0x27bd904),
+# and the time the fixed steps catch up with, +0x60 (main+0x25e9c70). It is for the frame time in whole vsyncs: the follow camera moves in FixedUpdate and shook while a character walked, at 30 and at 60 fps, with 1 to 3 steps of 1/60 s in a frame (hle_fpslock.c unity_step).
+1f936e043fb8c349b1da246dc08ac556	Unity fixedDeltaTime	0x64db5c0	0x48	UNITY_STEP	1	0x0

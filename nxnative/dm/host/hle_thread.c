@@ -885,7 +885,13 @@ static int svc_thread_impl(int num, uint64_t *regs) {
                 pthread_cond_timedwait(&t->pcv, &G, &dl);
                 if (!warned && now_ns() - t0 > 1000000000ull) { warned = 1; LOG("[RED] thread %#x still not suspended after more than 1 second (stuck in host code?)", t->handle); }
             }
-        } else { atomic_store(&t->pause_req, 0); atomic_fetch_and(&t->svc_state, ~2); pthread_cond_broadcast(&t->pcv); }
+        } else {
+            atomic_store(&t->pause_req, 0); atomic_fetch_and(&t->svc_state, ~2); pthread_cond_broadcast(&t->pcv);
+            // A thread that was stopped inside an SVC and is resumed before the SVC returns leaves it by the fast path (thr_svc_leave), which does not clear paused. Left set, the next pause took
+            // the thread for stopped while it ran, and gave the collector an empty context: Shadowverse: Champion's Battle's file loader threads sleep in an SVC between requests, a collection
+            // missed the request a running one held, and the freed request's callback was called (null, main+0x177aa94). A thread stopped by the signal clears it itself (on_pause_sig)
+            if (!t->ctx_ok) t->paused = 0;
+        }
         pthread_mutex_unlock(&G);
         { static int n; if (n++ < 4) LOG("SetThreadActivity %#x → %s (%s)", (uint32_t)regs[0], act ? "pause" : "resume", r ? "failed" : "ok"); }
         regs[0] = (uint64_t)r; return 1;
