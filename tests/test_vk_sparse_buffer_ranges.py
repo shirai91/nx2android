@@ -129,7 +129,9 @@ int main(void) {
 typedef int VkCommandBuffer, VkBuffer; typedef uint64_t VkDeviceSize;
 typedef struct { uint32_t bw, bh, bpb; } vkfmt_t;
 typedef struct { VkDeviceSize srcOffset, dstOffset, size; } VkBufferCopy;
-static int mapped = 1, copies, barriers; static VkDeviceSize used, room; static VkBufferCopy last;
+static int mapped = 1, copies, barriers, reds;
+#define VKRED_ONCE(id, ...) (reds++)
+static VkDeviceSize used, room; static VkBufferCopy last;
 static int vk_buf_at(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o) { (void)n; if (!mapped) return 0; *b = 7; *o = a - 0x1000; return 1; }
 static void *vk_scratch(VkDeviceSize n, VkDeviceSize al, VkBuffer *b, VkDeviceSize *o) { *b = 9; *o = (used + al - 1) & ~(al - 1); room = *o + n; return 0; }
 static void vkCmdCopyBuffer(VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *c) { (void)cb; assert(s == 7 && d == 9 && n == 1); last = *c; copies++; }
@@ -149,7 +151,8 @@ int main(void) {
     used = 16;
     assert(run(12, 16, 120, &b, &o) && o % 12 == 0 && o >= 16 && o + 120 <= room && last.dstOffset == o);   // no power of two
     mapped = 0; copies = 0;
-    assert(!run(16, 24, 64, &b, &o) && b == 7 && o == 24 && !copies);    // not in one buffer: as before
+    assert(!run(16, 32, 64, &b, &o) && !copies && !reds);                // aligned: nothing to say
+    assert(!run(16, 24, 64, &b, &o) && b == 7 && o == 24 && !copies && reds == 1);    // not in one buffer: as before, and logged
 }
 '''.replace('HELPER', function_source(source, 'b2t_align'))
         with tempfile.TemporaryDirectory(prefix='nx2a-copy-align-') as tmp:

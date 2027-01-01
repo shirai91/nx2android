@@ -5,7 +5,8 @@
 // 1 = *b and *o now name the scratch copy; 0 = left as they were (aligned already, or the span is not in one buffer)
 static int b2t_align(VkCommandBuffer cb, const vkfmt_t *f, uint64_t src, uint64_t span, VkBuffer *b, VkDeviceSize *o) {
     VkBuffer from, sb; VkDeviceSize at, so;
-    if (!f->bpb || *o % f->bpb == 0 || !vk_buf_at(src, span, &from, &at)) return 0;
+    if (!f->bpb || *o % f->bpb == 0) return 0;
+    if (!vk_buf_at(src, span, &from, &at)) { VKRED_ONCE(198, "buffer → texture copy from an offset inside a block of %u bytes, and the source is not in one buffer: not aligned", (unsigned)f->bpb); return 0; }
     vk_scratch(span + f->bpb, 16, &sb, &so); so = (so + f->bpb - 1) / f->bpb * f->bpb;   // rounded up here: a texel of 12 bytes is no power of two
     VkBufferCopy bc = {at, so, span}; vkCmdCopyBuffer(cb, from, sb, 1, &bc); vk_img_barrier_all(cb);
     *b = sb; *o = so;
