@@ -13,6 +13,7 @@ vk_gpu g_vk_gpu;
 static int adreno(const vk_gpu *g) { return g->vendor == VENDOR_QUALCOMM; }   // both drivers: Qualcomm's own and Mesa's Turnip
 static int mali(const vk_gpu *g) { return g->vendor == VENDOR_ARM; }
 static int powervr(const vk_gpu *g) { return g->vendor == VENDOR_IMG; }
+static int turnip_740(const vk_gpu *g) { return g->driver == VK_DRIVER_ID_MESA_TURNIP && g->device >> 8 == 0x43050a; }   // the Adreno 740 (0x43050a01; the low byte is its revision)
 
 static const struct {
     enum vk_quirk q; const char *name, *setting; int (*match)(const vk_gpu *); const char *why;
@@ -51,6 +52,10 @@ static const struct {
     // sun to full, so Link's hair and clothes shaded flat and bright with dark patches where the byte was 68-92 (the Switch presumably reads the byte exactly)
     {VQ_UNORM_TRUNC, "unorm_trunc", "DM_VK_QUIRK_UNORM_TRUNC", powervr,
      "an 8-bit texel reads back at half precision, so trunc(texel * 255) can lose 1: texel * 255 moves 0.25 away from zero before a trunc, up before a floor"},
+    // Turnip (PurpleVK 26.3.0-devel) on the Adreno 740 (AYN Odin 2) with Persona 4 Golden: flashing 16x16 squares of a wrong colour (mesa/mesa#15792). Only where a profile
+    // asks (DM_VK_BIND_SYNC=1): the wait costs 13 % more GPU time there, and no other game has shown the squares
+    {VQ_BIND_SYNC, "bind_sync", "DM_VK_QUIRK_BIND_SYNC", turnip_740,
+     "16x16 tiles drawn with the last pipeline's state: a profile's DM_VK_BIND_SYNC=1 puts a wait before each graphics pipeline bind"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 

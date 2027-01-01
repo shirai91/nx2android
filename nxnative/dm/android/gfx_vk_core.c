@@ -1858,15 +1858,16 @@ static void begin_segment(int continuing) {
     if (continuing) vk_exec_resume(); else vk_exec_reset();
 }
 void mtl_sub_begin(void) { begin_segment(0); }
-// DM_VK_BIND_SYNC=1 (live; a profile row): a bottom-of-pipe timestamp before every graphics pipeline bind of the replay. Its value is never read. Turnip writes it
-// after a wait for idle (CP_WAIT_FOR_IDLE) with CP_REG_TO_MEM, which waits for the micro engine too (CP_WAIT_FOR_ME); no barrier gives that inside a pass. On the
-// Adreno 740 one shader processor could otherwise draw its 16x16 tiles with the last pipeline's state, seen as squares of a wrong colour (mesa/mesa#15792). A
-// top-of-pipe timestamp, only the second wait, hid some of them and not others. TU_DEBUG=syncdraw hides them too, but waits at every draw
+// DM_VK_BIND_SYNC=1 (live; a profile row), only where the bind_sync quirk is on (Turnip on the Adreno 740): a bottom-of-pipe timestamp before every graphics
+// pipeline bind of the replay. Its value is never read. Turnip writes it after a wait for idle (CP_WAIT_FOR_IDLE) with CP_REG_TO_MEM, which waits for the micro
+// engine too (CP_WAIT_FOR_ME); no barrier gives that inside a pass. One shader processor could otherwise draw its 16x16 tiles with the last pipeline's state,
+// seen as squares of a wrong colour (mesa/mesa#15792). A top-of-pipe timestamp, only the second wait, hid some of them and not others. TU_DEBUG=syncdraw hides
+// them too, but waits at every draw
 enum { BINDQ = 4096 };   // binds covered in one submission
 static VkQueryPool g_bq; static int g_bind_sync;
 static void bind_sync_begin(vksub_t *s) {   // the slot's last submission is done (slot_recycle): its queries are free again
     if (s->nbq) { vkResetQueryPool(V.dev, g_bq, (uint32_t)g_cur * BINDQ, (uint32_t)s->nbq); s->nbq = 0; }
-    const char *e = getenv("DM_VK_BIND_SYNC"); g_bind_sync = e && atoi(e);
+    const char *e = getenv("DM_VK_BIND_SYNC"); g_bind_sync = e && atoi(e) && vk_quirk(VQ_BIND_SYNC);
     static int tried; if (!g_bind_sync || tried) return;
     tried = 1; VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * BINDQ, 0};
     if (!V.props.limits.timestampComputeAndGraphics || !V.has_hqreset || !vkResetQueryPool || vkCreateQueryPool(V.dev, &ci, NULL, &g_bq)) { g_bq = VK_NULL_HANDLE; VKLOG("DM_VK_BIND_SYNC: no timestamp queries reset by the host: off"); return; }
