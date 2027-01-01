@@ -10,12 +10,13 @@
 | Tested with nx2android | `v0.5.1` |
 | Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13); PurpleVK 26.3 |
 | App package | `org.nx2a.persona4golden` |
+| Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
 
 The profile sets these for you (`android.tsv`); a player changes the pause menu ones in the game, and the env rows in the data pack's `env.txt`:
 
 | Row | What it does |
 |---|---|
-| `DM_VK_BIND_SYNC=1` | 1 = a bottom-of-pipe timestamp (Turnip waits for idle to write it) before every graphics pipeline bind: Turnip (Mesa, PurpleVK) on the Adreno 740 can draw … |
+| `DM_VK_BIND_SYNC=1` | 1 = a bottom-of-pipe timestamp (Turnip waits for idle to write it) before every graphics pipeline bind, where the bind_sync quirk is on: Turnip (Mesa, … |
 | `TU_DEBUG=sysmem` | - |
 | `DM_VK_ASYNC_PIPE=0` | 0 = new pipelines are built on the replay thread, not in the background |
 
@@ -44,4 +45,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - Later parts of the game were not played.
-- Mesa's Turnip drivers, PurpleVK among them, can flash small coloured squares on roads and shop windows on the Adreno 740. The profile prevents them (`DM_VK_BIND_SYNC=1`), for about 13 % more GPU work.
+- Mesa's Turnip drivers, PurpleVK among them, can flash small coloured squares on roads and shop windows on the Adreno 740. The profile prevents them (`DM_VK_BIND_SYNC=1`), for about 13 % more GPU work there. Other GPUs and drivers skip it.

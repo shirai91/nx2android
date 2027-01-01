@@ -127,7 +127,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Paper Mario: The Origami King · `0100A3900C3E2000`
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
-- [x] Persona 4 Golden · `010062B01525C000` · upstream profile
+- [x] Persona 4 Golden · `010062B01525C000`
 - [x] Persona 5 Royal · `01005CA01580E000` · upstream profile
 - [x] Phoenix Wright: Ace Attorney Trilogy · `0100CB000A142000`
 - [x] Pic-a-Pix Deluxe · `01005F900416E000`
