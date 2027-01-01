@@ -8,7 +8,7 @@
 | Status | **experimental** |
 | Title ID | `010062B01525C000` |
 | Tested with nx2android | `v0.5.1` |
-| Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13); PurpleVK 26.3 |
+| Tested build and device | v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Adreno 830, Android 15); PurpleVK 26.3 |
 | App package | `org.nx2a.persona4golden` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
 
@@ -36,6 +36,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 (Android 13) | Adreno 740 | PurpleVK 26.3 (`mrpurple_t30.so`, with `--vulkan-driver`) | 1.0.2 (v131072) | `v0.5.1` | plays at 60 fps: the title, a new game's opening, the Velvet Room, then about 3 hours by hand up to the start of Yukiko's Castle, with battles and the town, and no graphical glitch seen |
+| AYN Odin 3 (Android 15) | Adreno 830 | PurpleVK 26.3 (`mrpurple_t30.so`, with `--vulkan-driver`) | 1.0.2 (v131072) | `v0.5.1` | plays at 60 fps: a session of about 16 minutes with a loaded save, and no coloured squares seen |
 
 ## Options
 
@@ -45,4 +46,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - Later parts of the game were not played.
-- Mesa's Turnip drivers, PurpleVK among them, can flash small coloured squares on roads and shop windows on the Adreno 740. The profile prevents them (`DM_VK_BIND_SYNC=1`), for about 13 % more GPU work there. Other GPUs and drivers skip it.
+- Mesa's Turnip drivers, PurpleVK among them, can flash small coloured squares on roads and shop windows on the Adreno 740. The profile prevents them (`DM_VK_BIND_SYNC=1`), for about 13 % more GPU work there. Other GPUs and drivers skip it: on the Adreno 830 no squares were seen without it.
