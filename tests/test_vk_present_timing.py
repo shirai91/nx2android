@@ -240,6 +240,59 @@ int main(void) {
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_low_latency_servo(self):
+        """DM_VK_LOW_LATENCY: the vsync event settles just before the display's latch from any phase, drains a backlog and does not hunt"""
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the low latency check')
+        src = SOURCE.read_text(encoding='utf-8')
+        cut = csrc.between(src, 'enum { LL_N = 128', '\nstatic int64_t lowlat_step(') + '\n' + csrc.function(src, 'static int64_t lowlat_step(')
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+''' + cut + r'''
+#define MS 1000000ll
+typedef struct { int64_t slack_min, slack_max; uint64_t repeats; int settled; } run_t;
+// n frames started by the event: work ms (and up to jit ms more) until the GPU is done, then the first latch no other frame has. The servo hears of a frame 3 frames later.
+// Frame 1000 takes long ms more. settled: the first frame whose slack is under 5 ms; the slacks and the repeated vsyncs are taken over the last 1000 frames
+static run_t run(int64_t r, int64_t per, int64_t phase, int64_t work, int64_t jit, int64_t longer, int n, lowlat *c) {
+    run_t o = {INT64_MAX, 0, 0, 0}; int64_t ev = 1000 * MS / r * r + phase, moved = 0, last = 0; uint64_t seed = 1; *c = (lowlat){0};
+    struct { int64_t slack, cum, shown; } q[4] = {{0}};
+    for (int k = 0; k < n; k++) {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        int64_t done = ev + work + (jit ? (int64_t)((seed >> 33) % (uint64_t)jit) : 0) + (k == 1000 ? longer : 0), cum = moved, latch = (done / r + 1) * r;
+        if (last && latch < last + per) latch = last + per;
+        if (k >= n - 1000) { if (latch > last + per + r / 2) o.repeats++; if (latch - done < o.slack_min) o.slack_min = latch - done; if (latch - done > o.slack_max) o.slack_max = latch - done; }
+        if (!o.settled && k > 20 && latch - done < 5 * MS) o.settled = k;
+        last = latch;
+        if (k >= 3) { int j = (k - 3) & 3; int64_t m = lowlat_step(c, q[j].slack, q[j].cum, (uint64_t)q[j].shown, (uint64_t)per, (uint64_t)r); moved += m; ev += m; assert(moved == c->cum && m <= 1 * MS && m >= -MS / 2); }
+        q[k & 3].slack = latch - done; q[k & 3].cum = cum; q[k & 3].shown = latch;
+        ev += per;
+    }
+    return o;
+}
+int main(void) {
+    const int64_t r60 = 16666667, r120 = 8333333; lowlat c;
+    for (int64_t ph = 0; ph < 16; ph += 3) {   // any phase of the event, 60 Hz and 120 Hz
+        run_t a = run(r60, r60, ph * MS, 6 * MS, 0, 0, 4000, &c);
+        assert(a.repeats == 0 && a.slack_min >= MS && a.slack_max < 4 * MS && a.settled < 120);
+        a = run(r120, 2 * r120, ph * MS, 6 * MS, 0, 0, 4000, &c); assert(a.repeats == 0 && a.slack_min >= MS && a.slack_max < 4 * MS);
+    }
+    // a hitch: its backlog is gone, nothing repeated afterwards, and the margin is not widened by it
+    run_t a = run(r60, r60, 0, 6 * MS, 0, 40 * MS, 4000, &c); assert(a.repeats == 0 && a.slack_max < 4 * MS && c.hitch >= 1 && c.margin <= 7 * MS / 2);
+    // 3 ms of jitter: the smallest slacks stay above the latch, at most one repeated frame in 1000
+    a = run(r60, r60, 0, 6 * MS, 3 * MS, 0, 8000, &c); assert(a.repeats <= 1 && a.slack_max < 9 * MS);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='nx2a_present_lowlat_') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_measured_vsync(self):
         """DM_VK_PACE_MEASURE: the panel's vsync from actual present times, and the game's period in it"""
         cc = shutil.which('cc') or shutil.which('clang')
