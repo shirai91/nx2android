@@ -1,0 +1,43 @@
+# STORY OF SEASONS: Pioneers of Olive Town 1.1.0 (v589824): Unity 2019.4.6f1 IL2CPP on NVN, SDK 10.4.4; subsdk0 is NintendoSDK_movie. Started from porter's provisional profile
+# (dm/games/profile_guess.py); brought up on Android 2027-01-01 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	010082E012A84000
+program_id	010082E012A84000
+
+# ---- App ----
+name	STORY OF SEASONS: Pioneers of Olive Town
+ipa	StoryOfSeasonsPioneersOfOliveTown.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v589824	1.1.0	main=bebc5acddb4e124f84b4f846c5ff8a57	subsdk0=b7b342fe9f2919b7cf08192cd3afc79d	sdk=c006d6ffbf9d8ccd5b4f64e21dde1e90
+package	v589824
+shader_versions	v589824
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/Sound/se_common.acb
+zip_store	.assets:.awb:.bundle:.dat:.json:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region, and the 2 GB stack region Horizon gives a
+# 39-bit process, for Unity's bursts of threads with 8 and 16 MB stacks. 8 GB more alias region than the 4.38 GB of the survey, in the reserve too: the address regions end at
+# +4.27 GB 21 s after the launch
+mem_reserve	0x3b0000000
+mem_alias	0x318000000
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Presentation ----
+# The game steps by the time that really passed: its clock takes the same time for 25 minutes of the game at 60 fps (25.0 s) and at 30 (24.6 s). The game presents
+# at interval 1 (60 fps on the Switch), so a ceiling can hold it at 30 (android.tsv offers both)
+fps_ceiling	30
+
+# ---- Shader split ----
+# 370 of the effects' (SPARKGEAR) programs are GLSLC outputs in a TextAsset of Data/resources.assets (shader_split.py unity_shaders)
+shader_groups	/Data/=data
+shader_note	STORY OF SEASONS: Pioneers of Olive Town shaders

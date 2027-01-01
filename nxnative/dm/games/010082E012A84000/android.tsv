@@ -1,0 +1,17 @@
+# STORY OF SEASONS: Pioneers of Olive Town on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Unity 2019.4.6f1 (IL2CPP) on NVN, update 1.1.0. Started from porter's provisional profile, whose build started but rejected every name at the name entry and drew no SPARKGEAR effects
+# (their programs are GLSLC outputs in Data/resources.assets, which the shader split now reads).
+# Tested 2027-01-01 on the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) with MrPurple Turnip T30: a new game with the name entry, the farm in Year 2, save and load; then
+# played by hand for two hours with every location of the game visited, no glitch seen.
+status	experimental
+tested	1.1.0, AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
+package	org.nx2a.sosolivetown
+orientation	landscape
+vulkan_driver	turnip
+readme_image	docs/images/story-of-seasons-olive-town.jpg
+readme_tag	v0.5.1
+# Name entry: with GetContentVersion at 0 the game rejects every name ("You can't use this name."), so no new game could be started
+env	DM_NGC_CONTENT_VERSION=1
+# 30 fps by default and 60 in the pause menu; the game runs at the same speed at both (game.tsv: fps_ceiling 30)
+pacing	fixed30
+env	DM_FPS_CHOICE=1
