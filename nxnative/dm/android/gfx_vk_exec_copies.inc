@@ -245,7 +245,7 @@ static int blit_draw(VkCommandBuffer cb, vkimg_t *s, vkimg_t *d, const vkfmt_t *
                                     whole ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE};
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, area, 1, 0, 1, &ca, NULL, NULL};
     vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    vk_bind_graphics(cb, p); S.bound_pipe = VK_NULL_HANDLE;
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_bd.pl, 0, 1, &set, 0, NULL);
     VkViewport vp = {0, 0, (float)dw, (float)dh, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &area);
     vkCmdPushConstants(cb, g_bd.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof m, m);
@@ -310,7 +310,7 @@ static int tex_clear_masked(VkCommandBuffer cb, const p_clear_tex *c, VkImageSub
     VkRect2D r = {{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, r, 1, 0, 1, &ca, NULL, NULL};
     vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    vk_bind_graphics(cb, p); S.bound_pipe = VK_NULL_HANDLE;
     VkViewport vp = {0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
     vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, rgba);
     vkCmdDraw(cb, 3, 1, 0, 0);

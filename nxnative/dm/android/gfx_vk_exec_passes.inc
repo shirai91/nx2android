@@ -832,7 +832,7 @@ static int clear_masked(const p_clear_color *c, VkRect2D r) {   // 1 = done
     if (!pass_commit()) return 1;
     VkCommandBuffer cb = vk_cmd();
     vk_oq_end_pass();   // a masked clear is a host draw, and NVN's clears add no samples: the next guest draw begins a query of its own
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = VK_NULL_HANDLE;
+    vk_bind_graphics(cb, p); S.bound_pipe = VK_NULL_HANDLE;
     VkViewport vp = {0, 0, (float)S.pass_w, (float)S.pass_h, 0, 1}; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &r);
     vkCmdPushConstants(cb, g_mc.pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, c->rgba);
     vkCmdDraw(cb, 3, 1, 0, 0);

@@ -1485,6 +1485,7 @@ struct vksub {
     VkCommandBuffer ups[MAIN_CBS]; int nup_alloc, nup_used; int nmain_sent;   // upload command buffers in order (one per part sent early), main buffers already submitted   // the submission's main command buffers in order (vk_cmd_split); main = the one being recorded
     uint64_t fence;   // the fence this slot last committed with (0 = never)
     int ncq;          // timestamp counter queries used in this submission (g_cq)
+    int nbq;          // bind queries used in this submission (g_bq, vk_bind_graphics)
     scratch_blk *blk; int nblk, capblk;
     VkDescriptorPool *dp; int ndp, capdp, dp_cur;
     uint32_t dp_used[9], dp_sets; int dp_counted; int no_ts;   // what pool dp_cur has given out (vk_alloc_set)
@@ -1826,6 +1827,7 @@ static void pools_readback_barrier(VkCommandBuffer cb) {
     VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, NULL, 0, NULL);
 }
+static void bind_sync_begin(vksub_t *s);
 static void begin_segment(int continuing) {
     vk_init();
     pthread_mutex_lock(&g_sub_lock);
@@ -1851,11 +1853,33 @@ static void begin_segment(int continuing) {
     }   // (after the completion thread's copy-back of the last submission, not only its GPU work)
     if (g_tsq) { vkCmdResetQueryPool(s->main, g_tsq, 2 * (uint32_t)g_cur, 2); vkCmdWriteTimestamp(s->main, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_tsq, 2 * (uint32_t)g_cur); }
     if (g_cq) vkCmdResetQueryPool(s->main, g_cq, (uint32_t)g_cur * CQ, CQ);
-    s->ncq = 0;
+    s->ncq = 0; bind_sync_begin(s);
     g_npass[g_cur] = 0; if (pass_times_on()) vkCmdResetQueryPool(s->main, g_pq, (uint32_t)(g_cur * PASSQ * 2), PASSQ * 2);
     if (continuing) vk_exec_resume(); else vk_exec_reset();
 }
 void mtl_sub_begin(void) { begin_segment(0); }
+// DM_VK_BIND_SYNC=1 (live; a profile row): a bottom-of-pipe timestamp before every graphics pipeline bind of the replay. Its value is never read. Turnip writes it
+// after a wait for idle (CP_WAIT_FOR_IDLE) with CP_REG_TO_MEM, which waits for the micro engine too (CP_WAIT_FOR_ME); no barrier gives that inside a pass. On the
+// Adreno 740 one shader processor could otherwise draw its 16x16 tiles with the last pipeline's state, seen as squares of a wrong colour (mesa/mesa#15792). A
+// top-of-pipe timestamp, only the second wait, hid some of them and not others. TU_DEBUG=syncdraw hides them too, but waits at every draw
+enum { BINDQ = 4096 };   // binds covered in one submission
+static VkQueryPool g_bq; static int g_bind_sync;
+static void bind_sync_begin(vksub_t *s) {   // the slot's last submission is done (slot_recycle): its queries are free again
+    if (s->nbq) { vkResetQueryPool(V.dev, g_bq, (uint32_t)g_cur * BINDQ, (uint32_t)s->nbq); s->nbq = 0; }
+    const char *e = getenv("DM_VK_BIND_SYNC"); g_bind_sync = e && atoi(e);
+    static int tried; if (!g_bind_sync || tried) return;
+    tried = 1; VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * BINDQ, 0};
+    if (!V.props.limits.timestampComputeAndGraphics || !V.has_hqreset || !vkResetQueryPool || vkCreateQueryPool(V.dev, &ci, NULL, &g_bq)) { g_bq = VK_NULL_HANDLE; VKLOG("DM_VK_BIND_SYNC: no timestamp queries reset by the host: off"); return; }
+    vkResetQueryPool(V.dev, g_bq, 0, NSLOT * BINDQ); VKLOG("a timestamp before every graphics pipeline bind (DM_VK_BIND_SYNC)");
+}
+void vk_bind_graphics(VkCommandBuffer cb, VkPipeline p) {
+    if (g_bind_sync && g_bq && g_cur >= 0) {
+        vksub_t *s = &g_slot[g_cur];
+        if (s->nbq < BINDQ) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_bq, (uint32_t)(g_cur * BINDQ + s->nbq++));
+        else VKRED_ONCE(33, "DM_VK_BIND_SYNC: more than %d binds in a submission: the rest go without", BINDQ);
+    }
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+}
 void vk_sub_resume(void) { begin_segment(1); }
 void mtl_sub_event(volatile uint32_t *val, uint32_t mode, uint32_t v) { post((post_op){1, val, mode, v, 0, 0, -1}); }
 void mtl_sub_counter(uint64_t addr, uint32_t type) {
