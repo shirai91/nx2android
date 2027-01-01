@@ -4,7 +4,7 @@
 # Tested 2027-01-01 on the AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) with MrPurple Turnip T30: a new game with the name entry, the farm in Year 2, save and load; then
 # played by hand for two hours with every location of the game visited, no glitch seen. 2027-01-02, AYN Odin 3 (Adreno 830, Android 15), same driver, --fps60: 35 minutes by hand in one session,
 # 34 of them in handheld mode, with the on-screen gamepad's buttons all tried and no glitch seen. 131 of 121,318 frames dropped, one audio underrun of 15 ms, no [RED] line;
-# memory rose from 1.2 to 2.0 GB in the first 20 minutes and then stayed there.
+# memory rose from 1.2 to 2.0 GB in the first 20 minutes and then stayed there. The main story, more than 40 hours long, was not played through.
 status	playable
 tested	v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Adreno 830, Android 15); MrPurple Turnip T30
 package	org.nx2a.sosolivetown

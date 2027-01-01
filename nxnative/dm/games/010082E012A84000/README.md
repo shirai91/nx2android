@@ -52,3 +52,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - In that run the sound output stopped once for about 0.2 s and restarted by itself.
 - Memory rises from about 1.2 to 2.0 GB in the first 20 minutes and then stays there (35 minutes on the AYN Odin 3).
 - Only the MrPurple Turnip T30 driver was tested.
+- The main story, more than 40 hours long, was not played through.
