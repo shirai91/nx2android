@@ -111,5 +111,23 @@ class ScanFile(unittest.TestCase):
                 self.assertEqual(s.scan_file((path, 'Data/data.unity3d')), ('Data/data.unity3d', {}, set(), {}))
         self.assertEqual(seen, [(mmap.mmap, b'UnityFS\0', '/Data/data.unity3d')])
 
+    def test_glslc_outputs_in_a_serialized_file_are_read(self):
+        # STORY OF SEASONS: Pioneers of Olive Town keeps its effect engine's programs as GLSLC outputs in a TextAsset; a file that holds none is not searched
+        sys.path.insert(0, str(TOOLS))
+        import unityfs
+        spec = importlib.util.spec_from_file_location('split_unity_glslc', TOOLS / 'shader_split.py')
+        s = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {'DM_GAME': '0100000000010000'}): spec.loader.exec_module(s)
+        s.COMMON = b''
+        magic = bytes.fromhex('91688619')
+        with_output = serialized_like(300, 1)[:-4] + magic
+        d, _ = bundle([('CAB-a', serialized_like(300, 1)), ('CAB-b', with_output), ('CAB-b.resS', magic * 8)], 64, (2, 0))
+        found = lambda x, label, need: [(label, need, bytes(x))]
+        for data, want in ((d, [('/Data/x:CAB-b', False, with_output)]), (with_output, [('/Data/x', False, with_output)])):
+            out = []
+            with patch.object(unityfs, 'serialized_objects', return_value=[]), patch.object(s, 'unity_compute', return_value=[]), patch.object(s, 'glslc_shaders', side_effect=found):
+                s.unity_shaders(data, '/Data/x', out, {})
+            self.assertEqual(out, want)
+
 
 if __name__ == '__main__': unittest.main()
