@@ -43,4 +43,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - Input lag: the profile times the game's frames to the display (`DM_VK_LOW_LATENCY=1`), for the parries. On the Odin 2 a button press showed on screen after about 60 ms, against about 73 ms without it.
+- Memory grows at new areas and stays level inside them: 0.76 to 2.3 GB over a session of 68 minutes on the Odin 2. A slow leak is not ruled out.
+- In that session the sound output stopped once for about a second and restarted by itself.
 - The first load after the opening cutscene needs this profile's memory sizes: an experimental port made with nx2android v0.5.0 or older closes there.
