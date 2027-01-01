@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `010082E012A84000` |
 | Tested with nx2android | `v0.5.1` |
-| Tested build and device | v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
+| Tested build and device | v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Adreno 830, Android 15); MrPurple Turnip T30 |
 | App package | `org.nx2a.sosolivetown` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
 
@@ -38,7 +38,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 (Android 13) | Adreno 740 | MrPurple Turnip T30 (`--vulkan-driver`) | 1.1.0 | `v0.5.1` | plays: a new game with the name entry, the farm in Year 2, save and load; then two hours by hand with every location visited and no glitch seen |
-| AYN Odin 3 (Android 15) | Adreno 830 | MrPurple Turnip T30 (`--vulkan-driver`) | 1.1.0 | `v0.5.1` | a short test on the farm: holds 60 fps with `--fps60`, and the Frame rate row switches to 30 and back |
+| AYN Odin 3 (Android 15) | Adreno 830 | MrPurple Turnip T30 (`--vulkan-driver`) | 1.1.0 | `v0.5.1` | plays: 35 minutes by hand in one session at 60 fps with `--fps60`, 34 of them in handheld mode, with every button of the on-screen gamepad tried and no glitch seen; the Frame rate row switches to 30 and back |
 
 ## Options
 
@@ -50,5 +50,5 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 - While a new pipeline is built in the background, its draws are left out for a few frames: 118 of 3.6 million in a 7-minute run. Nothing was seen missing in play.
 - In that run the sound output stopped once for about 0.2 s and restarted by itself.
-- The port is still marked experimental: one driver was tested, and only the AYN Odin 2 for more than a few minutes.
-- Not tested: handheld mode and the on-screen gamepad.
+- Memory rises from about 1.2 to 2.0 GB in the first 20 minutes and then stays there (35 minutes on the AYN Odin 3).
+- Only the MrPurple Turnip T30 driver was tested.
