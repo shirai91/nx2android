@@ -8,7 +8,7 @@
 | Status | **experimental** |
 | Title ID | `010082E012A84000` |
 | Tested with nx2android | `v0.5.1` |
-| Tested build and device | 1.1.0, AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
+| Tested build and device | v589824 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
 | App package | `org.nx2a.sosolivetown` |
 | Vulkan driver | Turnip: the port packs Mesa's Turnip driver when the porter finds it (`vulkan_driver turnip`) |
 
@@ -22,7 +22,6 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
-
 
 ## Game version
 
@@ -49,5 +48,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Quirks and known issues
 
-- None known. The port is still marked experimental: one driver was tested, and only the AYN Odin 2 for more than a few minutes.
+- While a new pipeline is built in the background, its draws are left out for a few frames: 118 of 3.6 million in a 7-minute run. Nothing was seen missing in play.
+- In that run the sound output stopped once for about 0.2 s and restarted by itself.
+- The port is still marked experimental: one driver was tested, and only the AYN Odin 2 for more than a few minutes.
 - Not tested: handheld mode and the on-screen gamepad.
