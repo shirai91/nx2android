@@ -1,4 +1,16 @@
 // ---------------- copies and clears ----------------
+// Vulkan takes a buffer offset of whole texels or blocks only (VUID-vkCmdCopyBufferToImage-dstImage-07975), NVN any: Adreno drops the rest of the division, so the image gets
+// the bytes from before the source. Persona 4 Golden's textures lie 8 bytes past a multiple of 16 in the memory they are copied from: BC1 (8-byte blocks) came out right,
+// BC7 (16) half a block off, as noise. Such a source is copied to aligned scratch memory first, on the GPU, so it stays in order with the GPU's writes to it.
+// 1 = *b and *o now name the scratch copy; 0 = left as they were (aligned already, or the span is not in one buffer)
+static int b2t_align(VkCommandBuffer cb, const vkfmt_t *f, uint64_t src, uint64_t span, VkBuffer *b, VkDeviceSize *o) {
+    VkBuffer from, sb; VkDeviceSize at, so;
+    if (!f->bpb || *o % f->bpb == 0 || !vk_buf_at(src, span, &from, &at)) return 0;
+    vk_scratch(span + f->bpb, 16, &sb, &so); so = (so + f->bpb - 1) / f->bpb * f->bpb;   // rounded up here: a texel of 12 bytes is no power of two
+    VkBufferCopy bc = {at, so, span}; vkCmdCopyBuffer(cb, from, sb, 1, &bc); vk_img_barrier_all(cb);
+    *b = sb; *o = so;
+    return 1;
+}
 static VkImageSubresourceLayers sub_of(vkimg_t *im, const view_t *v, int has_v, int z) {
     uint32_t lv = has_v && v->set_levels ? v->base_level : 0, ly = has_v && v->set_layers ? v->min_layer : 0;
     int layered = im->layers > 1;
@@ -87,6 +99,9 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
         for (uint32_t z = 0; z < depth; z++) vk_bc_decode(f, raw + (size_t)z * slice, pitch, w, h, 1, p + (size_t)z * out);
         free(raw); b = sb; r.bufferOffset = so; r.bufferRowLength = 0; r.bufferImageHeight = 0;
     } else r.bufferOffset = o;
+    if (to_texture && !decode && b2t_align(cb, f, c->src, span, &b, &r.bufferOffset)) {
+        static unsigned n; if (n++ < 8) VKLOG("buffer → texture copy from an offset inside a block of %u bytes (nvn format %#x, %ux%u): through aligned scratch memory", (unsigned)f->bpb, (unsigned)c->tex->d.format, w, h);
+    }
     if (g_watch_off >= 0) { char w[96]; snprintf(w, sizeof w, "buffer copy %s (buffer %#llx, %dx%d)", to_texture ? "destination" : "source", (unsigned long long)c->src, c->r.width, c->r.height); vk_watch(im, w); }
     if (to_texture) { vkCmdCopyBufferToImage(cb, b, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r); im->gpu_w = 1; }
     else { vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &r);
