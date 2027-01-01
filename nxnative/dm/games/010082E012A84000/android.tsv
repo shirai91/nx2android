@@ -12,6 +12,6 @@ readme_image	docs/images/story-of-seasons-olive-town.jpg
 readme_tag	v0.5.1
 # Name entry: with GetContentVersion at 0 the game rejects every name ("You can't use this name."), so no new game could be started
 env	DM_NGC_CONTENT_VERSION=1
-# 30 fps by default and 60 in the pause menu; the game runs at the same speed at both (game.tsv: fps_ceiling 30)
+# 30 fps by default, 60 with porter's --fps60 or in the pause menu; the game runs at the same speed at both (game.tsv: fps_ceiling 30)
 pacing	fixed30
 env	DM_FPS_CHOICE=1

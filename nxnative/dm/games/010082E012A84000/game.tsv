@@ -34,7 +34,7 @@ sys_resource	0x1000000
 
 # ---- Presentation ----
 # The game steps by the time that really passed: its clock takes the same time for 25 minutes of the game at 60 fps (25.0 s) and at 30 (24.6 s). The game presents
-# at interval 1 (60 fps on the Switch), so a ceiling can hold it at 30 (android.tsv offers both)
+# at interval 1 (60 fps on the Switch), so a ceiling can hold it at 30 (porter's --fps60 and the pause menu lift it)
 fps_ceiling	30
 
 # ---- Shader split ----

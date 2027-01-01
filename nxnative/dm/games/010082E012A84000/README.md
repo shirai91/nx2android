@@ -30,21 +30,24 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Frame rate
 
-- 30 fps by default. The pause menu's Game tab has a **Frame rate** row for 60 fps, the Switch's rate. The game runs at the same speed at both: 25 minutes on the farm's clock take 24.6 s at 30 fps and 25.0 s at 60.
+- 30 fps by default. For 60 fps, the Switch's rate, port with `--fps60` (the 60 fps option in the porter's window), or change the **Frame rate** row in the pause menu's Game tab. The row switches between 30 and 60 in either port, and the app keeps the last choice made there. The game runs at the same speed at both: 25 minutes on the farm's clock take 24.6 s at 30 fps and 25.0 s at 60.
 - On the AYN Odin 2, on a farm full of makers, 30 fps takes about 3.7 W from the battery and 60 fps about 6.2 W (the home screen: 1.9 W). Both hold there.
+- On the AYN Odin 3, 60 fps takes about 4 W on the same farm, with the GPU at 55%.
 
 ## Tested devices
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
 | AYN Odin 2 (Android 13) | Adreno 740 | MrPurple Turnip T30 (`--vulkan-driver`) | 1.1.0 | `v0.5.1` | plays: a new game with the name entry, the farm in Year 2, save and load; then two hours by hand with every location visited and no glitch seen |
+| AYN Odin 3 (Android 15) | Adreno 830 | MrPurple Turnip T30 (`--vulkan-driver`) | 1.1.0 | `v0.5.1` | a short test on the farm: holds 60 fps with `--fps60`, and the Frame rate row switches to 30 and back |
 
 ## Options
 
 - Port with a Turnip driver (`--vulkan-driver`; tested with MrPurple Turnip T30). The device's own Vulkan driver was not tested.
+- `--fps60` starts the game at 60 fps (see [Frame rate](#frame-rate)).
 - The game follows the port's `--language`; US English was tested.
 
 ## Quirks and known issues
 
-- None known. The port is still marked experimental: one device and one driver were tested.
+- None known. The port is still marked experimental: one driver was tested, and only the AYN Odin 2 for more than a few minutes.
 - Not tested: handheld mode and the on-screen gamepad.
