@@ -1,15 +1,16 @@
 # Persona 4 Golden on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
 # Atlus, update 1.0.2 (v131072). game.tsv is seedds/nxnative's profile (commit 55bd0d91) with the fps_ceiling row added.
 # 2026-12-26 to 2027-01-01, AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), PurpleVK 26.3 (mrpurple_t30): about 3 hours by hand with --fps60, from a loaded save to the start of
-# Yukiko's Castle (battles, the town, the Dojima Residence), and before that the title, a new game's opening movie and the Velvet Room. No glitch seen. DM_VK_ASYNC_PIPE=0 (below) came after
-# those hours and was checked from the title to the Shopping District. In the log of the last 2 h 21 min: 56 of 508,500 frames dropped, GPU p50 about 7 ms in a battle, memory level at
-# 0.7-0.96 GB; its only [RED] lines are 4 audio stalls of 0.2 s, each restarted by itself.
+# Yukiko's Castle (battles, the town, the Dojima Residence), and before that the title, a new game's opening movie and the Velvet Room. No glitch seen. In the log of the last 2 h 21 min:
+# 56 of 508,500 frames dropped, GPU p50 about 7 ms in a battle, memory level at 0.7-0.96 GB; its only [RED] lines are 4 audio stalls of 0.2 s, each restarted by itself.
+# 2027-01-02, AYN Odin 2, same driver, --fps60, with every row below: 46 minutes by hand from a loaded save, past the start of Yukiko's Castle, Chie Satonaka's Persona unlocked, then free
+# roam in the town. No [RED] line, no draw left out, 26 of 167,400 frames dropped, memory 0.71 GB at the start, 0.88 GB after 2 minutes and 0.97 GB at the end.
 # 2027-01-02, AYN Odin 3 (Adreno 830, Android 15), same driver, --fps60: a session of about 16 minutes with a loaded save and the bind_sync quirk off. No coloured squares seen, no [RED] line,
 # 17 of 57,869 frames dropped.
-# Not played: anything after the start of Yukiko's Castle, the system's Vulkan driver, other devices.
+# Not played: the rest of the main story (the save is at April 18 of the game's year), the system's Vulkan driver, other devices.
 # The game's shaders are the 26 of sysdat.cpk (game.tsv shader_groups). An experimental build's guess, /data_cri/, found only the 2 clear shaders and showed a white screen.
 # The BC7 textures of the Velvet Room and the living room were noise until gfx_vk_exec_copies.inc b2t_align: the game copies them from 8 bytes past a multiple of 16.
-status	experimental
+status	playable
 tested	v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Adreno 830, Android 15); PurpleVK 26.3
 package	org.nx2a.persona4golden
 orientation	landscape
