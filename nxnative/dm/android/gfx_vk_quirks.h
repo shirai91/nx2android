@@ -15,6 +15,7 @@ enum vk_quirk {
     VQ_VB_REBIND,    // every draw binds its vertex buffers again (gfx_vk_exec_draws.inc): the driver loses them between draws that the bind cache sees as unchanged
     VQ_FEEDBACK_COPY,   // a draw that samples an attachment of its own pass samples a copy (gfx_vk_exec_draws.inc fb_mark); default of DM_VK_FEEDBACK_COPY
     VQ_UNORM_TRUNC,     // trunc(texel * 255) and floor(texel * 255) get texel * 255 biased by 0.25 at shader load (gfx_vk_shader.c spv_unorm_trunc): 8-bit texels come back at half precision
+    VQ_BIND_SYNC,       // a wait before each graphics pipeline bind (gfx_vk_core.c vk_bind_graphics) runs on this GPU and driver when a profile asks (DM_VK_BIND_SYNC=1)
     VQ_COUNT
 };
 

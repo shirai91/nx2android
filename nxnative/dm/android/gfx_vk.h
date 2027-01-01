@@ -90,6 +90,7 @@ void vk_pools_sync(VkCommandBuffer cb);
 
 // ---- submissions (gfx_vk_core.c) ----
 typedef struct vksub vksub_t;
+void vk_bind_graphics(VkCommandBuffer cb, VkPipeline p);   // vkCmdBindPipeline for the replay's graphics pipelines (DM_VK_BIND_SYNC)
 VkCommandBuffer vk_cmd(void);          // the current submission's main command buffer (recording)
 int vk_readback_ranges(void);
 void vk_readback_unknown(void);   // force full cached-pool merge for this submission

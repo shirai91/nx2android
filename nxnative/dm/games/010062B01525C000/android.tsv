@@ -1,0 +1,29 @@
+# Persona 4 Golden on Android (keys in docs/ARCHITECTURE.md "Game profiles on Android")
+# Atlus, update 1.0.2 (v131072). game.tsv is seedds/nxnative's profile (commit 55bd0d91) with the fps_ceiling row added.
+# 2026-12-26 to 2027-01-01, AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), PurpleVK 26.3 (mrpurple_t30): about 3 hours by hand with --fps60, from a loaded save to the start of
+# Yukiko's Castle (battles, the town, the Dojima Residence), and before that the title, a new game's opening movie and the Velvet Room. No glitch seen. In the log of the last 2 h 21 min:
+# 56 of 508,500 frames dropped, GPU p50 about 7 ms in a battle, memory level at 0.7-0.96 GB; its only [RED] lines are 4 audio stalls of 0.2 s, each restarted by itself.
+# 2027-01-02, AYN Odin 2, same driver, --fps60, with every row below: 46 minutes by hand from a loaded save, past the start of Yukiko's Castle, Chie Satonaka's Persona unlocked, then free
+# roam in the town. No [RED] line, no draw left out, 26 of 167,400 frames dropped, memory 0.71 GB at the start, 0.88 GB after 2 minutes and 0.97 GB at the end.
+# 2027-01-02, AYN Odin 3 (Adreno 830, Android 15), same driver, --fps60: a session of about 16 minutes with a loaded save and the bind_sync quirk off. No coloured squares seen, no [RED] line,
+# 17 of 57,869 frames dropped.
+# Not played: the rest of the main story (the save is at April 18 of the game's year), the system's Vulkan driver, other devices.
+# The game's shaders are the 26 of sysdat.cpk (game.tsv shader_groups). An experimental build's guess, /data_cri/, found only the 2 clear shaders and showed a white screen.
+# The BC7 textures of the Velvet Room and the living room were noise until gfx_vk_exec_copies.inc b2t_align: the game copies them from 8 bytes past a multiple of 16.
+status	playable
+tested	v131072 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13), AYN Odin 3 (Adreno 830, Android 15); PurpleVK 26.3
+package	org.nx2a.persona4golden
+orientation	landscape
+vulkan_driver	turnip
+readme_image	docs/images/persona-4-golden.jpg
+readme_tag	v0.5.1
+# DM_VK_BIND_SYNC=1: without it PurpleVK 26.3 on the Adreno 740 showed flashing 16x16 squares of a wrong colour, with and without tiles: red on the road and green and red on the shop windows
+# of the Shopping District, North, red and blue on the road at the Dojima Residence. It costs 13 % more GPU time there. It is a Turnip fault (mesa/mesa#15792), and the row acts only on
+# Turnip on the Adreno 740 (the bind_sync quirk, gfx_vk_quirks.c): other drivers and GPUs pay nothing for it.
+env	DM_VK_BIND_SYNC=1
+# TU_DEBUG=sysmem (Turnip-based drivers only): draws straight to memory instead of in tiles, which costs 32 % less GPU here: busy share x clock in the Shopping District, South, at 60 fps,
+# A/B/B/A on the AYN Odin 2: 313 and 314 MHz with it, 462 and 463 MHz without.
+env	TU_DEBUG=sysmem
+# Pipelines are built at once: with empty caches, 55 draws were left out between the title and the Shopping District while they were built in the background, none with this row. The longest
+# frame was about the same (213 ms in the background, 231 ms at once, at the load).
+env	DM_VK_ASYNC_PIPE=0

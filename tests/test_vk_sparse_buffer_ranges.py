@@ -120,6 +120,49 @@ int main(void) {
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=15)
 
+    @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
+    def test_a_source_inside_a_block_is_copied_from_aligned_memory(self):
+        source = csrc.unit(Path(__file__).resolve().parents[1] / 'nxnative/dm/android/gfx_vk_exec.c')
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+typedef int VkCommandBuffer, VkBuffer; typedef uint64_t VkDeviceSize;
+typedef struct { uint32_t bw, bh, bpb; } vkfmt_t;
+typedef struct { VkDeviceSize srcOffset, dstOffset, size; } VkBufferCopy;
+static int mapped = 1, copies, barriers, reds;
+#define VKRED_ONCE(id, ...) (reds++)
+static VkDeviceSize used, room; static VkBufferCopy last;
+static int vk_buf_at(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o) { (void)n; if (!mapped) return 0; *b = 7; *o = a - 0x1000; return 1; }
+static void *vk_scratch(VkDeviceSize n, VkDeviceSize al, VkBuffer *b, VkDeviceSize *o) { *b = 9; *o = (used + al - 1) & ~(al - 1); room = *o + n; return 0; }
+static void vkCmdCopyBuffer(VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *c) { (void)cb; assert(s == 7 && d == 9 && n == 1); last = *c; copies++; }
+static void vk_img_barrier_all(VkCommandBuffer cb) { (void)cb; assert(copies == barriers + 1); barriers++; }
+HELPER
+static int run(uint32_t bpb, uint64_t at, uint64_t span, VkBuffer *b, VkDeviceSize *o) {
+    vkfmt_t f = {4, 4, bpb}; *b = 7; *o = at; return b2t_align(1, &f, 0x1000 + at, span, b, o);
+}
+int main(void) {
+    VkBuffer b; VkDeviceSize o;
+    assert(!run(8, 24, 64, &b, &o) && b == 7 && o == 24 && !copies);     // BC1 8 bytes past a multiple of 16: whole blocks, untouched
+    assert(!run(16, 32, 64, &b, &o) && b == 7 && o == 32 && !copies);    // BC7, aligned
+    assert(!run(0, 3, 64, &b, &o) && !copies);                           // no block size
+    used = 5;
+    assert(run(16, 24, 64, &b, &o) && b == 9 && o % 16 == 0 && copies == 1 && barriers == 1);   // BC7 half a block off
+    assert(last.srcOffset == 24 && last.dstOffset == o && last.size == 64 && o + 64 <= room);
+    used = 16;
+    assert(run(12, 16, 120, &b, &o) && o % 12 == 0 && o >= 16 && o + 120 <= room && last.dstOffset == o);   // no power of two
+    mapped = 0; copies = 0;
+    assert(!run(16, 32, 64, &b, &o) && !copies && !reds);                // aligned: nothing to say
+    assert(!run(16, 24, 64, &b, &o) && b == 7 && o == 24 && !copies && reds == 1);    // not in one buffer: as before, and logged
+}
+'''.replace('HELPER', function_source(source, 'b2t_align'))
+        with tempfile.TemporaryDirectory(prefix='nx2a-copy-align-') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True, timeout=15)
+        body = source.split('static void copy_b2t(', 1)[1].split('\n}\n', 1)[0]
+        self.assertLess(body.index('b2t_align(cb, f, c->src, span, &b, &r.bufferOffset)'), body.index('vkCmdCopyBufferToImage(cb, b, im->img'))
+
 
 if __name__ == '__main__':
     unittest.main()
