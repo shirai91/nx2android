@@ -1853,6 +1853,9 @@ def unity_shaders(d, label, out, trees):
                 out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, stages.get(k)))
             if other: print(f'{label}{":" + node if node else ""}#{name}: programs for Unity shader platform(s) {sorted(other)} left out (not Switch, {UNITY_SWITCH})', flush=True)
         out.extend(unity_compute(x, f'{label}{":" + node if node else ""}', trees))
+        # an engine beside Unity's may keep whole GLSLC outputs in a TextAsset: SPARKGEAR's effects (STORY OF SEASONS: Pioneers of Olive Town) draw with
+        # the 370 in Data/resources.assets. Unity's own programs have a header of their own and are compressed inside their Shader objects, so none of them is read twice
+        if b'\x91\x68\x86\x19' in x: out.extend(glslc_shaders(x, f'{label}{":" + node if node else ""}', need=False))
         x = None   # let this node go before bundle_nodes unpacks the next
 
 def scan_blob(d, label, out):

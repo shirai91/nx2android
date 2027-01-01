@@ -767,6 +767,16 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
                 if not on: self.assertNotIn('DM_PATCHES_EXTRA', b.env); continue
                 ns = {}; exec(Path(b.env['DM_PATCHES_EXTRA']).read_text(encoding='utf-8'), ns); self.assertEqual(ns['CUTS'], {bid: cuts})
 
+    def test_a_30_fps_ceiling(self):   # --fps60 lifts the profile's ceiling; where the pause menu has the Frame rate row it sets the row to 60, and the row's 30 still finds the ceiling
+        import types
+        from porter import pipeline
+        for env, want in ((['DM_FPS_TARGET=30'], ['DM_FPS_CEILING=0']), (['DM_FPS_TARGET=30', 'DM_FPS_CHOICE=1'], ['DM_FPS_TARGET=60'])):
+            for on in (True, False):
+                g = types.SimpleNamespace(id='0' * 16, get=lambda k, d=None: '30' if k == 'fps_ceiling' else d)
+                b = types.SimpleNamespace(o=types.SimpleNamespace(fps60=on), g=g, ap=types.SimpleNamespace(env=env), env={})
+                pipeline.Port.fps_unlock(b)
+                self.assertEqual((b.fps_env, b.fps_files), (want if on else [], {}))
+
     def test_url(self):
         from porter import fpslocker
         self.assertTrue(fpslocker.url('0100fd501f95a000', self.BID).endswith('/patches/0100FD501F95A000/D49165C05EAD8AE1.yaml'))
