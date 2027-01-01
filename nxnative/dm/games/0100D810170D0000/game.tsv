@@ -1,0 +1,43 @@
+# Nine Sols (0100D810170D0000): Unity 2022.3 (IL2CPP) on NVN, SDK 18, update 1.5 (v327680). Started from porter's provisional profile;
+# brought up on Android 2026-12-31 (android.tsv says what was tested)
+
+# ---- Identity ----
+title_id	0100D810170D0000
+program_id	0100D810170D0000
+
+# ---- App ----
+name	Nine Sols
+ipa	NineSols.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v327680	1.5	main=0240741fc426c6c48310950073596c90	subsdk0=ca1378cdd05a63438ef12ee7fbd5ca9c	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v327680
+shader_versions	v327680
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/defaultlocalgroup_assets_all_d02486a12686c23aa0b410df74d4eb20.bundle
+zip_store	.assets:.bnk:.bundle:.dat:.resource:.ress:.wem:.metallib
+
+# ---- Memory ----
+# Unity reserves its memory as 16 MB address regions (AllocateAddressRegion +0x103f000) and maps only part of each. In the guessed 4.375 GB alias region the load after
+# the opening cutscene, 172 s in, found no range for the next one (0x1803: 113 regions, 3.98 GB reserved, 1.03 GB mapped), and Unity used the null pointer (main+0x764ffc).
+# A 64 GB alias region, as Horizon gives a 39-bit process, and the 2 GB stack region it gives, for Unity's bursts of threads with 8 and 16 MB stacks. Address space only: the
+# heap region is 128 MB
+mem_reserve	0x10a0000000
+mem_alias	0x1008000000
+mem_stack	0x80000000
+app_pool	0xCD500000
+# the NPDM declares 8 MB of system resource
+sys_resource	0x800000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Nine Sols shaders
+
+# ---- Render ----
+# Unity puts an NVN barrier of INVALIDATE_SHADER (0x20) between the sprite draws of one pass, which ended and began the 1080p pass again: 58 render passes a frame in the
+# first cave. Kept open (0x27: the order bits and 0x20) they are 10, with the same picture: GPU 4.36 -> 4.14 ms, submit and present 1.5 -> 0.9 ms on an Adreno 740
+order_keep	0x27
