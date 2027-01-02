@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **experimental** |
+| Status | **playable** |
 | Title ID | `0100D810170D0000` |
 | Tested with nx2android | `v0.5.1` |
 | Tested build and device | v327680 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13) |
@@ -45,4 +45,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - Input lag: the profile times the game's frames to the display (`DM_VK_LOW_LATENCY=1`), for the parries. On the Odin 2 a button press showed on screen after about 60 ms, against about 73 ms without it.
 - Memory grows at new areas and stays level inside them: 0.77 to 2.67 GB over a session of 91 minutes on the Odin 2. Most of the growth is in the first 15 minutes, and it slows after that: about 30 MB in the last 15. A slow leak is not ruled out.
 - In each of the two long sessions the sound output stopped once for about a second and restarted by itself.
+- Only the MrPurple Turnip T30 driver was tested.
+- The story was not played through to its end.
 - The first load after the opening cutscene needs this profile's memory sizes: an experimental port made with nx2android v0.5.0 or older closes there.

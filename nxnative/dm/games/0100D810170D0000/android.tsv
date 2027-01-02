@@ -10,13 +10,14 @@
 # Played by hand again on 2027-01-02, one session of 91 minutes, as far as the middle of the Radiant Pagoda: no crash, no graphical or audio glitch seen, 0 draws left out, 0 audio underruns, the same audio stall
 # once (1.4 s), 738 of 322,171 frames dropped, GPU 4.5 ms a frame (median), footprint 0.77 -> 2.67 GB: 2.1 GB after 14 minutes, 2.64 after 77, 2.67 after 91. In those last
 # 14 minutes the growth was in the game's own memory (+25 MB); the GPU driver's stayed level. The alias region stayed at 2.0 GB mapped from minute 6 to the end.
+# The story was not played through to its end.
 # - DM_VK_LOW_LATENCY=1: a parry game. It starts each frame on nn::vi's vsync event and reads the pad right after; the event now follows the display's latch, so a frame is ready just
 #   before it is taken: present call to on screen 41 -> 25-27 ms (p50).
 # - DM_ADAPTIVE_FPS=0: the game waits for that event inside its own frame, so the work the adaptive rate judges sits at the period (p50 16.5 / p90 17.7 ms at 60 fps) and one load's late
 #   frames stepped it to 40 fps for 7 s of play (81 of 300 frames dropped). Off: 0 of 300 after the same load.
 # - DM_VK_ASYNC_PIPE=0: pipelines are built at once. In the background, 55 draws were left out on a clean start while 85 pipelines were built; at once none is, and the builds
 #   fall in the loads.
-status	experimental
+status	playable
 tested	v327680 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13)
 package	org.nx2a.ninesols
 orientation	landscape
