@@ -182,7 +182,7 @@ ALIAS_HINT = ('if it still crashes after "[RED] [mem] AllocateAddressRegion … 
               '(the Port tab\'s Extra address space)')
 
 
-def alias_headroom(tsv, gb=None):
+def alias_headroom(tsv, gb=None, why="for this build's address regions"):
     """A profile's guest block for a game whose profile declares virtual address memory (a sys_resource row, not 0): mem_alias and mem_reserve grow by gb GB (None: ALIAS_HEADROOM,
     which a derived profile gets; the player's --alias-headroom, for any port), so the heap (the rest of the block, hle_svc.c mem_init) stays as it is. Such a game takes its
     memory as address regions in the alias region, and how it does depends on its build: the profile's alias region was sized for the tested build. Donkey Kong Country Returns HD on the Y700 (GitHub issue #26): update 1.1.0 reserves about 1.8 GB of regions, up to
@@ -199,7 +199,7 @@ def alias_headroom(tsv, gb=None):
     if not add or not val('sys_resource', 0) or 'mem_alias' not in rows or 'mem_reserve' not in rows: return None
     alias, reserve = val('mem_alias'), val('mem_reserve')
     lines[rows['mem_alias']], lines[rows['mem_reserve']] = f'mem_alias\t{alias + add:#x}', f'mem_reserve\t{reserve + add:#x}'
-    lines.insert(min(rows['mem_alias'], rows['mem_reserve']), f'# porter: {add >> 30} GB more alias region than the tested build\'s ({alias:#x}), and the block with it, for this build\'s address regions')
+    lines.insert(min(rows['mem_alias'], rows['mem_reserve']), f'# porter: {add >> 30} GB more alias region than the tested build\'s ({alias:#x}), and the block with it, {why}')
     tsv.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return alias, alias + add
 
@@ -216,6 +216,15 @@ def stack_headroom(tsv, gb):
     Dungeon Village 2 (Kairosoft, Unity) makes 8 MB stacks and filled the default 256 MB with its 41st thread, 1.3 s in. The Android host reserves the block with MAP_NORESERVE, so it
     costs no memory. → (old stack, new stack), or None when the profile is left as it is (gb 0 or None too)"""
     return grow_stack(tsv, (gb or 0) << 30, 'for a game with many threads')
+
+
+def unity_alias(tsv, markers):
+    """A provisional profile of a Unity game that declares virtual address memory gets ALIAS_HEADROOM more alias region. Unity reserves its memory as 16 MB address regions and maps
+    only part of each, so the guessed 4.375 GB fills with about 1 GB in use: Nine Sols crashed on the null pointer 172 s in, at the end of its opening, and Five Nights at Freddy's: Into
+    the Pit at 33 s. The survey's guess (dm/games/profile_guess.py) keeps 4.375 GB, for the 5 GB block an iPhone can reserve.
+    → (old alias, new alias), or None when the profile is left as it is"""
+    if not markers & {'Unity', 'Unity IL2CPP'}: return None
+    return alias_headroom(tsv, why='for Unity\'s 16 MB address regions')
 
 
 UNITY_STACK = 2 << 30
@@ -481,6 +490,7 @@ class Port:
                 facts['survey'] = f'<NSP folder>/{tid}_survey/survey.md'
                 nsp.write_profile(d, self.app, facts)
                 if grown := unity_stack(d / 'game.tsv', facts['F'].get('main_markers', set())): say(f'Unity: stack region mem_stack {grown[0]:#x} → {grown[1]:#x}')
+                if grown := unity_alias(d / 'game.tsv', facts['F'].get('main_markers', set())): say(f'Unity: alias region mem_alias {grown[0]:#x} → {grown[1]:#x}')
             self.provisional = True
             say('[RED] provisional game profile: values guessed from the survey, the game may not start')
         elif not (d / 'game.tsv').is_file() or (g.dir / 'game.tsv').stat().st_mtime > (d / 'game.tsv').stat().st_mtime:   # the iOS profile as it is now

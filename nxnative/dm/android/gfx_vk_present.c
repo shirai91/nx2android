@@ -1245,8 +1245,45 @@ static uint64_t vsync_period(uint64_t period, uint64_t vsync) {
     if ((a > b ? a - b : b - a) * 200 > b * 3) return period;
     return (uint64_t)((double)period * (double)a / (double)b + 0.5);
 }
+// DM_VK_LOW_LATENCY=1 (live, default off): the game's frame starts are timed to the display's latch, for a game that starts its frames on nn::vi's vsync event (Nine Sols
+// reads the pad right after it). The event ran on the host's own 60 Hz clock: at any phase to the panel's vsync, and with nothing to take a backlog away, so Nine Sols'
+// frames were on screen 50-90 ms after their present call on an AYN Odin 2 (up to 40 ms in the display's queue, the rest waiting for a swapchain image and the present
+// thread). Now each frame's slack, the time between its GPU work's end and the compositor taking it (VK_GOOGLE_display_timing), moves the event: later by up to 0.25 ms a
+// frame (1 ms while over half a vsync is left: a backlog drains in under half a second with no frame left out) while the second smallest slack of the last 128 frames is
+// above the margin, earlier by up to 0.5 ms while it is below.
+// The frames go without desired times: ready just before the latch, each is shown at the vsync after it. A frame that missed its vsync by little widens the margin
+// (1.5 ms, taken back over ~50 s), one that missed it by more was a hitch and does not
+enum { LL_N = 128, LL_MIN = 12 };
+typedef struct { int64_t s[LL_N], cum, margin; uint64_t last, late, hitch; uint32_t n, k; } lowlat;   // cum: how far the event has been moved (ns); late: missed by little; hitch: by more
+static int64_t lowlat_step(lowlat *c, int64_t slack, int64_t cum, uint64_t shown, uint64_t per, uint64_t r) {   // a frame shown: its slack, c->cum at its present call, its vsync → how far to move the event
+    const int64_t lo = 2000000, hi = 12000000;
+    if (c->margin < lo) c->margin = lo;
+    uint64_t due = c->last ? c->last + per : shown; c->last = shown;
+    if (shown > due + r / 2) {
+        int64_t miss = (int64_t)((shown - due + r / 2) / r * r) - slack;
+        if (miss < 5000000) { c->late++; c->margin = c->margin + 1500000 > hi ? hi : c->margin + 1500000; } else c->hitch++;
+        c->n = c->k = 0; return 0;   // the frames after it are a vsync further ahead: a new window
+    }
+    if (c->margin > lo) c->margin -= 500;
+    c->s[c->k] = slack - (c->cum - cum); c->k = (c->k + 1) % LL_N; if (c->n < LL_N) c->n++;
+    if (c->n < LL_MIN) return 0;
+    int64_t a = INT64_MAX, b = INT64_MAX;
+    for (uint32_t i = 0; i < c->n; i++) { int64_t v = c->s[i]; if (v < a) { b = a; a = v; } else if (v < b) b = v; }
+    int64_t err = b - c->margin, t = err / 16;
+    if (err > -300000 && err < 300000) return 0;
+    const int64_t up = err > (int64_t)(r / 2) ? 1000000 : 250000; t = t > up ? up : t < -500000 ? -500000 : t;
+    c->cum += t; for (uint32_t i = 0; i < c->n; i++) c->s[i] -= t;
+    return t;
+}
+static uint32_t g_ll_logn; static lowlat g_ll; static _Atomic int g_ll_on, g_ll_event; static _Atomic int64_t g_ll_move;   // g_ll_event: the game asked for the vsync event
 static vsync_est g_vsync; static uint64_t g_vsync_ns;   // g_vsync: the present thread's; g_vsync_ns: its result, also read by the game's pacer
 uint64_t dm_present_period_panel(uint64_t period) { return vsync_period(period, __atomic_load_n(&g_vsync_ns, __ATOMIC_RELAXED)); }   // hle_nvn.c
+// The vsync event's thread (hle_sdk16.c): the time from this signal to the next one. period: 1/60 s
+uint64_t dm_vsync_event_step(uint64_t period) {
+    atomic_store(&g_ll_event, 1);
+    if (!atomic_load(&g_ll_on)) return period;
+    return (uint64_t)((int64_t)dm_present_period_panel(period) + atomic_exchange(&g_ll_move, 0));
+}
 static uint64_t pace_desired(double period) {   // the frame's desired present time (0 = none)
     if (!V.has_dtiming || !g_swap) return 0;
     if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
@@ -1263,7 +1300,12 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
     }
     // DM_VK_PACE_LOG=1 (live): per 600 frames, the measured lead (each frame's earliest possible present time after its present call) and the driver's present margin,
     // and each resync with the predicted shortfall
-    static int measure = -1; if (measure < 0) { const char *e = getenv("DM_VK_PACE_MEASURE"); measure = e && atoi(e) > 0; }
+    static int measure = -1; if (measure < 0) { const char *e = getenv("DM_VK_PACE_MEASURE"), *l = getenv("DM_VK_LOW_LATENCY"); measure = (e && atoi(e) > 0) || (l && atoi(l) > 0); }
+    if (g_pace_n % 30 == 0) {
+        const char *e = getenv("DM_VK_LOW_LATENCY"); int on = e && atoi(e) > 0 && atomic_load(&g_ll_event) && g_pm == VK_PRESENT_MODE_FIFO_KHR;
+        if (on != atomic_load(&g_ll_on)) { g_ll = (lowlat){0}; atomic_store(&g_ll_move, 0); atomic_store(&g_ll_on, on); VKLOG("[perf] low latency: %s", on ? "the vsync event follows the display's latch" : "off"); }
+    }
+    static int64_t ll_cum[64]; int ll = atomic_load(&g_ll_on); uint64_t ll_per = dm_present_period_panel((uint64_t)(period * 1e9));
     static uint64_t call_ns[64]; static uint32_t call_id[64]; static double lead_min = 1e9, lead_max, marg_min = 1e9, lead_sum; static int lead_n;
     int plog = 0; { const char *e = getenv("DM_VK_PACE_LOG"); plog = e && atoi(e); }
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t np = 16;
@@ -1274,6 +1316,12 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
                 if (l < lead_min) lead_min = l; if (l > lead_max) lead_max = l; if (m < marg_min) marg_min = m; lead_sum += l; lead_n++;
             }
             present_time_record(pt[i].presentID, pt[i].actualPresentTime);
+            if (ll && call_id[pt[i].presentID % 64] == pt[i].presentID && pt[i].actualPresentTime && pt[i].earliestPresentTime && period > 0) {
+                int64_t sl = (int64_t)pt[i].presentMargin + (int64_t)(pt[i].actualPresentTime - pt[i].earliestPresentTime);
+                atomic_fetch_add(&g_ll_move, lowlat_step(&g_ll, sl, ll_cum[pt[i].presentID % 64], pt[i].actualPresentTime, ll_per, g_vsync_ns ? g_vsync_ns : g_refresh_ns));
+                if (plog && g_ll_logn++ % 10 == 0) VKLOG("[perf] pace log: id %u call to shown %.2f, margin %.2f, shown - earliest %.2f, slack %.2f, moved %.2f, keeps %.2f ms", pt[i].presentID,
+                    (double)(int64_t)(pt[i].actualPresentTime - call_ns[pt[i].presentID % 64]) / 1e6, pt[i].presentMargin / 1e6, (double)(pt[i].actualPresentTime - pt[i].earliestPresentTime) / 1e6, sl / 1e6, g_ll.cum / 1e6, g_ll.margin / 1e6);
+            }
             if (measure) vsync_est_add(&g_vsync, pt[i].actualPresentTime, g_refresh_ns);
             if (pt[i].actualPresentTime > g_pace_anchor) g_pace_anchor = pt[i].actualPresentTime;
             if (pt[i].desiredPresentTime && pt[i].actualPresentTime > pt[i].desiredPresentTime + g_refresh_ns) g_pace_slip++;   // went out a vsync or more after its own
@@ -1288,10 +1336,16 @@ static uint64_t pace_desired(double period) {   // the frame's desired present t
               lead_min, lead_sum / lead_n, lead_max, marg_min, lead_n, g_refresh_ns / 1e6);
         lead_min = marg_min = 1e9; lead_max = lead_sum = 0; lead_n = 0;
     }
+    ll_cum[g_pace_id % 64] = g_ll.cum;
     call_ns[g_pace_id % 64] = mono_ns(); call_id[g_pace_id % 64] = g_pace_id;   // this frame's present ID (the caller takes it first)
     if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time, %llu pulled a vsync earlier, %llu left out (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, (unsigned long long)g_cad.pulls,
                                    (unsigned long long)g_cad.drops, !g_pace_on ? "; off (DM_VK_PACE=0)" : g_pm != VK_PRESENT_MODE_FIFO_KHR ? "; no desired time (non-FIFO)" : "");
+    if (ll) {
+        if (g_pace_n % 600 == 0) VKLOG("[perf] low latency: %llu frames missed their vsync by under 5 ms, %llu by more; frames ready %.1f ms or more before the latch (cumulative)",
+                                       (unsigned long long)g_ll.late, (unsigned long long)g_ll.hitch, g_ll.margin / 1e6);
+        g_cad.target = 0; g_cad.drop = 0; return 0;
+    }
     if (!g_pace_on || g_pm != VK_PRESENT_MODE_FIFO_KHR || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_cad.target = 0; g_cad.drop = 0; return 0; }
     // The earliest vsync this frame can make: its GPU work (submitted just before), the blit, then the latch a vsync before it is shown. When the cadence's next vsync is
     // earlier, the cadence restarts half a vsync further out than that, so the next frames have room for the jitter: restarting at the earliest itself made 31 long frames

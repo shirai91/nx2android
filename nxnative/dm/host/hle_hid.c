@@ -277,8 +277,10 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
 // 16-entry history is always full, and games read all of it whatever count comes back: Super Mario Odyssey (main+0x93fc20) polls every controller slot each frame, which advances
 // the shared sampling number by about 16 per frame, and with only entry 0 written neither stick did anything in play (the camera did not turn at its first hint) while buttons
 // and menus (the stick's direction bits) worked; with every entry written the camera turns
+void dm_nvn_seq_pad(uint32_t id) __attribute__((weak));   // hle_nvn.c: the DM_NVN_SEQ log
 static int states(NpadState *out, int n, uint32_t id, uint32_t style) {
     if (n <= 0) return 0;
+    if (dm_nvn_seq_pad) dm_nvn_seq_pad(id);
     fill(out, id, style);
     for (int i = 1; i < n; i++) { out[i] = out[0]; out[i].sampling = out[0].sampling - i; }
     return n;

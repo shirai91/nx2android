@@ -403,6 +403,17 @@ class Misc(unittest.TestCase):
             done = t.read_text(encoding='utf-8'); self.assertIsNone(pipeline.unity_stack(t, {'Unity'})); self.assertEqual(t.read_text(encoding='utf-8'), done)
         finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
 
+    def test_unity_alias_region(self):   # a provisional Unity profile with virtual address memory: 8 GB more alias region, the heap region unchanged; without it, or for another engine, as it is
+        d = profile_dir([('status', 'experimental')])
+        try:
+            t = d / 'game.tsv'; base = t.read_text(encoding='utf-8') + 'mem_reserve\t0x1b0000000\nmem_alias\t0x118000000\nmem_stack\t0x80000000\n'
+            t.write_text(base, encoding='utf-8'); self.assertIsNone(pipeline.unity_alias(t, {'NVN', 'Unity'})); self.assertEqual(t.read_text(encoding='utf-8'), base)
+            base += 'sys_resource\t0x800000\n'; t.write_text(base, encoding='utf-8')
+            self.assertIsNone(pipeline.unity_alias(t, {'NVN', 'Unreal'})); self.assertEqual(t.read_text(encoding='utf-8'), base)
+            self.assertEqual(pipeline.unity_alias(t, {'NVN', 'Unity IL2CPP'}), (0x118000000, 0x318000000))
+            g = game.load(d.name); self.assertEqual((g.int('mem_reserve'), g.int('mem_alias'), g.int('mem_stack')), (0x3b0000000, 0x318000000, 0x80000000))
+        finally: shutil.rmtree(d.parent, ignore_errors=True); os.environ.pop('DM_GAMES_DIR', None)
+
     def test_mt_replay_option(self):   # --mt-replay: off unless given; the port's env rows then end with DM_VK_MT_REPLAY=1 (gfx_vk_dq.c)
         from porter import cli
         self.assertTrue(cli._parser().parse_args(['port', 'x', '--mt-replay']).mt_replay); self.assertFalse(cli._parser().parse_args(['port', 'x']).mt_replay)
