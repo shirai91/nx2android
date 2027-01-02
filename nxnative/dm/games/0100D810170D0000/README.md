@@ -34,7 +34,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Android 13, 60 Hz) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`, PurpleVK 26.3.0-devel) | 1.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening, the first caves (jumps, ropes, grappling hook, sword), a save, Continue after a restart; then two long sessions by hand, 68 and 77 minutes, without a crash |
+| AYN Odin 2 (Android 13, 60 Hz) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`, PurpleVK 26.3.0-devel) | 1.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening, the first caves (jumps, ropes, grappling hook, sword), a save, Continue after a restart; then two long sessions by hand, 68 and 91 minutes, as far as the middle of the Radiant Pagoda, without a crash |
 
 ## Options
 
@@ -43,6 +43,6 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - Input lag: the profile times the game's frames to the display (`DM_VK_LOW_LATENCY=1`), for the parries. On the Odin 2 a button press showed on screen after about 60 ms, against about 73 ms without it.
-- Memory grows at new areas and stays level inside them: 0.76 to 2.6 GB over a session of 77 minutes on the Odin 2. Most of the growth is in the first 15 minutes, and it slows after that. A slow leak is not ruled out.
+- Memory grows at new areas and stays level inside them: 0.77 to 2.67 GB over a session of 91 minutes on the Odin 2. Most of the growth is in the first 15 minutes, and it slows after that: about 30 MB in the last 15. A slow leak is not ruled out.
 - In each of the two long sessions the sound output stopped once for about a second and restarted by itself.
 - The first load after the opening cutscene needs this profile's memory sizes: an experimental port made with nx2android v0.5.0 or older closes there.
