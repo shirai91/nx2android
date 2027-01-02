@@ -34,7 +34,7 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 | Device | GPU | Vulkan driver | Game version | nx2android | Result |
 |---|---|---|---|---|---|
-| AYN Odin 2 (Android 13, 60 Hz) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`, PurpleVK 26.3.0-devel) | 1.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening, the first caves (jumps, ropes, grappling hook, sword), a save, Continue after a restart; then two long sessions by hand, 68 and 91 minutes, as far as the middle of the Radiant Pagoda, without a crash |
+| AYN Odin 2 (Android 13, 60 Hz) | Adreno 740 | MrPurple Turnip T30 (`mrpurple_t30.so`, PurpleVK 26.3.0-devel) | 1.5 (v327680) | `v0.5.1` | plays: the title, a new game, the opening, the first caves (jumps, ropes, grappling hook, sword), a save, Continue after a restart; then two long sessions by hand, 68 and 91 minutes, as far as the middle of the Radiant Pagoda, with no crash and no graphical or audio glitch seen |
 
 ## Options
 
