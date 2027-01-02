@@ -115,13 +115,19 @@ const vkfmt_t *vk_fmt(int f) {
                 if (fix && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) o->vk = VK_FORMAT_A4B4G4R4_UNORM_PACK16;
                 else if (fix) VKLOG("[RED] texture format 0x39 (RGBA4): the device cannot sample VK_FORMAT_A4B4G4R4_UNORM_PACK16 (optimal features %#x)", (unsigned)fp.optimalTilingFeatures);
             }
-            if (f == 0x33) {   // DEPTH24: X8_D24 where the device renders to it, else D32
+            if (f == 0x33) {   // DEPTH24: X8_D24 where the device renders to it, else D32 (auto-promoted on RADV, or with DM_VK_FORCE_D32=1)
                 VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_X8_D24_UNORM_PACK32, &fp);
-                if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D32_SFLOAT;
+                int fd32 = g_vk_gpu.driver == VK_DRIVER_ID_MESA_RADV || getenv("DM_VK_FORCE_D32") != NULL;
+                if (fd32 || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D32_SFLOAT;
+            }
+            if (f == 0x35) {   // DEPTH24_STENCIL8: promote to D32_SFLOAT_S8_UINT when unsupported, on RADV (reverse-Z depth breaks on D24S8), or DM_VK_FORCE_D32=1
+                VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
+                int fd32 = g_vk_gpu.driver == VK_DRIVER_ID_MESA_RADV || getenv("DM_VK_FORCE_D32") != NULL;
+                if (fd32 || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
             }
             if (f == 0x31) {   // STENCIL8 alone: a combined format where the device has no S8 attachments
                 VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_S8_UINT, &fp);
-                if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D24_UNORM_S8_UINT;
+                if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
             }
             o->depth = f >= 0x32 && f <= 0x36; o->stencil = f == 0x31 || f == 0x35 || f == 0x36 || (f == 0x31);
             o->compressed = o->bw > 1 || o->bh > 1;
