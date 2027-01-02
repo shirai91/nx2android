@@ -7,6 +7,9 @@
 # in that run. Then played by hand for more than an hour (2027-01-01, one session of 68 minutes): no graphical or audio glitch seen, 0 draws left out, 0 audio underruns,
 # one audio stall of about a second (the device stopped calling back; the output was restarted),
 # 282 of 243,277 frames dropped, about half of them at loads, footprint 0.76 -> 2.3 GB: it grows at new areas and stays level inside them.
+# Played by hand again on 2027-01-02, one session of 77 minutes: no crash, 0 draws left out, 0 audio underruns, the same audio stall once (1.4 s), 697 of 269,971 frames dropped,
+# GPU 4.4 ms a frame (median), footprint 0.77 -> 2.65 GB: 2.1 GB after 14 minutes, then about 0.5 GB more in the next hour. The alias region stayed at 2.0 GB mapped from
+# minute 6 to the end.
 # - DM_VK_LOW_LATENCY=1: a parry game. It starts each frame on nn::vi's vsync event and reads the pad right after; the event now follows the display's latch, so a frame is ready just
 #   before it is taken: present call to on screen 41 -> 25-27 ms (p50).
 # - DM_ADAPTIVE_FPS=0: the game waits for that event inside its own frame, so the work the adaptive rate judges sits at the period (p50 16.5 / p90 17.7 ms at 60 fps) and one load's late
